@@ -17,8 +17,11 @@ import {
   Wallet,
   Store,
   Activity,
+  ChevronDown,
 } from 'lucide-react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, matchPath } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -42,8 +45,14 @@ interface NavigationItem {
   roles?: AdminRole[];
 }
 
+const navigationGroups: { label: string; items: string[] }[] = [
+  { label: 'Products & Stock', items: ['/dashboard/products', '/dashboard/categories', '/dashboard/stock-update', '/dashboard/stock-overview', '/dashboard/damages', '/dashboard/price-import'] },
+  { label: 'Finance & Reports', items: ['/dashboard/reports', '/dashboard/other-income', '/dashboard/other-expenses', '/dashboard/damage-reports', '/dashboard/cashier-sessions', '/dashboard/transaction-corrections'] },
+  { label: 'Administration', items: ['/dashboard/device-health', '/dashboard/settings', '/dashboard/users', '/dashboard/audit-logs'] },
+];
+
 const navigationItems: NavigationItem[] = [
-  { icon: PanelsTopLeft, label: 'Store Pulse', href: '/dashboard' },
+  { icon: PanelsTopLeft, label: 'Dashboard', href: '/dashboard' },
   { icon: Wine, label: 'Catalog', href: '/dashboard/products', roles: ['manager', 'admin', 'super_admin'] },
   { icon: Tags, label: 'Categories', href: '/dashboard/categories', roles: ['manager', 'admin', 'super_admin'] },
   { icon: ShoppingCart, label: 'Add Purchase', href: '/dashboard/purchases' },
@@ -98,6 +107,9 @@ export function Sidebar() {
   const location = useLocation();
   const { profile, signOut } = useAuth();
   const role = profile?.role as AdminRole | undefined;
+  const activeGroup = navigationGroups.find(group => group.items.some(href => matchPath({ path: href, end: true }, location.pathname)))?.label;
+  const [openGroup, setOpenGroup] = useState(activeGroup || 'Products & Stock');
+  useEffect(() => { if (activeGroup) setOpenGroup(activeGroup); }, [activeGroup]);
 
   const visibleItems = navigationItems.filter(
     (item) => role === 'manager'
@@ -122,9 +134,22 @@ export function Sidebar() {
       </SidebarHeader>
 
       <SidebarContent className="gap-1 px-3 py-5">
-        <SidebarGroup className="p-0">
-          <SidebarMenu className="gap-1.5">
-            {visibleItems.map((item) => {
+        {visibleItems.filter(item => ['/dashboard', '/dashboard/purchases', '/dashboard/bottles'].includes(item.href)).map(item => {
+          const Icon = item.icon;
+          return <SidebarGroup key={item.href} className="p-0"><SidebarMenu><SidebarMenuItem><SidebarMenuButton asChild isActive={location.pathname === item.href} tooltip={item.label} className="h-11 rounded-2xl px-3 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white data-[active=true]:bg-[#e5bf77] data-[active=true]:font-semibold data-[active=true]:text-[#102c39]"><Link to={item.href}><span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/10"><Icon className="size-[18px]" aria-hidden="true" /></span><span>{item.label}</span></Link></SidebarMenuButton></SidebarMenuItem></SidebarMenu></SidebarGroup>;
+        })}
+        {navigationGroups.map(group => {
+          const items = visibleItems.filter(item => group.items.includes(item.href));
+          if (!items.length) return null;
+          const isOpen = openGroup === group.label;
+          return <Collapsible key={group.label} open={isOpen} onOpenChange={open => setOpenGroup(open ? group.label : '')}>
+            <SidebarGroup className="p-0">
+              <CollapsibleTrigger className="flex h-11 w-full items-center justify-between rounded-xl px-3 text-xs font-bold uppercase tracking-wider text-white/60 hover:bg-white/10 hover:text-white">
+                {group.label}<ChevronDown className={`size-4 transition-transform ${isOpen ? '' : '-rotate-90'}`} />
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+          <SidebarMenu className="gap-1.5 pt-1">
+            {items.map((item) => {
               const Icon = item.icon;
               const isActive = location.pathname === item.href;
 
@@ -145,7 +170,10 @@ export function Sidebar() {
               );
             })}
           </SidebarMenu>
-        </SidebarGroup>
+              </CollapsibleContent>
+            </SidebarGroup>
+          </Collapsible>;
+        })}
       </SidebarContent>
 
       <SidebarFooter className="border-t border-white/10 p-3">

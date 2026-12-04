@@ -2,7 +2,27 @@
 
 This runbook covers Stages 2-10 and the additive verification repair. It does not authorize a production deployment.
 
+## Current frontend compatibility (2026-12-04)
+
+The configured `bar_new` database and deployed `pin-login` function currently use four-digit PINs for active, PIN-enabled accounts across roles. The frontend matches this contract through `src/lib/pinPolicy.ts`. Only super admins can set or clear PINs on this database; setting a PIN also replaces the account's Auth password. The three seeded staff, manager and admin accounts were verified through the deployed `pin-login` endpoint.
+
+The later six-digit staff-only migrations and Edge Function source below are not the current live PIN contract. Their security contract tests check those source files, not the deployed database. If deploying that newer backend, update the frontend PIN policy and PIN management permissions together with it.
+
 ## Mandatory environment gate
+
+### Targeted cashier-session repair (2026-12-04)
+
+Installed `20261123020000_stage4_5_cashier_sessions` and `20261204000000_repair_cashier_expected_cash` on the configured database using `scripts/apply-cashier-session-repair.cjs --apply`. Both versions are recorded in Supabase migration history. The script first checks the drawer lifecycle and unauthorized lookup in a rolled-back transaction, then atomically applies the schema and requests a PostgREST cache reload. A real seeded staff login subsequently received HTTP 200 from `get_active_cashier_session`.
+
+This targeted repair does not deploy the other stages. The four-digit PIN backend remains unchanged.
+
+### Targeted checkout and monitoring repair (2026-12-04)
+
+Installed `20261204010000_repair_live_pos_rpcs` using `scripts/apply-pos-rpc-repair.cjs --apply`. This adds the missing atomic checkout function and the v2 device heartbeat, preserving the existing PIN system and legacy endpoints. Rollback validation covered cash, Seylan and DFCC sales, retry idempotency, stock deductions, device registration, held-command polling and unauthenticated heartbeat rejection. Test sales were rolled back. Live REST checks returned 204 for heartbeat and 200 for held commands; checkout reached its input validation rather than returning a missing-function error.
+
+The frontend now registers the current user's device before polling held commands and only caches successful heartbeats. Cash Drawer and Number Pad dialogs have accessible descriptions. `cashier_record_credit_payment` remains a separate undeployed capability; this repair does not claim that all later backend stages are installed.
+
+### Full stage deployment prerequisites
 
 1. Obtain a dedicated Supabase staging project containing synthetic data only.
 2. Record its project name, project reference, organization and owner.

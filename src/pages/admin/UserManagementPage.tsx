@@ -14,6 +14,7 @@ import { UserRole, useAuth } from '@/hooks/useAuth';
 import { Users, UserPlus, Edit, KeyRound } from 'lucide-react';
 import { usePagination } from '@/hooks/usePagination';
 import { PaginationControls } from '@/components/ui/PaginationControls';
+import { PIN_LENGTH, PIN_PATTERN, isValidPin } from '@/lib/pinPolicy';
 
 interface UserProfile {
   id: string;
@@ -162,6 +163,7 @@ export default function UserManagementPage() {
   };
 
   const openPinDialog = (user: UserProfile) => {
+    if (profile?.role !== 'super_admin') return;
     setPinTargetUser(user);
     setPinValue('');
     setPinDialogOpen(true);
@@ -169,10 +171,10 @@ export default function UserManagementPage() {
 
   const handleSetPin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pinTargetUser) return;
+    if (!pinTargetUser || profile?.role !== 'super_admin') return;
 
-    if (!/^\d{6}$/.test(pinValue)) {
-      toast({ title: 'Invalid PIN', description: 'PIN must be exactly 6 digits', variant: 'destructive' });
+    if (!isValidPin(pinValue)) {
+      toast({ title: 'Invalid PIN', description: `PIN must be exactly ${PIN_LENGTH} digits`, variant: 'destructive' });
       return;
     }
 
@@ -197,7 +199,7 @@ export default function UserManagementPage() {
   };
 
   const handleClearPin = async () => {
-    if (!pinTargetUser) return;
+    if (!pinTargetUser || profile?.role !== 'super_admin') return;
     setPinSubmitting(true);
     try {
       const { error } = await supabase.rpc('admin_clear_staff_pin', { p_user_id: pinTargetUser.id });
@@ -323,7 +325,7 @@ export default function UserManagementPage() {
                   />
                 </div>
               )}
-              {!editingUser && formData.role === 'staff' && <p className="rounded-md bg-muted p-3 text-sm text-muted-foreground">Cashiers sign in only with the six-digit PIN set after account creation.</p>}
+              {!editingUser && <p className="rounded-md bg-muted p-3 text-sm text-muted-foreground">A super admin can set a {PIN_LENGTH}-digit sign-in PIN after account creation.</p>}
               <Button type="submit" className="w-full">
                 {editingUser ? 'Update User' : 'Create User'}
               </Button>
@@ -340,21 +342,21 @@ export default function UserManagementPage() {
             </DialogHeader>
             <form onSubmit={handleSetPin} className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="pin">6-digit PIN</Label>
+                <Label htmlFor="pin">{PIN_LENGTH}-digit PIN</Label>
                 <Input
                   id="pin"
                   type="password"
                   inputMode="numeric"
-                  pattern="\d{6}"
-                  maxLength={6}
+                  pattern={PIN_PATTERN}
+                  maxLength={PIN_LENGTH}
                   value={pinValue}
-                  onChange={(e) => setPinValue(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="••••••"
+                  onChange={(e) => setPinValue(e.target.value.replace(/\D/g, '').slice(0, PIN_LENGTH))}
+                  placeholder={'•'.repeat(PIN_LENGTH)}
                   className="text-center text-2xl tracking-[0.5em]"
                   required
                 />
                 <p className="text-xs text-gray-500">
-                  Used at the POS counter to sign in without email/password. Setting a new PIN replaces the old one.
+                  Used to sign in with the keypad. Setting a new PIN also replaces this account's email sign-in password.
                 </p>
               </div>
               <div className="flex gap-2">
@@ -369,7 +371,7 @@ export default function UserManagementPage() {
                     Disable PIN
                   </Button>
                 )}
-                <Button type="submit" className="flex-1" disabled={pinSubmitting || pinValue.length !== 6}>
+                <Button type="submit" className="flex-1" disabled={pinSubmitting || !isValidPin(pinValue)}>
                   {pinSubmitting ? 'Saving...' : 'Save PIN'}
                 </Button>
               </div>
@@ -432,7 +434,7 @@ export default function UserManagementPage() {
                       >
                         <Edit className="h-4 w-4" />
                       </Button>
-                      {user.role === 'staff' && <Button
+                      {profile?.role === 'super_admin' && <Button
                         variant="outline"
                         size="sm"
                         onClick={() => openPinDialog(user)}

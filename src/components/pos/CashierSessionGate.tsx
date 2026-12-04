@@ -4,7 +4,7 @@ import { useCashierSession } from '@/hooks/useCashierSession';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { WalletCards } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -54,7 +54,7 @@ export function CashierSessionGate({ children }: { children: React.ReactNode }) 
     {children}
     <Button className="fixed bottom-4 right-4 z-[70] gap-2 shadow-xl" onClick={() => setDialog(true)}><WalletCards className="h-4 w-4" />Cash Drawer</Button>
     <Dialog open={dialog} onOpenChange={setDialog}><DialogContent>
-      <DialogHeader><DialogTitle>Cash Drawer</DialogTitle></DialogHeader>
+      <DialogHeader><DialogTitle>Cash Drawer</DialogTitle><DialogDescription>Record cash movements or credit payments, or count and close your drawer.</DialogDescription></DialogHeader>
       <div className="grid grid-cols-2 gap-2">{(['cash_in','cash_out','credit_payment','close'] as const).map(value => <Button key={value} variant={action===value?'default':'outline'} onClick={async () => { setAction(value); setError(null); if(value==='close') setExpected(await drawer.expectedCash()); }}>{value==='cash_in'?'Cash In':value==='cash_out'?'Cash Out':value==='credit_payment'?'Credit Payment':'Close'}</Button>)}</div>
       {action==='close' && expected!==null && <div className="rounded-lg bg-slate-100 p-3 text-sm">Expected drawer cash: <strong>Rs {expected.toFixed(2)}</strong></div>}
       <div className="space-y-2"><Label>{action==='close'?'Actual counted cash':'Amount'}</Label><Input type="number" min="0" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} /></div>

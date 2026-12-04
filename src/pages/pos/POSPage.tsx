@@ -959,18 +959,18 @@ export default function POSPage() {
                 Log out
               </Button>
             </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Log out of this register?</AlertDialogTitle>
-                <AlertDialogDescription>
+            <AlertDialogContent className="!w-[min(900px,calc(100vw-2rem))] !max-w-none gap-8 p-8 sm:gap-10 sm:p-14">
+              <AlertDialogHeader className="space-y-4">
+                <AlertDialogTitle className="text-2xl sm:text-3xl">Log out of this register?</AlertDialogTitle>
+                <AlertDialogDescription className="text-base leading-relaxed sm:text-lg">
                   {cart.length > 0 || returnCart.length > 0 || damageCart.length > 0 || selectedBottles.length > 0
                     ? 'The current unfinished sale will be lost. Saved offline transactions will stay on this device and sync when it is online.'
                     : 'You will return to the PIN sign-in screen. Saved offline transactions will stay on this device.'}
                 </AlertDialogDescription>
               </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Keep working</AlertDialogCancel>
-                <AlertDialogAction onClick={() => void signOut()}>Log out</AlertDialogAction>
+              <AlertDialogFooter className="gap-4 sm:gap-6">
+                <AlertDialogCancel className="h-16 min-w-48 px-8 text-lg">Keep working</AlertDialogCancel>
+                <AlertDialogAction className="h-16 min-w-40 px-8 text-lg" onClick={() => void signOut()}>Log out</AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
@@ -1553,6 +1553,7 @@ export default function POSPage() {
                 <div className="grid grid-cols-4 gap-2">
                   {(['cash','seylan','dfcc','split'] as const).map(method => <Button key={method} type="button" variant={paymentMethod===method?'default':'outline'} onClick={()=>{setPaymentMethod(method);if(method!=='cash')setCashReceived('');}}>{method==='split'?'Split':method.toUpperCase()}</Button>)}
                 </div>
+                {paymentMethod === 'cash' && <>
                 <div className="flex items-center gap-2">
                   <span className="text-base font-medium text-slate-600 shrink-0">Cash Received</span>
                   <button
@@ -1602,6 +1603,7 @@ export default function POSPage() {
                     </div>
                   )
                 )}
+                </>}
                 {paymentMethod === 'split' && <div className="space-y-3 rounded-lg border p-3">
                   <div className="space-y-1"><Label>Cash portion</Label><Input type="number" min="0.01" max={cartTotal-0.01} step="0.01" value={splitCash} onChange={e=>setSplitCash(e.target.value)} /></div>
                   <div className="grid grid-cols-2 gap-2"><Button type="button" variant={splitCardMethod==='seylan'?'default':'outline'} onClick={()=>setSplitCardMethod('seylan')}>Seylan card</Button><Button type="button" variant={splitCardMethod==='dfcc'?'default':'outline'} onClick={()=>setSplitCardMethod('dfcc')}>DFCC card</Button></div>
@@ -1773,7 +1775,7 @@ export default function POSPage() {
       />
 
       <NumberPadDialog
-        open={padOpen}
+        open={padOpen && paymentMethod === 'cash' && saleType === 'cash' && cartTotal > 0}
         onOpenChange={setPadOpen}
         onCloseAutoFocus={focusSearchOnDialogClose}
         initialValue={cashReceived}

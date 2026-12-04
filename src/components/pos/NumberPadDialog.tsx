@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Delete } from 'lucide-react';
 
@@ -124,6 +124,7 @@ export function NumberPadDialog({
       >
         <DialogHeader>
           <DialogTitle className="text-center text-xl text-slate-700">{title}</DialogTitle>
+          <DialogDescription className="sr-only">Enter {title.toLowerCase()} using the number pad, then select {confirmLabel}.</DialogDescription>
         </DialogHeader>
 
         <div className={hasSidePanel ? 'grid items-start gap-5 md:grid-cols-[minmax(0,240px)_minmax(0,1fr)]' : 'grid gap-4'}>

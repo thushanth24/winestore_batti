@@ -5,6 +5,7 @@ import {
   markDiagnosticSyncSuccess,
   recordDiagnosticError,
   setDiagnosticQueueError,
+  sendDeviceHeartbeat,
 } from '@/lib/deviceMonitoring';
 
 const DATABASE_NAME = 'winestore-pos-offline';
@@ -310,6 +311,8 @@ function reportHeldOperation(operation: OfflinePOSOperation): void {
 async function applyHeldCommands(): Promise<void> {
   if (!navigator.onLine) return;
   try {
+    // Register this device for the current account before asking for commands.
+    await sendDeviceHeartbeat(await countPOSOperations(), { force: true });
     const { data, error } = await supabase.rpc('pos_monitor_get_held_commands', {
       p_device_id: getDeviceId(),
     });

@@ -122,7 +122,8 @@ export async function sendDeviceHeartbeat(
 
   if (!options.force && signature === lastHeartbeatSignature && !keepaliveDue) return;
 
-  await supabase.rpc('pos_monitor_heartbeat_v2', payload);
+  const { error } = await supabase.rpc('pos_monitor_heartbeat_v2', payload);
+  if (error) throw error;
   lastHeartbeatSignature = signature;
   lastHeartbeatAt = now;
 }

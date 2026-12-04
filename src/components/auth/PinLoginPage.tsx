@@ -8,8 +8,8 @@ import { Delete } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { withTimeout } from '@/lib/async';
 import { getDeviceId } from '@/lib/deviceMonitoring';
+import { PIN_LENGTH } from '@/lib/pinPolicy';
 
-const PIN_LENGTH = 6;
 const REQUEST_TIMEOUT_MS = 12000;
 const PROFILE_WAIT_MS = 15000;
 
@@ -212,8 +212,8 @@ export default function PinLoginPage() {
               alt="TillMate"
               className="mb-4 w-32 select-none lg:hidden"
             />
-            <h1 className="text-2xl font-bold text-white">Staff Sign In</h1>
-            <p className="text-sm text-slate-400 mt-1">Enter your PIN to continue</p>
+            <h1 className="text-2xl font-bold text-white">PIN Sign In</h1>
+            <p className="text-sm text-slate-400 mt-1">Enter your {PIN_LENGTH}-digit PIN to continue</p>
           </div>
 
           <motion.div
