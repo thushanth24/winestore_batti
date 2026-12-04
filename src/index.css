@@ -1,0 +1,324 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
+All colors MUST be HSL.
+*/
+
+@layer base {
+  :root {
+    --background: 42 33% 97%;
+    --foreground: 220 28% 16%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 220 28% 16%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 28% 16%;
+
+    --primary: 188 72% 31%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 35 78% 92%;
+    --secondary-foreground: 220 30% 20%;
+
+    --muted: 40 22% 93%;
+    --muted-foreground: 220 12% 45%;
+
+    --accent: 40 90% 62%;
+    --accent-foreground: 220 30% 16%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 36 25% 86%;
+    --input: 36 25% 86%;
+    --ring: 188 72% 31%;
+
+    --radius: 1.15rem;
+
+    --sidebar-background: 220 35% 15%;
+
+    --sidebar-foreground: 38 35% 92%;
+
+    --sidebar-primary: 40 90% 62%;
+
+    --sidebar-primary-foreground: 220 35% 15%;
+
+    --sidebar-accent: 218 28% 22%;
+
+    --sidebar-accent-foreground: 38 35% 92%;
+
+    --sidebar-border: 218 24% 28%;
+
+    --sidebar-ring: 40 90% 62%;
+  }
+
+  .dark {
+    --background: 220 35% 10%;
+    --foreground: 38 35% 92%;
+
+    --card: 220 32% 14%;
+    --card-foreground: 38 35% 92%;
+
+    --popover: 220 32% 14%;
+    --popover-foreground: 38 35% 92%;
+
+    --primary: 40 90% 62%;
+    --primary-foreground: 220 35% 15%;
+
+    --secondary: 218 28% 22%;
+    --secondary-foreground: 38 35% 92%;
+
+    --muted: 218 28% 22%;
+    --muted-foreground: 38 18% 70%;
+
+    --accent: 188 72% 31%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 218 28% 25%;
+    --input: 218 28% 25%;
+    --ring: 40 90% 62%;
+    --sidebar-background: 220 38% 8%;
+    --sidebar-foreground: 38 35% 92%;
+    --sidebar-primary: 40 90% 62%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 218 28% 18%;
+    --sidebar-accent-foreground: 38 35% 92%;
+    --sidebar-border: 218 28% 20%;
+    --sidebar-ring: 40 90% 62%;
+  }
+}
+
+/* Smooth scrolling for the entire app */
+html {
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Custom scrollbar styling */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: hsl(var(--background));
+}
+
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.5);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.7);
+}
+
+@layer base {
+  body {
+    font-family: 'Trebuchet MS', 'Segoe UI', sans-serif;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: Georgia, 'Times New Roman', serif;
+  }
+
+  * {
+    @apply border-border;
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--muted-foreground) / 0.5) hsl(var(--background));
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    background-color: hsl(var(--background));
+    background-image: radial-gradient(circle at 100% 0%, hsl(40 90% 62% / 0.10), transparent 28rem);
+  }
+
+  html {
+    background-color: hsl(var(--background));
+  }
+
+  /* Hide scrollbars for webkit browsers (Chrome, Safari, Edge) */
+  * {
+    scrollbar-width: none; /* Firefox */
+    -ms-overflow-style: none; /* Internet Explorer 10+ */
+  }
+
+  *::-webkit-scrollbar {
+    display: none; /* Webkit browsers */
+  }
+
+  /* Ensure scrolling still works */
+  html, body {
+    overflow-x: hidden;
+  }
+}
+
+@layer components {
+  .store-metric {
+    border-radius: 1.5rem;
+    box-shadow: 0 20px 42px -30px rgb(16 44 57 / 0.45);
+  }
+  .store-metric--teal { background: #d9efea; color: #145f5c; }
+  .store-metric--navy { background: #173847; color: #fff7e9; }
+  .store-metric--amber { background: #f8ead0; color: #715127; }
+  .store-metric--cream { background: #f1eee7; color: #264458; }
+}
+
+/* Store Pulse visual language for every operational/admin screen. Kept
+   outside Tailwind layers so it can normalize older one-off blue/purple
+   utility combinations without rewriting each page. */
+.admin-pulse-page {
+  width: 100%;
+  max-width: 1500px;
+  min-height: 100%;
+  margin-inline: auto;
+  color: #102c39;
+  background:
+    radial-gradient(circle at 100% 0%, rgb(229 191 119 / 0.13), transparent 24rem),
+    radial-gradient(circle at 0% 35%, rgb(24 139 132 / 0.06), transparent 28rem);
+}
+
+.admin-pulse-page h1,
+.admin-pulse-page h2,
+.admin-pulse-page h3,
+.admin-pulse-page [class*="text-slate-900"],
+.admin-pulse-page [class*="text-gray-900"] {
+  color: #102c39 !important;
+}
+
+.admin-pulse-page h1 {
+  letter-spacing: -0.025em;
+}
+
+.admin-pulse-page [class*="bg-gradient-to-r"][class*="from-blue-600"],
+.admin-pulse-page [class*="bg-gradient-to-r"][class*="from-indigo-600"],
+.admin-pulse-page [class*="bg-gradient-to-br"][class*="from-slate-700"] {
+  border: 1px solid rgb(255 255 255 / 0.10) !important;
+  border-radius: 1.6rem !important;
+  background-color: #102c39 !important;
+  background-image: none !important;
+  box-shadow: 0 24px 60px -34px rgb(16 44 57 / 0.72) !important;
+}
+
+.admin-pulse-page [class*="bg-gradient-to-r"][class*="from-blue-600"] h1,
+.admin-pulse-page [class*="bg-gradient-to-r"][class*="from-indigo-600"] h1,
+.admin-pulse-page [class*="bg-gradient-to-br"][class*="from-slate-700"] h1,
+.admin-pulse-page [class*="bg-gradient-to-r"][class*="from-blue-600"] h2,
+.admin-pulse-page [class*="bg-gradient-to-r"][class*="from-indigo-600"] h2,
+.admin-pulse-page [class*="bg-gradient-to-br"][class*="from-slate-700"] h2 {
+  color: white !important;
+}
+
+.admin-pulse-page button[class*="bg-gradient-to-r"],
+.admin-pulse-page button[class*="bg-blue-"],
+.admin-pulse-page button[class*="bg-indigo-"],
+.admin-pulse-page button[class*="bg-purple-"] {
+  border-color: transparent !important;
+  border-radius: 0.9rem !important;
+  background-color: #188b84 !important;
+  background-image: none !important;
+  color: white !important;
+  box-shadow: 0 12px 26px -18px rgb(24 139 132 / 0.9) !important;
+}
+
+.admin-pulse-page button[class*="bg-gradient-to-r"]:hover,
+.admin-pulse-page button[class*="bg-blue-"]:hover,
+.admin-pulse-page button[class*="bg-indigo-"]:hover,
+.admin-pulse-page button[class*="bg-purple-"]:hover {
+  background-color: #176a63 !important;
+}
+
+.admin-pulse-page [class*="from-indigo-50"],
+.admin-pulse-page [class*="from-blue-50"],
+.admin-pulse-page [class*="bg-blue-50"],
+.admin-pulse-page [class*="bg-indigo-50"],
+.admin-pulse-page [class*="bg-purple-50"] {
+  background-color: #f7f4ed !important;
+  background-image: none !important;
+}
+
+.admin-pulse-page [class*="text-blue-"],
+.admin-pulse-page [class*="text-indigo-"],
+.admin-pulse-page [class*="text-purple-"] {
+  color: #176a63 !important;
+}
+
+.admin-pulse-page [class*="bg-blue-100"],
+.admin-pulse-page [class*="bg-indigo-100"],
+.admin-pulse-page [class*="bg-purple-100"] {
+  background-color: #d9efea !important;
+}
+
+.admin-pulse-page [class*="border-blue-"],
+.admin-pulse-page [class*="border-indigo-"],
+.admin-pulse-page [class*="border-purple-"] {
+  border-color: #b5d6ce !important;
+}
+
+.admin-pulse-page [class*="bg-white"],
+.admin-pulse-page .bg-card {
+  border-color: #e8e1d3;
+}
+
+.admin-pulse-page .bg-card,
+.admin-pulse-page .shadow-sm,
+.admin-pulse-page .shadow-md {
+  box-shadow: 0 20px 44px -34px rgb(16 44 57 / 0.5);
+}
+
+.admin-pulse-page .bg-card {
+  overflow: hidden;
+  border-radius: 1.45rem;
+  background-color: rgb(255 255 255 / 0.94);
+}
+
+.admin-pulse-page thead {
+  background-color: #f7f4ed !important;
+}
+
+.admin-pulse-page th {
+  color: #397c7c !important;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.admin-pulse-page tbody tr {
+  border-color: #eee9df;
+  transition: background-color 160ms ease;
+}
+
+.admin-pulse-page tbody tr:hover {
+  background-color: #f0f7f4 !important;
+}
+
+.admin-pulse-page input:focus,
+.admin-pulse-page textarea:focus,
+.admin-pulse-page button:focus-visible {
+  border-color: #188b84 !important;
+  box-shadow: 0 0 0 3px rgb(24 139 132 / 0.16) !important;
+}
+
+.admin-pulse-page [role="progressbar"],
+.admin-pulse-page [class*="border-b-2"][class*="border-blue-"] {
+  border-color: #188b84 !important;
+}
+
+@media (max-width: 767px) {
+  .admin-pulse-page {
+    background: radial-gradient(circle at 100% 0%, rgb(229 191 119 / 0.12), transparent 18rem);
+  }
+
+  .admin-pulse-page [class*="bg-gradient-to-r"][class*="from-blue-600"],
+  .admin-pulse-page [class*="bg-gradient-to-r"][class*="from-indigo-600"] {
+    border-radius: 1.25rem !important;
+  }
+}

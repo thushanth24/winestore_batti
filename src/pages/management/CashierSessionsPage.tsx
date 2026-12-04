@@ -1,0 +1,37 @@
+import { useEffect, useState } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import '@/types/supabase_rpc';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useToast } from '@/hooks/use-toast';
+
+interface SessionRow { id:string; cashier_id:string; terminal_id:string; status:string; opening_cash:number; opened_at:string; closed_at:string|null; expected_cash:number|null; actual_cash:number|null; cash_difference:number|null; reconciliation_note:string|null }
+interface TerminalRow { id:string; label:string|null; last_seen_at:string; last_user_id:string|null }
+
+export default function CashierSessionsPage() {
+  const [sessions,setSessions]=useState<SessionRow[]>([]); const [names,setNames]=useState<Record<string,string>>({});
+  const [terminals,setTerminals]=useState<TerminalRow[]>([]);
+  const [target,setTarget]=useState<SessionRow|null>(null); const [actual,setActual]=useState(''); const [note,setNote]=useState('');
+  const { toast }=useToast();
+  const load=async()=>{
+    const {data,error}=await supabase.from('cashier_sessions').select('*').order('opened_at',{ascending:false}).limit(200);
+    if(error){toast({title:'Could not load sessions',description:error.message,variant:'destructive'});return;}
+    const rows=(data||[]) as SessionRow[]; setSessions(rows);
+    const terminalResult=await supabase.from('pos_terminals').select('id,label,last_seen_at,last_user_id').order('last_seen_at',{ascending:false});
+    if(!terminalResult.error)setTerminals((terminalResult.data||[]) as TerminalRow[]);
+    const ids=[...new Set(rows.map(row=>row.cashier_id))];
+    if(ids.length){const result=await supabase.from('profiles').select('id,full_name').in('id',ids);setNames(Object.fromEntries((result.data||[]).map(p=>[p.id,p.full_name])));}
+  };
+  useEffect(()=>{void load();},[]);
+  const reconcile=async()=>{if(!target)return;const {error}=await supabase.rpc('reconcile_cashier_session',{p_session_id:target.id,p_actual_cash:Number(actual),p_note:note});if(error){toast({title:'Reconciliation failed',description:error.message,variant:'destructive'});return;}toast({title:'Session reconciled'});setTarget(null);setActual('');setNote('');void load();};
+  return <div className="space-y-6"><div><h1 className="text-3xl font-bold">Cashier Sessions</h1><p className="text-muted-foreground">Drawer reconciliation and multi-terminal activity</p></div>
+    <Card><CardHeader><CardTitle>Terminal activity</CardTitle></CardHeader><CardContent><div className="grid gap-3 md:grid-cols-3">{terminals.map(terminal=><div key={terminal.id} className="rounded-lg border p-3"><p className="font-medium">{terminal.label||`Terminal ${terminal.id.slice(0,8)}`}</p><p className="text-sm text-muted-foreground">Last seen {new Date(terminal.last_seen_at).toLocaleString()}</p><p className="text-xs text-muted-foreground">{terminal.last_user_id?names[terminal.last_user_id]||terminal.last_user_id.slice(0,8):'No Cashier'}</p></div>)}</div></CardContent></Card>
+    <Card><CardHeader><CardTitle>Recent sessions</CardTitle></CardHeader><CardContent><Table><TableHeader><TableRow><TableHead>Cashier</TableHead><TableHead>Terminal</TableHead><TableHead>Opened</TableHead><TableHead>Status</TableHead><TableHead>Expected</TableHead><TableHead>Actual</TableHead><TableHead>Difference</TableHead><TableHead /></TableRow></TableHeader><TableBody>{sessions.map(row=><TableRow key={row.id}><TableCell>{names[row.cashier_id]||row.cashier_id}</TableCell><TableCell className="font-mono text-xs">{row.terminal_id.slice(0,8)}</TableCell><TableCell>{new Date(row.opened_at).toLocaleString()}</TableCell><TableCell>{row.status.replace('_',' ')}</TableCell><TableCell>{row.expected_cash==null?'—':`Rs ${Number(row.expected_cash).toFixed(2)}`}</TableCell><TableCell>{row.actual_cash==null?'—':`Rs ${Number(row.actual_cash).toFixed(2)}`}</TableCell><TableCell>{row.cash_difference==null?'—':`Rs ${Number(row.cash_difference).toFixed(2)}`}</TableCell><TableCell>{row.status==='pending_reconciliation'&&<Button size="sm" onClick={()=>setTarget(row)}>Reconcile</Button>}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>
+    <Dialog open={Boolean(target)} onOpenChange={open=>!open&&setTarget(null)}><DialogContent><DialogHeader><DialogTitle>Reconcile interrupted drawer</DialogTitle></DialogHeader><p className="text-sm">Expected: <strong>Rs {Number(target?.expected_cash||0).toFixed(2)}</strong></p><div className="space-y-2"><Label>Actual counted cash</Label><Input type="number" min="0" step="0.01" value={actual} onChange={e=>setActual(e.target.value)} /></div><div className="space-y-2"><Label>Reconciliation note</Label><Input value={note} onChange={e=>setNote(e.target.value)} /></div><Button disabled={!actual||!note.trim()} onClick={()=>void reconcile()}>Complete reconciliation</Button></DialogContent></Dialog>
+  </div>;
+}
+

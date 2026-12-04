@@ -1,0 +1,67 @@
+import { useEffect, useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { useCashierSession } from '@/hooks/useCashierSession';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { WalletCards } from 'lucide-react';
+import { supabase } from '@/integrations/supabase/client';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+
+const message = (error: unknown) => error instanceof Error ? error.message : String((error as { message?: string })?.message || error);
+
+export function CashierSessionGate({ children }: { children: React.ReactNode }) {
+  const { profile } = useAuth();
+  const drawer = useCashierSession(profile?.role === 'staff' ? profile.id : undefined);
+  const [opening, setOpening] = useState('');
+  const [dialog, setDialog] = useState(false);
+  const [action, setAction] = useState<'cash_in' | 'cash_out' | 'credit_payment' | 'close'>('cash_in');
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const [expected, setExpected] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [customers,setCustomers]=useState<Array<{id:string;name:string;outstanding_balance:number}>>([]);
+  const [customerId,setCustomerId]=useState('');
+  useEffect(()=>{if(dialog&&navigator.onLine)void supabase.from('credit_customers').select('id,name,outstanding_balance').eq('is_active',true).gt('outstanding_balance',0).order('name').then(({data})=>setCustomers((data||[]) as Array<{id:string;name:string;outstanding_balance:number}>));},[dialog]);
+
+  if (profile?.role !== 'staff') return <>{children}</>;
+  if (drawer.loading) return <div className="grid min-h-screen place-items-center bg-slate-950 text-white">Loading Cashier session…</div>;
+  if (!drawer.session) return <div className="grid min-h-screen place-items-center bg-slate-950 p-6 text-white">
+    <form className="w-full max-w-sm space-y-5 rounded-2xl bg-slate-900 p-6 shadow-xl" onSubmit={async event => {
+      event.preventDefault(); setBusy(true); setError(null);
+      try { await drawer.open(Number(opening)); } catch (err) { setError(message(err)); } finally { setBusy(false); }
+    }}>
+      <div><h1 className="text-2xl font-bold">Open cash drawer</h1><p className="mt-1 text-sm text-slate-400">Enter the cash physically available before taking the first sale.</p></div>
+      <div className="space-y-2"><Label htmlFor="opening-cash">Opening cash</Label><Input id="opening-cash" type="number" min="0" step="0.01" value={opening} onChange={e => setOpening(e.target.value)} required className="bg-white text-slate-950" /></div>
+      {(error || drawer.error) && <p className="text-sm text-red-400">{error || drawer.error}</p>}
+      <Button className="w-full" disabled={busy}>{busy ? 'Opening…' : 'Start session'}</Button>
+    </form>
+  </div>;
+  if (drawer.session.terminal_id !== drawer.terminalId) return <div className="grid min-h-screen place-items-center bg-slate-950 p-6 text-white"><div className="max-w-md rounded-2xl bg-slate-900 p-6"><h1 className="text-xl font-bold">Session active on another terminal</h1><p className="mt-2 text-slate-300">Close that drawer first, or ask a Manager or Administrator to reconcile the interrupted session.</p></div></div>;
+
+  const submit = async () => {
+    setBusy(true); setError(null);
+    try {
+      if (action === 'close') await drawer.close(Number(amount));
+      else if(action==='credit_payment') await drawer.collectCredit(customerId,Number(amount),reason);
+      else await drawer.moveCash(action, Number(amount), reason);
+      setDialog(false); setAmount(''); setReason(''); setExpected(null); setCustomerId('');
+    } catch (err) { setError(message(err)); } finally { setBusy(false); }
+  };
+  return <>
+    {children}
+    <Button className="fixed bottom-4 right-4 z-[70] gap-2 shadow-xl" onClick={() => setDialog(true)}><WalletCards className="h-4 w-4" />Cash Drawer</Button>
+    <Dialog open={dialog} onOpenChange={setDialog}><DialogContent>
+      <DialogHeader><DialogTitle>Cash Drawer</DialogTitle></DialogHeader>
+      <div className="grid grid-cols-2 gap-2">{(['cash_in','cash_out','credit_payment','close'] as const).map(value => <Button key={value} variant={action===value?'default':'outline'} onClick={async () => { setAction(value); setError(null); if(value==='close') setExpected(await drawer.expectedCash()); }}>{value==='cash_in'?'Cash In':value==='cash_out'?'Cash Out':value==='credit_payment'?'Credit Payment':'Close'}</Button>)}</div>
+      {action==='close' && expected!==null && <div className="rounded-lg bg-slate-100 p-3 text-sm">Expected drawer cash: <strong>Rs {expected.toFixed(2)}</strong></div>}
+      <div className="space-y-2"><Label>{action==='close'?'Actual counted cash':'Amount'}</Label><Input type="number" min="0" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} /></div>
+      {action==='credit_payment'&&<div className="space-y-2"><Label>Customer</Label><Select value={customerId} onValueChange={setCustomerId}><SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger><SelectContent>{customers.map(customer=><SelectItem key={customer.id} value={customer.id}>{customer.name} · Rs {Number(customer.outstanding_balance).toFixed(2)}</SelectItem>)}</SelectContent></Select></div>}
+      {action!=='close' && <div className="space-y-2"><Label>Reason</Label><Input value={reason} onChange={e=>setReason(e.target.value)} /></div>}
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <Button disabled={busy || !amount || (action!=='close'&&!reason.trim()) || (action==='credit_payment'&&!customerId)} onClick={()=>void submit()}>{busy?'Saving…':action==='close'?'Close session':action==='credit_payment'?'Record collection':'Record movement'}</Button>
+    </DialogContent></Dialog>
+  </>;
+}

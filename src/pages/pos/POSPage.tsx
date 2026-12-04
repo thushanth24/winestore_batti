@@ -1,0 +1,1797 @@
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { supabase } from '@/integrations/supabase/client';
+import '@/types/supabase_rpc';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { NumberPadDialog } from '@/components/pos/NumberPadDialog';
+import { AppUpdateButton } from '@/components/AppUpdateButton';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
+import { useToast } from '@/hooks/use-toast';
+import { Search, Plus, Minus, Trash2, ShoppingCart, LogOut, Banknote, UserRound, Recycle, ArrowLeft, Image as ImageIcon, Type, Undo2, X, CloudOff, RefreshCw, BadgePercent, TriangleAlert } from 'lucide-react';
+import {
+  POS_QUEUE_CHANGED_EVENT,
+  POS_HELD_COMMAND_APPLIED_EVENT,
+  createOfflineOperation,
+  enqueuePOSOperation,
+  getPOSCache,
+  getPOSQueueStatus,
+  getQueuedStockDeltas,
+  setPOSCache,
+  syncPOSOperations,
+  type OfflineOperationKind,
+  type OfflinePOSBottle,
+  type OfflinePOSItem,
+} from '@/lib/offlinePos';
+import { WINESTORE_RELEASE } from '@/lib/appRelease';
+import { addDiagnosticBreadcrumb, recordDiagnosticError } from '@/lib/deviceMonitoring';
+import { getDeviceId } from '@/lib/deviceMonitoring';
+import { getCachedCashierSession } from '@/hooks/useCashierSession';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Label } from '@/components/ui/label';
+
+interface Product {
+  id: string;
+  name: string;
+  sku: string;
+  barcode: string | null;
+  image_url: string | null;
+  price: number;
+  current_stock: number;
+  category_id: string | null;
+  categories?: { name: string } | null;
+}
+
+interface Category {
+  id: string;
+  name: string;
+}
+
+interface BottlePrice {
+  type: string;
+  unit: string;
+  price: number;
+}
+
+interface CartLine {
+  product: Product;
+  quantity: number;
+}
+
+interface LastSubmittedBill {
+  saleType: 'cash' | 'credit';
+  lines: Array<{
+    productId: string;
+    name: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
+  returnLines: Array<{
+    productId: string;
+    name: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
+  bottleCount: number;
+  bottleCredit: number;
+  discountAmount: number;
+  total: number;
+  cashReceived: number | null;
+  changeDue: number | null;
+  customerName: string | null;
+}
+
+interface CreditCustomerOption { id: string; name: string; outstanding_balance: number; credit_limit: number | null }
+
+const SWIPE_DISMISS_THRESHOLD = 80;
+
+function CartLineRow({
+  line,
+  formatMoney,
+  onChangeQuantity,
+  onRemove,
+}: {
+  line: CartLine;
+  formatMoney: (value: number) => string;
+  onChangeQuantity: (productId: string, delta: number) => void;
+  onRemove: (productId: string) => void;
+}) {
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const startXRef = useRef(0);
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    startXRef.current = e.clientX;
+    setDragging(true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!dragging) return;
+    setDragX(Math.min(0, e.clientX - startXRef.current));
+  };
+
+  const endDrag = () => {
+    if (!dragging) return;
+    setDragging(false);
+    if (dragX < -SWIPE_DISMISS_THRESHOLD) {
+      onRemove(line.product.id);
+    } else {
+      setDragX(0);
+    }
+  };
+
+  return (
+    <div className="relative overflow-hidden rounded-xl">
+      <div className="absolute inset-0 flex items-center justify-end gap-2 rounded-xl bg-red-600 px-4 text-white">
+        <Trash2 className="h-5 w-5" />
+        <span className="text-sm font-medium">Remove</span>
+      </div>
+      <div
+        className="relative flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm touch-pan-y select-none"
+        style={{ transform: `translateX(${dragX}px)`, transition: dragging ? 'none' : 'transform 0.2s ease' }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+      >
+        <Button
+          size="icon"
+          className="h-12 w-12 shrink-0 rounded-lg bg-red-600 text-white hover:bg-red-700"
+          onClick={() => onChangeQuantity(line.product.id, -1)}
+        >
+          <Minus className="h-5 w-5" />
+        </Button>
+
+        <div className="flex-1 min-w-0 flex items-center gap-2">
+          {line.product.image_url ? (
+            <img
+              src={line.product.image_url}
+              alt={line.product.name}
+              className="h-10 w-10 rounded-md object-cover border border-slate-200 shrink-0"
+            />
+          ) : (
+            <div className="h-10 w-10 rounded-md bg-slate-100 border border-slate-200 shrink-0" />
+          )}
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-slate-900 truncate">{line.product.name}</div>
+            <div className="text-sm font-bold text-emerald-700">
+              {line.quantity} × {formatMoney(line.product.price)} = {formatMoney(line.quantity * line.product.price)}
+            </div>
+          </div>
+        </div>
+
+        <Button
+          size="icon"
+          className="h-12 w-12 shrink-0 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+          onClick={() => onChangeQuantity(line.product.id, 1)}
+        >
+          <Plus className="h-5 w-5" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export default function POSPage() {
+  const { profile, signOut } = useAuth();
+  const { toast } = useToast();
+
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [bottlePrices, setBottlePrices] = useState<BottlePrice[]>([]);
+  const [bottleQuantities, setBottleQuantities] = useState<Record<string, number>>({});
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  // null = the two entry cards are showing; otherwise the grid for that group.
+  const [imageGroup, setImageGroup] = useState<'with' | 'without' | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [returnCart, setReturnCart] = useState<CartLine[]>([]);
+  const [damageCart, setDamageCart] = useState<CartLine[]>([]);
+  const [entryMode, setEntryMode] = useState<'sale' | 'return' | 'damage'>('sale');
+  const [lastSubmittedBill, setLastSubmittedBill] = useState<LastSubmittedBill | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [charging, setCharging] = useState(false);
+  const [cashReceived, setCashReceived] = useState('');
+  const [saleType, setSaleType] = useState<'cash' | 'credit'>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'seylan' | 'dfcc' | 'split'>('cash');
+  const [splitCash, setSplitCash] = useState('');
+  const [splitCardMethod, setSplitCardMethod] = useState<'seylan' | 'dfcc'>('seylan');
+  const [creditCustomers, setCreditCustomers] = useState<CreditCustomerOption[]>([]);
+  const [creditCustomerId, setCreditCustomerId] = useState('');
+  const [bottleDialogOpen, setBottleDialogOpen] = useState(false);
+  const [bottlePadTarget, setBottlePadTarget] = useState<BottlePrice | null>(null);
+  const [padOpen, setPadOpen] = useState(false);
+  const [discountPadOpen, setDiscountPadOpen] = useState(false);
+  const [discount, setDiscount] = useState('');
+  const [now, setNow] = useState(new Date());
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const [heldCount, setHeldCount] = useState(0);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  // Set when a scan/entry completes (Enter). If the code didn't match, its
+  // number stays in the box; the next scan should replace it rather than
+  // appending onto the leftover digits.
+  const scanCompleteRef = useRef(false);
+
+  useEffect(() => {
+    let disposed = false;
+
+    // Cache-first startup: the till is painted from IndexedDB without waiting
+    // for failed network requests. Online data then refreshes in the background.
+    Promise.all([
+      getPOSCache<Product[]>('products'),
+      getPOSCache<Category[]>('categories'),
+      getPOSCache<BottlePrice[]>('bottle-prices'),
+    ]).then(([cachedProducts, cachedCategories, cachedPrices]) => {
+      if (disposed) return;
+      if (cachedProducts) setProducts(cachedProducts);
+      if (cachedCategories) setCategories(cachedCategories);
+      if (cachedPrices) setBottlePrices(cachedPrices);
+      setLoading(false);
+
+      if (navigator.onLine) {
+        fetchProducts();
+        fetchCategories();
+        fetchBottlePrices();
+        fetchCreditCustomers();
+      }
+    }).catch((error) => {
+      console.error('Could not read the offline POS cache:', error);
+      if (!disposed) setLoading(false);
+      if (navigator.onLine) {
+        fetchProducts();
+        fetchCategories();
+        fetchBottlePrices();
+        fetchCreditCustomers();
+      }
+    });
+
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000 * 30);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+
+    const refreshQueueCount = async () => {
+      const status = await getPOSQueueStatus();
+      if (!disposed) {
+        setQueuedCount(status.total);
+        setHeldCount(status.held);
+      }
+    };
+
+    const runSync = async () => {
+      if (!navigator.onLine || syncingQueue) return;
+      setSyncingQueue(true);
+      const result = await syncPOSOperations();
+      if (disposed) return;
+      setQueuedCount(result.remaining);
+      setHeldCount(result.held);
+      setQueueError(result.lastError);
+      setSyncingQueue(false);
+      if (result.synced > 0) {
+        fetchProducts();
+        toast({
+          title: result.remaining === 0 ? 'Offline sales synced' : 'Some sales synced',
+          description: `${result.synced} saved transaction${result.synced === 1 ? '' : 's'} uploaded.`,
+          duration: 1000,
+        });
+      }
+      if (result.newlyHeld > 0) {
+        toast({
+          title: `${result.newlyHeld} transaction${result.newlyHeld === 1 ? '' : 's'} held for review`,
+          description: 'Later bills will continue syncing. An administrator can retry or cancel the held transaction.',
+          variant: 'destructive',
+          duration: 5000,
+        });
+      }
+    };
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      fetchProducts();
+      fetchCategories();
+      fetchBottlePrices();
+      fetchCreditCustomers();
+      runSync();
+    };
+    const handleOffline = () => setIsOnline(false);
+    const handleQueueChanged = () => refreshQueueCount();
+    const handleHeldCommand = () => {
+      void refreshQueueCount();
+      void fetchProducts();
+    };
+
+    refreshQueueCount();
+    if (navigator.onLine) runSync();
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener(POS_QUEUE_CHANGED_EVENT, handleQueueChanged);
+    window.addEventListener(POS_HELD_COMMAND_APPLIED_EVENT, handleHeldCommand);
+    const retryTimer = window.setInterval(() => {
+      if (navigator.onLine) runSync();
+    }, 15000);
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener(POS_QUEUE_CHANGED_EVENT, handleQueueChanged);
+      window.removeEventListener(POS_HELD_COMMAND_APPLIED_EVENT, handleHeldCommand);
+      window.clearInterval(retryTimer);
+    };
+  }, []);
+
+  const fetchProducts = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('products')
+        .select('id, name, sku, barcode, image_url, price, current_stock, category_id, categories(name)')
+        .order('name')
+        .overrideTypes<Product[], { merge: false }>();
+      if (error) throw error;
+      const queuedStockDeltas = await getQueuedStockDeltas();
+      const nextProducts = (data || []).map((product) => ({
+        ...product,
+        current_stock: product.current_stock + (queuedStockDeltas.get(product.id) || 0),
+      }));
+      setProducts(nextProducts);
+      setPOSCache('products', nextProducts).catch(console.error);
+    } catch (error) {
+      console.error('Error fetching products:', error);
+      const cachedProducts = await getPOSCache<Product[]>('products');
+      if (cachedProducts) {
+        setProducts(cachedProducts);
+      } else {
+        toast({ title: 'Error', description: 'No cached products are available', variant: 'destructive' });
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchCreditCustomers = async () => {
+    const { data, error } = await supabase.from('credit_customers')
+      .select('id,name,outstanding_balance,credit_limit').eq('is_active', true).order('name');
+    if (!error) setCreditCustomers((data || []) as CreditCustomerOption[]);
+  };
+
+  const fetchCategories = async () => {
+    try {
+      const { data, error } = await supabase.from('categories').select('id, name').order('name');
+      if (error) throw error;
+      const nextCategories = data || [];
+      setCategories(nextCategories);
+      setPOSCache('categories', nextCategories).catch(console.error);
+    } catch (error) {
+      console.error('Error fetching categories:', error);
+      const cachedCategories = await getPOSCache<Category[]>('categories');
+      if (cachedCategories) setCategories(cachedCategories);
+    }
+  };
+
+  const fetchBottlePrices = async () => {
+    try {
+      const { data, error } = await supabase.rpc<BottlePrice>('pos_get_bottle_prices', {});
+      if (error) throw error;
+      const nextPrices = data || [];
+      setBottlePrices(nextPrices);
+      setPOSCache('bottle-prices', nextPrices).catch(console.error);
+    } catch (error) {
+      console.error('Error fetching bottle prices:', error);
+      const cachedPrices = await getPOSCache<BottlePrice[]>('bottle-prices');
+      if (cachedPrices) {
+        setBottlePrices(cachedPrices);
+      } else {
+        toast({ title: 'Error', description: 'No cached empty-bottle prices are available', variant: 'destructive' });
+      }
+    }
+  };
+
+  // Only products without a barcode belong in the manual touch grid.
+  // Barcoded products remain in `products` so findByScan can add them, but
+  // they cannot be selected manually from the tiles.
+  const manualProducts = useMemo(
+    () => products.filter((product) => !product.barcode?.trim()),
+    [products]
+  );
+
+  const withImageCount = useMemo(
+    () => manualProducts.filter((product) => !!product.image_url).length,
+    [manualProducts]
+  );
+  const withoutImageCount = manualProducts.length - withImageCount;
+
+  const groupProducts = useMemo(() => {
+    if (imageGroup === 'with') return manualProducts.filter((p) => !!p.image_url);
+    if (imageGroup === 'without') return manualProducts.filter((p) => !p.image_url);
+    return manualProducts;
+  }, [manualProducts, imageGroup]);
+
+  // Only offer category chips that actually have products in the open group —
+  // an empty category is a dead tap on the POS screen.
+  const visibleCategories = useMemo(() => {
+    const present = new Set(groupProducts.map((p) => p.category_id));
+    return categories.filter((c) => present.has(c.id));
+  }, [categories, groupProducts]);
+
+  const filteredProducts = useMemo(() => {
+    let result = groupProducts;
+    if (selectedCategory !== 'all') {
+      result = result.filter((p) => p.category_id === selectedCategory);
+    }
+    if (searchTerm) {
+      const term = searchTerm.toLowerCase();
+      result = result.filter(
+        (p) =>
+          p.name.toLowerCase().includes(term) ||
+          p.sku.toLowerCase().includes(term) ||
+          (p.barcode || '').toLowerCase().includes(term)
+      );
+    }
+    return result;
+  }, [groupProducts, selectedCategory, searchTerm]);
+
+  // A refetch can drop the category the cashier is standing on (last item of
+  // that category sold out of the group) — fall back to All rather than
+  // leaving an empty grid with no chip highlighted.
+  useEffect(() => {
+    if (selectedCategory === 'all') return;
+    if (!visibleCategories.some((c) => c.id === selectedCategory)) {
+      setSelectedCategory('all');
+    }
+  }, [visibleCategories, selectedCategory]);
+
+  const openImageGroup = (group: 'with' | 'without') => {
+    setImageGroup(group);
+    setSelectedCategory('all');
+  };
+
+  const cartQuantityFor = (productId: string) =>
+    (entryMode === 'sale' ? cart : entryMode === 'return' ? returnCart : damageCart)
+      .find((l) => l.product.id === productId)?.quantity || 0;
+
+  const findByScan = (code: string) =>
+    products.find((p) => p.barcode === code || p.sku === code);
+
+  // Barcode scanners act as keyboard input: they type the code then send Enter.
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    const match = findByScan(searchTerm.trim());
+    if (match) {
+      addToCart(match);
+      setSearchTerm('');
+    }
+    // Whether or not it matched, the entry is finished — flag it so the next
+    // keystroke starts a fresh code instead of appending to this one.
+    scanCompleteRef.current = true;
+  };
+
+  // A code that matched no product stays in the box, and the POS has no
+  // keyboard for the cashier to backspace it away — the clear button is the
+  // only way out. Reset the scan flag too: the box is empty, so the next
+  // keystrokes are a fresh code, not the tail of the failed one.
+  const clearSearch = () => {
+    setSearchTerm('');
+    scanCompleteRef.current = false;
+    searchInputRef.current?.focus();
+  };
+
+  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setLastSubmittedBill(null);
+    let next = e.target.value;
+    if (scanCompleteRef.current) {
+      scanCompleteRef.current = false;
+      // Drop the leftover code from the completed entry so only the newly
+      // scanned/typed characters remain.
+      if (searchTerm && next.startsWith(searchTerm)) {
+        next = next.slice(searchTerm.length);
+      }
+    }
+    setSearchTerm(next);
+  };
+
+  // The barcode scanner types into whatever holds focus, so on this screen the
+  // search box must hold it at all times — tapping a product tile, category
+  // chip, or cart button steals it, and without this the next scan goes
+  // nowhere.
+  const refocusSearch = () => {
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active === searchInputRef.current) return;
+      // Radix dialogs manage their own focus. Moving it to the barcode field
+      // would make dialog controls difficult to use on the POS touchscreen.
+      if (document.querySelector('[role="dialog"]')) return;
+      // Don't steal focus while the cashier is typing in another field
+      // (e.g. the cash-received input) or choosing a credit customer. Forcing
+      // focus back to search while a native select is opening closes its menu.
+      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return;
+      if (active instanceof HTMLSelectElement) return;
+      if (active instanceof HTMLElement && active.isContentEditable) return;
+      searchInputRef.current?.focus();
+    });
+  };
+
+  useEffect(() => {
+    // Events cover the common cases; the interval is the backstop for focus
+    // lost without one — a finished fetch re-rendering the grid, a toast
+    // dismissing itself, a dialog's exit animation outlasting its close event.
+    window.addEventListener('click', refocusSearch);
+    window.addEventListener('focusout', refocusSearch);
+    const watchdog = setInterval(refocusSearch, 1000);
+    return () => {
+      window.removeEventListener('click', refocusSearch);
+      window.removeEventListener('focusout', refocusSearch);
+      clearInterval(watchdog);
+    };
+  }, []);
+
+  // On close a Radix dialog restores focus to the button that opened it, and
+  // refocusSearch can't take over because the dialog is still mounted for its
+  // exit animation. Claim the restore instead so the next scan lands.
+  const focusSearchOnDialogClose = (event: Event) => {
+    event.preventDefault();
+    searchInputRef.current?.focus();
+  };
+
+  const addToCart = (product: Product) => {
+    setLastSubmittedBill(null);
+    const returnedQuantity = returnCart.find((line) => line.product.id === product.id)?.quantity || 0;
+    const otherOutgoingQuantity = entryMode === 'damage'
+      ? cart.find((line) => line.product.id === product.id)?.quantity || 0
+      : damageCart.find((line) => line.product.id === product.id)?.quantity || 0;
+    const availableStock = product.current_stock + returnedQuantity - otherOutgoingQuantity;
+    if (entryMode !== 'return' && availableStock <= 0) {
+      toast({ title: 'Out of stock', description: `${product.name} has no stock available`, variant: 'destructive' });
+      return;
+    }
+    const setTargetCart = entryMode === 'sale' ? setCart : entryMode === 'return' ? setReturnCart : setDamageCart;
+    setTargetCart((prev) => {
+      const existing = prev.find((l) => l.product.id === product.id);
+      if (existing) {
+        if (entryMode !== 'return' && existing.quantity >= availableStock) {
+          toast({ title: 'Stock limit reached', description: `Only ${availableStock} of ${product.name} available`, variant: 'destructive' });
+          return prev;
+        }
+        return [
+          { ...existing, quantity: existing.quantity + 1 },
+          ...prev.filter((l) => l.product.id !== product.id),
+        ];
+      }
+      return [{ product, quantity: 1 }, ...prev];
+    });
+  };
+
+  const changeQuantity = (productId: string, delta: number, target: 'sale' | 'return' | 'damage' = entryMode) => {
+    const setTargetCart = target === 'sale' ? setCart : target === 'return' ? setReturnCart : setDamageCart;
+    setTargetCart((prev) =>
+      prev
+        .map((l) => {
+          if (l.product.id !== productId) return l;
+          const nextQty = l.quantity + delta;
+          const returnedQuantity = returnCart.find((line) => line.product.id === productId)?.quantity || 0;
+          const otherOutgoingQuantity = target === 'damage'
+            ? cart.find((line) => line.product.id === productId)?.quantity || 0
+            : damageCart.find((line) => line.product.id === productId)?.quantity || 0;
+          const availableStock = l.product.current_stock + returnedQuantity - otherOutgoingQuantity;
+          if (target !== 'return' && nextQty > availableStock) {
+            toast({ title: 'Stock limit reached', description: `Only ${availableStock} of ${l.product.name} available`, variant: 'destructive' });
+            return l;
+          }
+          const purchaseQuantity = cart.find((line) => line.product.id === productId)?.quantity || 0;
+          if (target === 'return' && purchaseQuantity > l.product.current_stock + Math.max(0, nextQty)) {
+            toast({ title: 'Return is used in this exchange', description: `Reduce the purchased quantity of ${l.product.name} first`, variant: 'destructive' });
+            return l;
+          }
+          return { ...l, quantity: nextQty };
+        })
+        .filter((l) => l.quantity > 0)
+    );
+  };
+
+  const removeLine = (productId: string, target: 'sale' | 'return' | 'damage' = entryMode) => {
+    if (target === 'return') {
+      const purchase = cart.find((line) => line.product.id === productId);
+      if (purchase && purchase.quantity > purchase.product.current_stock) {
+        toast({ title: 'Return is used in this exchange', description: `Reduce the purchased quantity of ${purchase.product.name} first`, variant: 'destructive' });
+        return;
+      }
+    }
+    const setTargetCart = target === 'sale' ? setCart : target === 'return' ? setReturnCart : setDamageCart;
+    setTargetCart((prev) => prev.filter((l) => l.product.id !== productId));
+  };
+
+  const clearCart = () => {
+    setLastSubmittedBill(null);
+    setCart([]);
+    setReturnCart([]);
+    setDamageCart([]);
+    setEntryMode('sale');
+    setCashReceived('');
+    setDiscount('');
+    setSaleType('cash');
+    setBottleQuantities({});
+  };
+
+  const bottleKey = (bottle: Pick<BottlePrice, 'type' | 'unit'>) => `${bottle.type}::${bottle.unit}`;
+  const selectedBottles = bottlePrices
+    .map((bottle) => ({ ...bottle, quantity: bottleQuantities[bottleKey(bottle)] || 0 }))
+    .filter((bottle) => bottle.quantity > 0);
+  const returnedBottleCount = selectedBottles.reduce((sum, bottle) => sum + bottle.quantity, 0);
+  const bottleCredit = selectedBottles.reduce(
+    (sum, bottle) => sum + Number(bottle.price) * bottle.quantity,
+    0
+  );
+  const cartSubtotal = cart.reduce((sum, l) => sum + l.quantity * l.product.price, 0);
+  const returnSubtotal = returnCart.reduce((sum, l) => sum + l.quantity * l.product.price, 0);
+  const totalBeforeDiscount = Math.round((cartSubtotal - returnSubtotal - bottleCredit) * 100) / 100;
+  const requestedDiscount = Math.max(0, parseFloat(discount) || 0);
+  // Keep at least one cent payable. Zero-total approvals are reserved for true
+  // even exchanges and cannot carry an arbitrary staff discount.
+  const discountAmount = totalBeforeDiscount > 0.01
+    ? Math.min(requestedDiscount, Math.round((totalBeforeDiscount - 0.01) * 100) / 100)
+    : 0;
+  const cartTotal = Math.round((totalBeforeDiscount - discountAmount) * 100) / 100;
+
+  // Removing items or adding a return can lower the bill after a discount was
+  // entered. Persist the clamped value so it cannot silently grow again when a
+  // different product is added to the next bill.
+  useEffect(() => {
+    if (Math.abs(requestedDiscount - discountAmount) < 0.005) return;
+    setDiscount(discountAmount > 0 ? discountAmount.toFixed(2) : '');
+    setCashReceived('');
+  }, [requestedDiscount, discountAmount]);
+
+  const isEvenBottleExchange =
+    (cart.length > 0 || returnCart.length > 0 || bottleCredit > 0) && Math.abs(cartTotal) <= 0.005;
+  // Empties handed over with nothing bought: the shop pays cash out instead of
+  // taking it in, so the panel becomes a payout rather than a bill.
+  const payoutOnly = cart.length === 0 && returnCart.length === 0 && bottleCredit > 0;
+  const refundDue = cartTotal < 0;
+  const cartItemCount = [...cart, ...returnCart, ...damageCart].reduce((sum, l) => sum + l.quantity, 0);
+  const damageTotal = damageCart.reduce((sum, line) => sum + line.quantity * Number(line.product.price), 0);
+  const cashAmount = parseFloat(cashReceived) || 0;
+  const changeDue = cashAmount - cartTotal;
+
+  const formatMoney = (value: number) =>
+    value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const rememberSubmittedBill = (
+    submittedSaleType: 'cash' | 'credit',
+    received: number | null
+  ) => {
+    setLastSubmittedBill({
+      saleType: submittedSaleType,
+      lines: cart.map((line) => ({
+        productId: line.product.id,
+        name: line.product.name,
+        quantity: line.quantity,
+        unitPrice: Number(line.product.price),
+      })),
+      returnLines: returnCart.map((line) => ({
+        productId: line.product.id,
+        name: line.product.name,
+        quantity: line.quantity,
+        unitPrice: Number(line.product.price),
+      })),
+      bottleCount: returnedBottleCount,
+      bottleCredit,
+      discountAmount,
+      total: cartTotal,
+      cashReceived: received,
+      changeDue: received == null ? null : received - cartTotal,
+      customerName: null,
+    });
+  };
+
+  const applyLocalStockMovement = (
+    kind: OfflineOperationKind,
+    items: OfflinePOSItem[],
+    returnItems: OfflinePOSItem[] = []
+  ) => {
+    if (kind === 'bottle_purchase') return;
+    const quantities = new Map<string, number>();
+    for (const item of items) {
+      quantities.set(item.product_id, (quantities.get(item.product_id) || 0) + (kind === 'return' ? item.quantity : -item.quantity));
+    }
+    for (const item of returnItems) {
+      quantities.set(item.product_id, (quantities.get(item.product_id) || 0) + item.quantity);
+    }
+    setProducts((currentProducts) => {
+      const nextProducts = currentProducts.map((product) => {
+        const quantity = quantities.get(product.id);
+        if (!quantity) return product;
+        return {
+          ...product,
+          current_stock: product.current_stock + quantity,
+        };
+      });
+      setPOSCache('products', nextProducts).catch(console.error);
+      return nextProducts;
+    });
+  };
+
+  const saveCashOperation = async (
+    kind: OfflineOperationKind,
+    items: OfflinePOSItem[],
+    bottles: OfflinePOSBottle[],
+    received: number | null,
+    returnItems: OfflinePOSItem[] = [],
+    appliedDiscount = 0,
+    payments: Array<{ method: 'cash' | 'seylan' | 'dfcc' | 'credit'; amount: number }> = [],
+    selectedCreditCustomerId: string | null = null,
+  ) => {
+    if (!profile?.id) throw new Error('The cashier session is not available.');
+    const activeSession = profile.role === 'staff' ? getCachedCashierSession(profile.id) : null;
+    const operation = createOfflineOperation({
+      cashierId: profile.id,
+      kind,
+      items,
+      returnItems,
+      bottles,
+      discountAmount: appliedDiscount,
+      cashReceived: received,
+      payments,
+      creditCustomerId: selectedCreditCustomerId,
+      terminalId: getDeviceId(),
+      cashierSessionId: activeSession?.id || null,
+    });
+
+    // Queue first even while online. If the response is lost after the server
+    // commits, the UUID makes the retry harmless instead of duplicating cash.
+    await enqueuePOSOperation(operation);
+    applyLocalStockMovement(kind, items, returnItems);
+    const queueStatus = await getPOSQueueStatus();
+    const remaining = queueStatus.total;
+    setQueuedCount(remaining);
+    setHeldCount(queueStatus.held);
+
+    // Checkout is complete once IndexedDB has the operation. Never make the
+    // cashier wait for Supabase: navigator.onLine can be true on Wi-Fi with no
+    // actual internet, which otherwise turns a local sale into a long timeout.
+    if (navigator.onLine) {
+      setSyncingQueue(true);
+      void syncPOSOperations()
+        .then(async (firstResult) => {
+          // A sync already in flight may have read the queue just before this
+          // operation was added. Run once more in that case.
+          const result = !firstResult.syncedOperationIds.includes(operation.id) && navigator.onLine
+            ? await syncPOSOperations()
+            : firstResult;
+          setQueuedCount(result.remaining);
+          setHeldCount(result.held);
+          setQueueError(result.lastError);
+          if (result.synced > 0) fetchProducts();
+          if (result.newlyHeld > 0) {
+            toast({
+              title: `${result.newlyHeld} transaction${result.newlyHeld === 1 ? '' : 's'} held for review`,
+              description: 'Later bills will continue syncing. An administrator can retry or cancel the held transaction.',
+              variant: 'destructive',
+              duration: 5000,
+            });
+          }
+        })
+        .catch((error) => {
+          setQueueError(error instanceof Error ? error.message : String(error));
+        })
+        .finally(() => setSyncingQueue(false));
+    }
+
+    return {
+      synced: false,
+      remaining,
+      error: null,
+    };
+  };
+
+  const handleCompleteSale = async (cashOverride?: string) => {
+    if (cart.length === 0 && returnCart.length === 0) return;
+    const effectiveCashAmount = cartTotal <= 0 || saleType === 'credit' || paymentMethod !== 'cash'
+      ? null : cashOverride !== undefined ? parseFloat(cashOverride) || 0 : cashAmount;
+    setCharging(true);
+    try {
+      const items: OfflinePOSItem[] = cart.map((l) => ({
+        product_id: l.product.id,
+        quantity: l.quantity,
+        unit_price: l.product.price,
+      }));
+      const returnItems: OfflinePOSItem[] = returnCart.map((l) => ({
+        product_id: l.product.id,
+        quantity: l.quantity,
+        unit_price: l.product.price,
+      }));
+
+      const splitCashAmount = Number(splitCash || 0);
+      const settlement = cartTotal === 0 ? [] : cartTotal < 0
+        ? [{ method: 'cash' as const, amount: Number(cartTotal.toFixed(2)) }]
+        : saleType === 'credit'
+        ? [{ method: 'credit' as const, amount: Number(cartTotal.toFixed(2)) }]
+        : paymentMethod === 'split'
+          ? [
+              { method: 'cash' as const, amount: Number(splitCashAmount.toFixed(2)) },
+              { method: splitCardMethod, amount: Number((cartTotal - splitCashAmount).toFixed(2)) },
+            ]
+          : [{ method: paymentMethod, amount: Number(cartTotal.toFixed(2)) }];
+      if (saleType === 'credit' && !creditCustomerId) throw new Error('Select a credit customer.');
+      if (paymentMethod === 'split' && (splitCashAmount <= 0 || splitCashAmount >= cartTotal)) throw new Error('Enter a valid cash portion for the split payment.');
+      const result = await saveCashOperation(
+          returnItems.length > 0 ? 'exchange' : 'sale',
+          items,
+          selectedBottles.map((bottle) => ({
+            type: bottle.type,
+            unit: bottle.unit,
+            quantity: bottle.quantity,
+            unit_price: Number(bottle.price),
+          })),
+          effectiveCashAmount,
+          returnItems,
+          discountAmount,
+          settlement,
+          saleType === 'credit' ? creditCustomerId : null,
+        );
+
+        toast({
+          title: isEvenBottleExchange ? 'Even exchange saved' : refundDue ? 'Refund request saved' : 'Sale saved on this POS',
+          description: isEvenBottleExchange
+            ? `No payment is due. The exchange will sync automatically. ${result.remaining} queued.`
+            : refundDue
+              ? `Rs${formatMoney(Math.abs(cartTotal))} refund saved. ${result.remaining} queued.`
+              : `Rs${formatMoney(cartTotal)} saved for automatic posting. ${result.remaining} queued.`,
+          duration: 1200,
+        });
+        rememberSubmittedBill(saleType, effectiveCashAmount);
+        setCart([]);
+        setReturnCart([]);
+        setEntryMode('sale');
+        setCashReceived('');
+        setDiscount('');
+        setSaleType('cash');
+        setPaymentMethod('cash');
+        setSplitCash('');
+        setCreditCustomerId('');
+        setBottleQuantities({});
+        return;
+    } catch (error: unknown) {
+      void recordDiagnosticError(error, { source: 'pos-credit-sale', queueCount: queuedCount }).catch(() => undefined);
+      toast({ title: 'Sale failed', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
+    } finally {
+      setCharging(false);
+    }
+  };
+
+  const handleRecordDamage = async () => {
+    if (damageCart.length === 0 || charging) return;
+    setCharging(true);
+    try {
+      const items: OfflinePOSItem[] = damageCart.map((line) => ({
+        product_id: line.product.id,
+        quantity: line.quantity,
+        unit_price: Number(line.product.price),
+      }));
+      const result = await saveCashOperation('damage', items, [], null);
+      toast({
+        title: 'Damage saved on this POS',
+        description: `Rs${formatMoney(damageTotal)} recorded as a sale with a matching damage deduction. Stock was reduced once. ${result.remaining} queued.`,
+        duration: 1800,
+      });
+      addDiagnosticBreadcrumb('damage', 'Paired POS damage saved locally');
+      setDamageCart([]);
+      setEntryMode('sale');
+    } catch (error: unknown) {
+      void recordDiagnosticError(error, { source: 'pos-damage', queueCount: queuedCount }).catch(() => undefined);
+      toast({
+        title: 'Damage could not be saved',
+        description: error instanceof Error ? error.message : 'An unexpected error occurred.',
+        variant: 'destructive',
+      });
+    } finally {
+      setCharging(false);
+    }
+  };
+
+  // Empties bought back on their own. There is no sale to discount, so this
+  // cannot ride on pos_create_sale — it books its own negative transaction and,
+  // like a refund, records cash leaving the active drawer.
+  const handleSubmitBottlePayout = async () => {
+    if (selectedBottles.length === 0) return;
+    setCharging(true);
+    try {
+      const result = await saveCashOperation(
+        'bottle_purchase',
+        [],
+        selectedBottles.map((bottle) => ({
+          type: bottle.type,
+          unit: bottle.unit,
+          quantity: bottle.quantity,
+          unit_price: Number(bottle.price),
+        })),
+        null,
+        [],
+        0,
+        [{ method: 'cash', amount: -Number(bottleCredit.toFixed(2)) }]
+      );
+
+      toast({
+        title: result.synced ? 'Cash payout saved' : 'Payout saved on this POS',
+        description: result.synced
+          ? `Rs${formatMoney(bottleCredit)} recorded for ${returnedBottleCount} empty bottle${returnedBottleCount === 1 ? '' : 's'}.`
+          : `Will sync automatically. ${result.remaining} transaction${result.remaining === 1 ? '' : 's'} queued.`,
+        duration: 1200,
+      });
+      setBottleQuantities({});
+    } catch (error: unknown) {
+      toast({ title: 'Payout failed', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
+    } finally {
+      setCharging(false);
+    }
+  };
+
+  return (
+    <div
+      className="h-screen w-screen flex flex-col bg-slate-100 overflow-hidden"
+      onPointerDownCapture={() => {
+        if (lastSubmittedBill) setLastSubmittedBill(null);
+      }}
+    >
+      {/* Header */}
+      <header className="flex items-center justify-between px-6 h-16 bg-slate-900 text-white shrink-0">
+        <div className="flex shrink-0 items-center gap-3">
+          <ShoppingCart className="h-6 w-6 text-emerald-400" />
+          <span className="text-lg font-bold tracking-tight">
+            WineStore POS <span className="text-sm font-semibold text-emerald-400">-{WINESTORE_RELEASE}</span>
+          </span>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button type="button" variant="outline" className="ml-3 h-10 shrink-0 gap-2 border-white/25 bg-white/10 px-3 text-white hover:bg-white/20 hover:text-white" aria-label="Log out of POS">
+                <LogOut className="h-4 w-4" />
+                Log out
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Log out of this register?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {cart.length > 0 || returnCart.length > 0 || damageCart.length > 0 || selectedBottles.length > 0
+                    ? 'The current unfinished sale will be lost. Saved offline transactions will stay on this device and sync when it is online.'
+                    : 'You will return to the PIN sign-in screen. Saved offline transactions will stay on this device.'}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Keep working</AlertDialogCancel>
+                <AlertDialogAction onClick={() => void signOut()}>Log out</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+        <div className="mx-6 flex items-center gap-16">
+          <div className="relative w-80">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+            <Input
+              ref={searchInputRef}
+              autoFocus
+              placeholder="Scan product barcode..."
+              value={searchTerm}
+              onChange={handleSearchChange}
+              onKeyDown={handleSearchKeyDown}
+              onBlur={refocusSearch}
+              className="pl-9 pr-11 h-10 bg-white text-base text-slate-900"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                title="Clear"
+                aria-label="Clear the scanned code"
+                // preventDefault keeps the input focused through the tap, so the
+                // next scan lands in it without waiting on refocusSearch.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={clearSearch}
+                className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 active:bg-slate-200"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            )}
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            className={`h-10 min-w-[160px] shrink-0 gap-2 bg-white text-slate-900 ${bottleCredit > 0 ? 'border-blue-400 bg-blue-50 text-blue-800' : ''}`}
+            onClick={() => setBottleDialogOpen(true)}
+            disabled={bottlePrices.length === 0 || entryMode === 'damage'}
+          >
+            <Recycle className="h-4 w-4" />
+            {bottleCredit > 0
+              ? `${returnedBottleCount} · ${payoutOnly ? '' : '− '}Rs${formatMoney(bottleCredit)}`
+              : 'Empty Bottles'}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 min-w-[120px] shrink-0 gap-2 bg-white text-red-600 hover:bg-red-50 hover:text-red-700"
+            onClick={clearCart}
+            disabled={cart.length === 0 && returnCart.length === 0 && damageCart.length === 0 && bottleCredit === 0 && !lastSubmittedBill}
+          >
+            <Trash2 className="h-4 w-4" />
+            Clear
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className={`h-10 min-w-[140px] shrink-0 gap-2 ${entryMode === 'return' ? 'border-orange-400 bg-orange-100 text-orange-800' : 'bg-white text-orange-600 hover:bg-orange-50 hover:text-orange-700'}`}
+            onClick={() => setEntryMode((mode) => mode === 'return' ? 'sale' : 'return')}
+            disabled={entryMode === 'damage'}
+          >
+            {entryMode === 'return' ? <ShoppingCart className="h-4 w-4" /> : <Undo2 className="h-4 w-4" />}
+            {entryMode === 'return' ? 'Add Purchases' : 'Add Returns'}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className={`h-10 min-w-[150px] shrink-0 gap-2 ${entryMode === 'damage' ? 'border-red-500 bg-red-600 text-white hover:bg-red-700 hover:text-white' : 'bg-white text-red-700 hover:bg-red-50 hover:text-red-800'}`}
+            onClick={() => {
+              setLastSubmittedBill(null);
+              setEntryMode((mode) => mode === 'damage' ? 'sale' : 'damage');
+            }}
+          >
+            {entryMode === 'damage' ? <ShoppingCart className="h-4 w-4" /> : <TriangleAlert className="h-4 w-4" />}
+            {entryMode === 'damage' ? 'Back to Sale' : 'Record Damage'}
+          </Button>
+        </div>
+        <div className="flex items-center gap-3 text-sm">
+          {(!isOnline || queuedCount > 0 || queueError) && (
+            <button
+              type="button"
+              className={`flex items-center gap-2 rounded-full px-3 py-1.5 font-semibold ${
+                queueError
+                  ? 'bg-red-500/20 text-red-200'
+                  : isOnline
+                    ? 'bg-amber-500/20 text-amber-200'
+                    : 'bg-slate-700 text-white'
+              }`}
+              onClick={async () => {
+                if (!navigator.onLine || syncingQueue) return;
+                setSyncingQueue(true);
+                const result = await syncPOSOperations();
+                setSyncingQueue(false);
+                setQueuedCount(result.remaining);
+                setHeldCount(result.held);
+                setQueueError(result.lastError);
+                if (result.synced > 0) fetchProducts();
+              }}
+              title={queueError || (isOnline ? 'Sync saved transactions now' : 'Transactions will sync after reconnecting')}
+            >
+              {syncingQueue ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <CloudOff className="h-4 w-4" />
+              )}
+              <span>
+                {!isOnline
+                  ? 'Offline'
+                  : syncingQueue
+                    ? 'Syncing'
+                    : heldCount > 0
+                      ? `${queuedCount - heldCount} queued · ${heldCount} held`
+                      : `${queuedCount} queued`}
+              </span>
+            </button>
+          )}
+          <div className="flex flex-col items-end leading-tight text-right">
+            <span className="font-semibold text-white">
+              {now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+            </span>
+            <span className="text-xs text-slate-400">
+              {now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
+            </span>
+          </div>
+          <div className="h-8 w-px bg-slate-700" />
+          <div className="flex items-center gap-2 rounded-full bg-slate-800 py-1 pl-1 pr-3">
+            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
+              <UserRound className="h-4 w-4" />
+            </div>
+            <span className="font-medium text-white">{profile?.full_name}</span>
+          </div>
+          <AppUpdateButton
+            hasUnsavedWork={cart.length > 0 || returnCart.length > 0 || damageCart.length > 0 || selectedBottles.length > 0}
+            className="border-slate-600 bg-slate-800 text-white hover:bg-slate-700 hover:text-white"
+          />
+        </div>
+      </header>
+
+      <div className="flex flex-1 min-h-0">
+        {/* Product browser */}
+        <div className="flex-1 flex flex-col min-w-0 p-4 gap-3">
+          {imageGroup === null ? (
+            <div className="grid flex-1 grid-cols-2 gap-4">
+              <button
+                type="button"
+                onClick={() => openImageGroup('with')}
+                className="flex flex-col items-center justify-center gap-4 rounded-2xl border-2 border-slate-200 bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:border-emerald-400 hover:shadow-md active:translate-y-0 active:scale-[0.99]"
+              >
+                <span className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+                  <ImageIcon className="h-12 w-12" />
+                </span>
+                <span className="text-3xl font-bold text-slate-900">Bottle Gallery</span>
+                <Badge className="bg-emerald-100 px-4 py-1 text-base text-emerald-700 hover:bg-emerald-100">
+                  {withImageCount} items
+                </Badge>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openImageGroup('without')}
+                className="flex flex-col items-center justify-center gap-4 rounded-2xl border-2 border-slate-200 bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:border-slate-400 hover:shadow-md active:translate-y-0 active:scale-[0.99]"
+              >
+                <span className="flex h-24 w-24 items-center justify-center rounded-full bg-slate-100 text-slate-600">
+                  <Type className="h-12 w-12" />
+                </span>
+                <span className="text-3xl font-bold text-slate-900">Full Catalog</span>
+                <Badge className="bg-slate-200 px-4 py-1 text-base text-slate-700 hover:bg-slate-200">
+                  {withoutImageCount} items
+                </Badge>
+              </button>
+            </div>
+          ) : (
+          <>
+          <div className="flex gap-2 shrink-0 overflow-x-auto">
+            <Button
+              variant="outline"
+              onClick={() => setImageGroup(null)}
+              className="h-12 shrink-0 gap-2 whitespace-nowrap rounded-full px-5 text-base"
+            >
+              <ArrowLeft className="h-5 w-5" />
+              {imageGroup === 'with' ? 'Bottle Gallery' : 'Full Catalog'}
+            </Button>
+            <div className="w-px shrink-0 bg-slate-300" />
+            <Button
+              variant={selectedCategory === 'all' ? 'default' : 'outline'}
+              onClick={() => setSelectedCategory('all')}
+              className="h-12 shrink-0 whitespace-nowrap rounded-full px-6 text-base"
+            >
+              All
+            </Button>
+            {visibleCategories.map((c) => (
+              <Button
+                key={c.id}
+                variant={selectedCategory === c.id ? 'default' : 'outline'}
+                onClick={() => setSelectedCategory(c.id)}
+                className="h-12 shrink-0 whitespace-nowrap rounded-full px-6 text-base"
+              >
+                {c.name}
+              </Button>
+            ))}
+          </div>
+
+          <ScrollArea className="flex-1 -mx-1 px-1">
+            {loading ? (
+              <div className="text-center text-slate-400 py-12">Loading products...</div>
+            ) : filteredProducts.length === 0 ? (
+              <div className="text-center text-slate-400 py-12">No manual products found</div>
+            ) : (
+              <div className="grid grid-cols-3 gap-3 pb-4 2xl:grid-cols-4">
+                {filteredProducts.map((product) => {
+                  const inCart = cartQuantityFor(product.id);
+                  const outOfStock = product.current_stock <= 0;
+                  return (
+                    <button
+                      key={product.id}
+                      onClick={() => addToCart(product)}
+                      disabled={outOfStock}
+                      className={`text-left rounded-xl border p-3 bg-white shadow-sm transition-all active:scale-95 ${
+                        outOfStock
+                          ? 'opacity-50 cursor-not-allowed'
+                          : inCart > 0
+                          ? 'border-emerald-500 ring-2 ring-emerald-200'
+                          : 'border-slate-200 hover:border-emerald-400 hover:shadow-md'
+                      }`}
+                    >
+                      {imageGroup === 'with' && (
+                        <img
+                          src={product.image_url!}
+                          alt={product.name}
+                          className="w-full aspect-square object-cover rounded-lg mb-2"
+                        />
+                      )}
+                      <div
+                        className={`font-semibold text-slate-900 ${
+                          imageGroup === 'with'
+                            ? 'text-sm line-clamp-2 min-h-[2.5rem]'
+                            : 'text-lg line-clamp-3 min-h-[5rem]'
+                        }`}
+                      >
+                        {product.name}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between">
+                        <span className="text-base font-bold text-emerald-700">Rs{formatMoney(product.price)}</span>
+                        {inCart > 0 && (
+                          <Badge className="bg-emerald-600 hover:bg-emerald-600">{inCart}</Badge>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </ScrollArea>
+          </>
+          )}
+        </div>
+
+        {/* Cart panel */}
+        <div className="w-[clamp(560px,44vw,680px)] shrink-0 bg-slate-50 border-l border-slate-200 flex flex-col">
+          <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between shrink-0 bg-white">
+            <div className="flex items-center gap-2">
+              <ShoppingCart className="h-4.5 w-4.5 text-slate-400" />
+              <h2 className="font-semibold text-slate-900">
+                {lastSubmittedBill ? 'Last Transaction' : entryMode === 'damage' ? 'Record Damage' : returnCart.length > 0 ? 'Current Exchange' : 'Current Sale'}
+              </h2>
+              {(lastSubmittedBill || cartItemCount > 0) && (
+                <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">
+                  {lastSubmittedBill
+                    ? [...lastSubmittedBill.lines, ...lastSubmittedBill.returnLines].reduce((sum, line) => sum + line.quantity, 0)
+                    : cartItemCount}
+                </Badge>
+              )}
+            </div>
+          </div>
+
+          <ScrollArea className="flex-1">
+            {lastSubmittedBill ? (
+              <div className="space-y-2 p-3">
+                <div className="mb-3 rounded-xl border-2 border-emerald-300 bg-emerald-50 px-4 py-3 text-center">
+                  <div className="text-lg font-bold text-emerald-800">Transaction saved</div>
+                  <div className="text-xs font-medium text-emerald-700">Posted automatically or safely queued for sync</div>
+                </div>
+                {lastSubmittedBill.lines.map((line) => (
+                  <div
+                    key={line.productId}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-slate-900">{line.name}</div>
+                      <div className="text-sm text-slate-500">
+                        {line.quantity} × Rs{formatMoney(line.unitPrice)}
+                      </div>
+                    </div>
+                    <div className="shrink-0 font-bold text-slate-900">
+                      Rs{formatMoney(line.quantity * line.unitPrice)}
+                    </div>
+                  </div>
+                ))}
+                {lastSubmittedBill.returnLines.map((line) => (
+                  <div key={`return-${line.productId}`} className="flex items-center justify-between gap-3 rounded-xl border border-orange-200 bg-orange-50 px-3 py-3 shadow-sm">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-slate-900">Return: {line.name}</div>
+                      <div className="text-sm text-orange-700">{line.quantity} × Rs{formatMoney(line.unitPrice)}</div>
+                    </div>
+                    <div className="shrink-0 font-bold text-orange-700">− Rs{formatMoney(line.quantity * line.unitPrice)}</div>
+                  </div>
+                ))}
+              </div>
+            ) : (entryMode === 'damage' ? damageCart.length === 0 : cart.length === 0 && returnCart.length === 0) ? (
+              <div className="flex flex-col items-center justify-center h-full py-16 px-4 text-center">
+                {payoutOnly ? (
+                  <>
+                    <Recycle className="mb-2 h-10 w-10 text-blue-500" />
+                    <p className="text-sm font-semibold text-blue-700">Buying empty bottles only</p>
+                    <p className="mt-1 text-xs text-slate-400">Add a product to make this a sale instead</p>
+                  </>
+                ) : (
+                  <>
+                    {entryMode === 'damage' ? (
+                      <>
+                        <TriangleAlert className="mb-2 h-10 w-10 text-red-500" />
+                        <p className="text-sm font-semibold text-red-700">Tap each damaged product</p>
+                        <p className="mt-1 text-xs text-slate-400">It will be recorded as a sale and an equal damage deduction.</p>
+                      </>
+                    ) : (
+                      <>
+                        <ShoppingCart className="mb-2 h-10 w-10 text-slate-400" />
+                        <p className="text-sm text-slate-400">Tap a product to add it to the {entryMode === 'return' ? 'returns' : 'sale'}</p>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="p-3 space-y-2">
+                {entryMode === 'damage' ? (
+                  <>
+                    <div className="px-1 text-xs font-bold uppercase tracking-wide text-red-700">Damaged products</div>
+                    {damageCart.map((line) => (
+                      <div key={`damage-${line.product.id}`} className="rounded-xl border-2 border-red-200 bg-red-50 p-1">
+                        <CartLineRow
+                          line={line}
+                          formatMoney={formatMoney}
+                          onChangeQuantity={(id, delta) => changeQuantity(id, delta, 'damage')}
+                          onRemove={(id) => removeLine(id, 'damage')}
+                        />
+                      </div>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    {cart.length > 0 && <div className="px-1 text-xs font-bold uppercase tracking-wide text-emerald-700">Products purchased</div>}
+                    {cart.map((line) => (
+                      <CartLineRow
+                        key={line.product.id}
+                        line={line}
+                        formatMoney={formatMoney}
+                        onChangeQuantity={(id, delta) => changeQuantity(id, delta, 'sale')}
+                        onRemove={(id) => removeLine(id, 'sale')}
+                      />
+                    ))}
+                    {returnCart.length > 0 && <div className="px-1 pt-2 text-xs font-bold uppercase tracking-wide text-orange-700">Products returned</div>}
+                    {returnCart.map((line) => (
+                      <div key={`return-${line.product.id}`} className="rounded-xl border-2 border-orange-200 bg-orange-50 p-1">
+                        <CartLineRow
+                          line={line}
+                          formatMoney={formatMoney}
+                          onChangeQuantity={(id, delta) => changeQuantity(id, delta, 'return')}
+                          onRemove={(id) => removeLine(id, 'return')}
+                        />
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </ScrollArea>
+
+          <div className="border-t border-slate-200 p-4 space-y-3 shrink-0 bg-white">
+            {lastSubmittedBill ? (
+              <div className="space-y-3">
+                {lastSubmittedBill.bottleCredit > 0 && (
+                  <div className="flex justify-between text-sm font-semibold text-blue-700">
+                    <span>Empty bottles ({lastSubmittedBill.bottleCount})</span>
+                    <span>− Rs{formatMoney(lastSubmittedBill.bottleCredit)}</span>
+                  </div>
+                )}
+                {lastSubmittedBill.discountAmount > 0 && (
+                  <div className="flex justify-between text-sm font-semibold text-violet-700">
+                    <span>Discount</span>
+                    <span>− Rs{formatMoney(lastSubmittedBill.discountAmount)}</span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between rounded-lg bg-slate-900 px-4 py-3 text-white">
+                  <span className="font-semibold">{lastSubmittedBill.total < 0 ? 'Refund Owed' : lastSubmittedBill.total === 0 ? 'Balanced' : 'Bill Total'}</span>
+                  <span className="text-2xl font-bold">Rs{formatMoney(Math.abs(lastSubmittedBill.total))}</span>
+                </div>
+
+                {lastSubmittedBill.total <= 0 ? (
+                  <div className="rounded-lg border-2 border-orange-200 bg-orange-50 px-4 py-3 text-center">
+                    <div className="text-sm font-semibold text-orange-800">
+                      {lastSubmittedBill.total < 0 ? 'Refund recorded' : 'No payment required'}
+                    </div>
+                  </div>
+                ) : lastSubmittedBill.saleType === 'cash' ? (
+                  <>
+                    <div className="flex justify-between text-base text-slate-700">
+                      <span>Cash Received</span>
+                      <span className="font-bold">Rs{formatMoney(lastSubmittedBill.cashReceived || 0)}</span>
+                    </div>
+                    <div className="rounded-lg border-2 border-emerald-300 bg-emerald-50 px-4 py-3 text-center">
+                      <div className="text-sm font-semibold text-slate-600">Change to Give Back</div>
+                      <div className="text-3xl font-bold text-emerald-700">
+                        Rs{formatMoney(lastSubmittedBill.changeDue || 0)}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-lg border-2 border-amber-200 bg-amber-50 px-4 py-3 text-center">
+                    <div className="text-sm font-semibold text-amber-800">Credit Sale</div>
+                    <div className="text-lg font-bold text-slate-900">
+                      {lastSubmittedBill.customerName || 'Selected customer'}
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-center text-xs font-medium text-slate-500">
+                  The next scan, tap, or POS action will clear this bill.
+                </p>
+              </div>
+            ) : entryMode === 'damage' ? (
+              <div className="space-y-3">
+                <div className="rounded-xl border-2 border-red-200 bg-red-50 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-bold text-red-900">Damage value</span>
+                    <span className="text-2xl font-extrabold text-red-700">Rs{formatMoney(damageTotal)}</span>
+                  </div>
+                  <p className="mt-2 text-sm text-red-800">
+                    Office records will show this value in Sales and subtract the same value under Damage. Stock reduces once.
+                  </p>
+                </div>
+                <Button
+                  onClick={handleRecordDamage}
+                  disabled={charging || damageCart.length === 0}
+                  size="lg"
+                  className="h-16 w-full bg-red-600 text-xl font-bold hover:bg-red-700"
+                >
+                  <TriangleAlert className="mr-2 h-6 w-6" />
+                  {charging ? 'Recording...' : 'Confirm Damage'}
+                </Button>
+              </div>
+            ) : payoutOnly ? (
+              <>
+                <div className="space-y-1 rounded-lg border-2 border-blue-200 bg-blue-50 px-3 py-2 text-sm">
+                  <div className="font-semibold text-blue-900">Empty bottles collected</div>
+                  {selectedBottles.map((bottle) => (
+                    <div key={bottleKey(bottle)} className="flex justify-between text-blue-800">
+                      <span>{bottle.quantity} × {bottle.type} {bottle.unit}</span>
+                      <span>Rs{formatMoney(bottle.quantity * Number(bottle.price))}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg bg-blue-50 px-3 py-1.5">
+                  <span className="text-sm font-semibold text-slate-700">Cash to Give Customer</span>
+                  <span className="text-xl font-bold text-blue-700">Rs{formatMoney(bottleCredit)}</span>
+                </div>
+
+                <p className="text-sm text-slate-500">
+                  No products are being sold. This payout is recorded directly against the active cashier session.
+                </p>
+
+                <Button
+                  onClick={handleSubmitBottlePayout}
+                  disabled={charging}
+                  size="lg"
+                  className="h-16 w-full bg-blue-600 text-xl font-semibold hover:bg-blue-700"
+                >
+                  {charging ? 'Recording...' : 'Record Cash Payout'}
+                </Button>
+              </>
+            ) : (
+            <>
+            {(returnSubtotal > 0 || bottleCredit > 0 || discountAmount > 0) && (
+              <div className="space-y-1 text-sm">
+                <div className="flex justify-between text-slate-600">
+                  <span>Product subtotal</span>
+                  <span>Rs{formatMoney(cartSubtotal)}</span>
+                </div>
+                {returnSubtotal > 0 && (
+                  <div className="flex justify-between rounded-md bg-orange-100 px-2 py-1 font-bold text-orange-900">
+                    <span>Returned products</span>
+                    <span>− Rs{formatMoney(returnSubtotal)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between font-semibold text-blue-700">
+                  <span>Empty bottles ({returnedBottleCount})</span>
+                  <span>− Rs{formatMoney(bottleCredit)}</span>
+                </div>
+                {discountAmount > 0 && (
+                  <div className="flex justify-between rounded-md bg-violet-100 px-2 py-1 font-bold text-violet-900">
+                    <span>Discount</span>
+                    <span>− Rs{formatMoney(discountAmount)}</span>
+                  </div>
+                )}
+              </div>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              className={`h-12 w-full gap-2 font-semibold ${discountAmount > 0 ? 'border-violet-400 bg-violet-50 text-violet-800' : 'text-violet-700'}`}
+              onClick={() => setDiscountPadOpen(true)}
+              disabled={totalBeforeDiscount <= 0.01}
+            >
+              <BadgePercent className="h-5 w-5" />
+              {discountAmount > 0 ? `Discount: Rs${formatMoney(discountAmount)}` : 'Add Discount'}
+            </Button>
+            <div className={`flex items-center justify-between rounded-lg border-2 px-4 py-3 ${
+              refundDue
+                ? 'border-orange-700 bg-orange-600 text-white shadow-md'
+                : 'border-emerald-200 bg-emerald-50'
+            }`}>
+              <span className={`font-bold ${refundDue ? 'text-base uppercase tracking-wide text-white' : 'text-sm text-slate-700'}`}>
+                {refundDue ? 'Refund Owed' : isEvenBottleExchange ? 'Balanced' : 'Total Payable'}
+              </span>
+              <span className={`font-extrabold ${refundDue ? 'text-3xl text-white' : 'text-xl text-emerald-700'}`}>
+                Rs{formatMoney(Math.abs(cartTotal))}
+              </span>
+            </div>
+
+            {isEvenBottleExchange && (
+              <div className="rounded-lg border-2 border-emerald-300 bg-emerald-50 px-3 py-2 text-center">
+                <div className="font-bold text-emerald-800">Even Exchange</div>
+                <div className="text-sm font-medium text-emerald-700">No cash, card, or credit payment is required.</div>
+              </div>
+            )}
+
+            {cartTotal > 0 && <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1">
+              <Button
+                type="button"
+                variant={saleType === 'cash' ? 'default' : 'ghost'}
+                className={`h-12 gap-2 ${saleType === 'cash' ? 'bg-emerald-600 hover:bg-emerald-700' : ''}`}
+                onClick={() => {
+                  setSaleType('cash');
+                }}
+              >
+                <Banknote className="h-5 w-5" />
+                Cash / Card
+              </Button>
+              <Button
+                type="button"
+                variant={saleType === 'credit' ? 'default' : 'ghost'}
+                className={`h-12 gap-2 ${saleType === 'credit' ? 'bg-amber-600 hover:bg-amber-700' : ''}`}
+                onClick={() => {
+                  setSaleType('credit');
+                  setCashReceived('');
+                }}
+              >
+                <UserRound className="h-5 w-5" />
+                Credit Sale
+              </Button>
+            </div>}
+
+            {cartTotal <= 0 ? (
+              refundDue ? (
+                <div className="rounded-lg border-2 border-orange-500 bg-orange-50 px-3 py-3 text-center">
+                  <div className="text-sm font-bold text-orange-900">Refund will be recorded as cash</div>
+                </div>
+              ) : null
+            ) : saleType === 'credit' ? (
+              <div className="rounded-lg border-2 border-amber-200 bg-amber-50 p-4 text-center">
+                <div className="font-bold text-amber-900">Credit sale</div>
+                <Select value={creditCustomerId} onValueChange={setCreditCustomerId}>
+                  <SelectTrigger className="mt-3 bg-white"><SelectValue placeholder="Select customer" /></SelectTrigger>
+                  <SelectContent>{creditCustomers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name} · Rs{Number(customer.outstanding_balance).toFixed(2)} due</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-4 gap-2">
+                  {(['cash','seylan','dfcc','split'] as const).map(method => <Button key={method} type="button" variant={paymentMethod===method?'default':'outline'} onClick={()=>{setPaymentMethod(method);if(method!=='cash')setCashReceived('');}}>{method==='split'?'Split':method.toUpperCase()}</Button>)}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-base font-medium text-slate-600 shrink-0">Cash Received</span>
+                  <button
+                    type="button"
+                    onClick={() => setPadOpen(true)}
+                    className="flex-1 h-16 flex items-center justify-end gap-1 rounded-md border border-input bg-background px-4 text-right hover:bg-slate-50 active:bg-slate-100 transition-colors"
+                  >
+                    <span className="text-base font-medium text-slate-400">Rs</span>
+                    <span className={`text-3xl font-bold ${cashReceived ? 'text-slate-900' : 'text-slate-400'}`}>
+                      {cashReceived || '0.00'}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-5 gap-2">
+                  <Button
+                    variant="secondary"
+                    className="h-20 text-lg font-bold px-1"
+                    disabled={cart.length === 0}
+                    onClick={() => setCashReceived(cartTotal.toFixed(2))}
+                  >
+                    Exact
+                  </Button>
+                  {[500, 1000, 2000, 5000].map((note) => (
+                    <Button
+                      key={note}
+                      variant="outline"
+                      className="h-20 text-lg font-bold px-1"
+                      disabled={cart.length === 0}
+                      onClick={() => setCashReceived(String(note))}
+                    >
+                      {note}
+                    </Button>
+                  ))}
+                </div>
+
+                {cashReceived && cart.length > 0 && (
+                  changeDue >= 0 ? (
+                    <div className="rounded-lg bg-emerald-50 border-2 border-emerald-200 px-3 py-2 text-center">
+                      <div className="text-xs font-medium text-slate-600">Change to Give Back</div>
+                      <div className="text-2xl font-bold text-emerald-700">Rs{formatMoney(changeDue)}</div>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg bg-red-50 border-2 border-red-200 px-3 py-2 text-center">
+                      <div className="text-xs font-medium text-slate-600">Still Needed from Customer</div>
+                      <div className="text-2xl font-bold text-red-600">Rs{formatMoney(Math.abs(changeDue))}</div>
+                    </div>
+                  )
+                )}
+                {paymentMethod === 'split' && <div className="space-y-3 rounded-lg border p-3">
+                  <div className="space-y-1"><Label>Cash portion</Label><Input type="number" min="0.01" max={cartTotal-0.01} step="0.01" value={splitCash} onChange={e=>setSplitCash(e.target.value)} /></div>
+                  <div className="grid grid-cols-2 gap-2"><Button type="button" variant={splitCardMethod==='seylan'?'default':'outline'} onClick={()=>setSplitCardMethod('seylan')}>Seylan card</Button><Button type="button" variant={splitCardMethod==='dfcc'?'default':'outline'} onClick={()=>setSplitCardMethod('dfcc')}>DFCC card</Button></div>
+                  <p className="text-sm text-slate-600">Card portion: Rs{formatMoney(Math.max(0,cartTotal-Number(splitCash||0)))}</p>
+                </div>}
+                {(paymentMethod==='seylan'||paymentMethod==='dfcc') && <div className="rounded-lg bg-blue-50 p-3 text-center font-medium text-blue-900">Confirm the full Rs{formatMoney(cartTotal)} on the {paymentMethod.toUpperCase()} terminal.</div>}
+              </>
+            )}
+
+            <Button
+              onClick={() => handleCompleteSale()}
+              disabled={
+                (cart.length === 0 && returnCart.length === 0) ||
+                charging ||
+                (cartTotal > 0 && saleType === 'cash' && paymentMethod === 'cash' && (!cashReceived || changeDue < 0)) ||
+                (cartTotal > 0 && saleType === 'cash' && paymentMethod === 'split' && (Number(splitCash)<=0 || Number(splitCash)>=cartTotal)) ||
+                (cartTotal > 0 && saleType === 'credit' && !creditCustomerId)
+              }
+              size="lg"
+              className={`w-full h-16 text-xl font-semibold ${
+                refundDue
+                  ? 'bg-red-600 hover:bg-red-700 ring-2 ring-red-200'
+                  : saleType === 'credit' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
+            >
+              {charging
+                ? 'Submitting...'
+                : isEvenBottleExchange
+                  ? 'Complete Even Exchange'
+                  : refundDue
+                    ? `Submit Rs${formatMoney(Math.abs(cartTotal))} Refund`
+                  : saleType === 'credit'
+                    ? 'Complete Credit Sale'
+                    : 'Complete Sale'}
+            </Button>
+            </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <Dialog open={bottleDialogOpen} onOpenChange={setBottleDialogOpen}>
+        <DialogContent className="max-w-5xl p-6 sm:p-8" onCloseAutoFocus={focusSearchOnDialogClose}>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-3 text-2xl">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-100">
+                <Recycle className="h-6 w-6 text-blue-700" />
+              </span>
+              Collect Empty Bottles
+            </DialogTitle>
+          </DialogHeader>
+
+          {/* Four columns keeps the current list to two rows, so the cashier
+              never scrolls. overflow-y-auto is only a guard for longer lists. */}
+          <div className="max-h-[62vh] overflow-y-auto">
+            <div className="grid grid-cols-2 gap-3 py-1 sm:grid-cols-3 lg:grid-cols-4">
+              {bottlePrices.map((bottle) => {
+                const key = bottleKey(bottle);
+                const quantity = bottleQuantities[key] || 0;
+                return (
+                  <div
+                    key={key}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setBottlePadTarget(bottle)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') setBottlePadTarget(bottle);
+                    }}
+                    className={`cursor-pointer rounded-xl border-2 p-3 transition-colors hover:border-blue-500 ${quantity > 0 ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white'}`}
+                  >
+                    <div className="min-h-10">
+                      <div className="text-base font-bold leading-tight text-slate-900">{bottle.type}</div>
+                      <div className="text-xs text-slate-500">{bottle.unit} · Rs{formatMoney(Number(bottle.price))} each</div>
+                    </div>
+                    <div className="mt-2 grid grid-cols-[52px_1fr_52px] items-center gap-2">
+                      <Button
+                        type="button"
+                        className="h-14 bg-red-600 text-white hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-400"
+                        disabled={quantity === 0}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setBottleQuantities((previous) => ({
+                            ...previous,
+                            [key]: Math.max(0, quantity - 1),
+                          }));
+                        }}
+                      >
+                        <Minus className="h-5 w-5" />
+                      </Button>
+                      <div className="text-center">
+                        <div className="text-2xl font-extrabold leading-tight text-slate-900">{quantity}</div>
+                        <div className="text-xs font-semibold text-blue-700">
+                          − Rs{formatMoney(quantity * Number(bottle.price))}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        className="h-14 bg-blue-600 hover:bg-blue-700"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setBottleQuantities((previous) => ({
+                            ...previous,
+                            [key]: quantity + 1,
+                          }));
+                        }}
+                      >
+                        <Plus className="h-5 w-5" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg bg-slate-900 px-4 py-2.5 text-white">
+            <div className="flex items-baseline gap-2">
+              <span className="text-xl font-bold">
+                {payoutOnly ? 'Pay Out' : 'Deduct'} Rs{formatMoney(bottleCredit)}
+              </span>
+              <span className="text-xs text-slate-400">{returnedBottleCount} bottles</span>
+            </div>
+            <Button type="button" className="h-11 bg-blue-600 px-6 font-semibold hover:bg-blue-700" onClick={() => setBottleDialogOpen(false)}>
+              {payoutOnly ? 'Done' : 'Apply Deduction'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <NumberPadDialog
+        open={bottlePadTarget != null}
+        onOpenChange={(open) => { if (!open) setBottlePadTarget(null); }}
+        initialValue={bottlePadTarget ? String(bottleQuantities[bottleKey(bottlePadTarget)] || 0) : '0'}
+        onConfirm={(value) => {
+          if (!bottlePadTarget) return;
+          const quantity = Math.max(0, Math.min(99999, parseInt(value, 10) || 0));
+          setBottleQuantities((previous) => ({
+            ...previous,
+            [bottleKey(bottlePadTarget)]: quantity,
+          }));
+        }}
+        confirmLabel="Set Quantity"
+        title={bottlePadTarget ? `${bottlePadTarget.type} ${bottlePadTarget.unit} — Bottle Quantity` : 'Bottle Quantity'}
+        integerOnly
+        valuePrefix="Qty"
+      />
+
+      <NumberPadDialog
+        open={discountPadOpen}
+        onOpenChange={setDiscountPadOpen}
+        onCloseAutoFocus={focusSearchOnDialogClose}
+        initialValue={discountAmount > 0 ? discountAmount.toFixed(2) : ''}
+        onConfirm={(value) => {
+          const entered = Math.max(0, parseFloat(value) || 0);
+          const maximum = Math.max(0, Math.round((totalBeforeDiscount - 0.01) * 100) / 100);
+          const applied = Math.min(entered, maximum);
+          setDiscount(applied > 0 ? applied.toFixed(2) : '');
+          setCashReceived('');
+          if (entered > maximum) {
+            toast({
+              title: 'Discount adjusted',
+              description: `The maximum discount for this bill is Rs${formatMoney(maximum)}.`,
+            });
+          }
+        }}
+        confirmLabel="Apply Discount"
+        title="Bill Discount"
+        valuePrefix="Rs"
+      />
+
+      <NumberPadDialog
+        open={padOpen}
+        onOpenChange={setPadOpen}
+        onCloseAutoFocus={focusSearchOnDialogClose}
+        initialValue={cashReceived}
+        onConfirm={setCashReceived}
+        onSubmit={(value) => handleCompleteSale(value)}
+        confirmLabel="Complete Sale"
+        title="Cash Received"
+        total={cartTotal}
+        quickAmounts={[500, 1000, 2000, 5000]}
+        formatMoney={formatMoney}
+        items={cart.map((l) => ({
+          id: l.product.id,
+          name: l.product.name,
+          quantity: l.quantity,
+          lineTotal: l.quantity * l.product.price,
+          image_url: l.product.image_url,
+        }))}
+      />
+    </div>
+  );
+}
