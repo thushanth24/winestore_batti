@@ -413,11 +413,20 @@ export default function POSPage() {
   const fetchProducts = async () => {
     try {
       const products: Product[] = [];
+      const baseFields = 'id, name, sku, barcode, image_url, price, current_stock, category_id, categories(name)';
+      let fields = `${baseFields}, is_active`;
+      const fetchPage = (offset: number) => supabase.from('products')
+        .select(fields)
+        .order('name').order('id').range(offset, offset + 499)
+        .overrideTypes<Product[], { merge: false }>();
+
       for (let offset = 0; ; offset += 500) {
-        const { data, error } = await supabase.from('products')
-          .select('id, name, sku, barcode, image_url, price, current_stock, category_id, is_active, categories(name)')
-          .order('name').order('id').range(offset, offset + 499)
-          .overrideTypes<Product[], { merge: false }>();
+        let pageResult = await fetchPage(offset);
+        if (offset === 0 && pageResult.error?.code === '42703' && pageResult.error.message.includes('products.is_active')) {
+          fields = baseFields;
+          pageResult = await fetchPage(offset);
+        }
+        const { data, error } = pageResult;
         if (error) throw error;
         const page = data ?? [];
         products.push(...page);
