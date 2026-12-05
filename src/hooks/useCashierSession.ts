@@ -19,7 +19,9 @@ const cacheKey = (userId: string) => `winestore-pos:cashier-session:${userId}`;
 export function getCachedCashierSession(userId: string): CashierSession | null {
   try {
     const value = JSON.parse(localStorage.getItem(cacheKey(userId)) || 'null') as CashierSession | null;
-    return value?.status === 'active' ? value : null;
+    return value?.status === 'active' && value.cashier_id === userId && value.terminal_id === getDeviceId()
+      ? value
+      : null;
   } catch { return null; }
 }
 

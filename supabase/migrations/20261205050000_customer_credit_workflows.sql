@@ -1,4 +1,4 @@
-ALTER TABLE public.credit_ledger_entries ADD COLUMN cashier_session_id uuid REFERENCES public.cashier_sessions(id);
+ALTER TABLE public.credit_ledger_entries ADD COLUMN IF NOT EXISTS cashier_session_id uuid REFERENCES public.cashier_sessions(id);
 CREATE INDEX credit_ledger_cashier_session_idx ON public.credit_ledger_entries(cashier_session_id) WHERE cashier_session_id IS NOT NULL;
 CREATE INDEX credit_ledger_customer_history_idx ON public.credit_ledger_entries(customer_id, created_at DESC, id DESC);
 CREATE INDEX sale_transaction_customer_history_idx
@@ -100,7 +100,11 @@ BEGIN
         WHEN l.payment_method='cash' THEN l.amount ELSE 0 END)
       FROM public.credit_ledger_entries l WHERE l.entry_type='payment'
         AND (l.cashier_session_id=s.id OR (l.cashier_session_id IS NULL AND l.recorded_by=s.cashier_id
-          AND l.created_at>=s.opened_at AND l.created_at<=coalesce(s.closed_at,now())))),0), 2)
+          AND l.created_at>=s.opened_at AND l.created_at<=coalesce(s.closed_at,now())
+          -- A legacy payment can be assigned only if exactly one drawer was open.
+          AND NOT EXISTS (SELECT 1 FROM public.cashier_sessions other
+            WHERE other.cashier_id=s.cashier_id AND other.id<>s.id
+              AND l.created_at>=other.opened_at AND l.created_at<=coalesce(other.closed_at,now()))))),0), 2)
   INTO v_value FROM public.cashier_sessions s WHERE s.id=p_session_id;
   RETURN v_value;
 END;
