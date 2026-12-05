@@ -20,6 +20,7 @@ import { CashierSessionGate } from "@/components/pos/CashierSessionGate";
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const ProductsPage = lazy(() => import("@/pages/staff/ProductsPage"));
 const PurchasesPage = lazy(() => import("@/pages/staff/PurchasesPage"));
+const SupplierPurchasingPage = lazy(() => import("@/pages/admin/SupplierPurchasingPage"));
 const StockUpdatePage = lazy(() => import("@/pages/staff/StockUpdatePage"));
 const DamagesPage = lazy(() => import("@/pages/staff/DamagesPage"));
 const RestoreSalesPage = lazy(() => import("@/pages/staff/RestoreSalesPage"));
@@ -84,6 +85,10 @@ const router = createBrowserRouter([
   {
     path: "/dashboard/purchases",
     element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper><PurchasesPage /></DashboardLayoutWrapper></ProtectedRoute>,
+  },
+  {
+    path: "/dashboard/supplier-purchasing",
+    element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper><SupplierPurchasingPage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/stock-update",

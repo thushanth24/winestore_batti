@@ -20,6 +20,7 @@ interface ChangedRow {
   productId: string;
   name: string;
   category: string;
+  categoryId: string | null;
   oldPrice: number;
   newPrice: number;
   useNew: boolean;
@@ -50,6 +51,7 @@ interface ComparisonResult {
 }
 
 const normalize = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+const priceRowKey = (row: Pick<NewRow, 'name' | 'category'>) => JSON.stringify([normalize(row.name), normalize(row.category)]);
 
 export default function PriceImportPage() {
   const { toast } = useToast();
@@ -71,44 +73,78 @@ export default function PriceImportPage() {
         return;
       }
 
-      const { data: products, error } = await supabase
-        .from('products')
-        .select('id, name, price, category_id, categories(name)')
-        .overrideTypes<DbProduct[], { merge: false }>();
-      if (error) throw error;
+      const products: DbProduct[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase.from('products')
+          .select('id, name, price, category_id, categories(name)')
+          .order('id').range(offset, offset + 499)
+          .overrideTypes<DbProduct[], { merge: false }>();
+        if (error) throw error;
+        const page = data ?? [];
+        products.push(...page);
+        if (page.length < 500) break;
+      }
 
-      const dbByName = new Map<string, DbProduct>();
-      (products || []).forEach((p: DbProduct) => dbByName.set(normalize(p.name), p));
+      const dbByName = new Map<string, DbProduct[]>();
+      for (const product of products) {
+        const key = normalize(product.name);
+        const matches = dbByName.get(key) ?? [];
+        matches.push(product);
+        dbByName.set(key, matches);
+      }
+      const fileCounts = new Map<string, number>();
+      for (const row of excelRows) {
+        const key = priceRowKey(row);
+        fileCounts.set(key, (fileCounts.get(key) ?? 0) + 1);
+      }
 
       const changed: ChangedRow[] = [];
       const added: NewRow[] = [];
       let unchangedCount = 0;
       const matchedIds = new Set<string>();
+      const matchesById = new Map<string, number>();
 
-      for (const row of excelRows) {
-        const existing = dbByName.get(normalize(row.name));
+      const compared = excelRows.map(row => {
+        const named = dbByName.get(normalize(row.name)) ?? [];
+        const candidates = normalize(row.category) === 'uncategorized'
+          ? named
+          : named.filter(product => normalize(product.categories?.name ?? 'Uncategorized') === normalize(row.category));
+        candidates.forEach(product => matchedIds.add(product.id));
+        const existing = candidates.length === 1 ? candidates[0] : undefined;
+        if (existing) matchesById.set(existing.id, (matchesById.get(existing.id) ?? 0) + 1);
+        return { row, named, existing };
+      });
+
+      for (const { row, named, existing } of compared) {
+        const label = `${row.category} / ${row.name}`;
+        if ((fileCounts.get(priceRowKey(row)) ?? 0) > 1 || (existing && (matchesById.get(existing.id) ?? 0) > 1)) {
+          skipped.push(`${label} matches more than one row in the file.`);
+          continue;
+        }
+        if (!existing && named.length > 0) {
+          skipped.push(`${label} could not be matched to one catalog product. Check the name and category.`);
+          continue;
+        }
         if (existing) {
-          matchedIds.add(existing.id);
           if (Number(existing.price) !== row.price) {
             changed.push({
               productId: existing.id,
               name: existing.name,
-              category: row.category,
+              category: existing.categories?.name ?? 'Uncategorized',
+              categoryId: existing.category_id,
               oldPrice: Number(existing.price),
               newPrice: row.price,
-              // A price of 0 in the file is usually a placeholder, so default
-              // those to keeping the old price.
-              useNew: row.price > 0,
+              useNew: true,
             });
           } else {
             unchangedCount++;
           }
         } else {
-          added.push({ name: row.name, category: row.category, price: row.price, include: row.price > 0 });
+          added.push({ name: row.name, category: row.category, price: row.price, include: true });
         }
       }
 
-      const missing: MissingRow[] = (products || [])
+      const missing: MissingRow[] = products
         .filter((p) => !matchedIds.has(p.id))
         .map((p) => ({ name: p.name, category: p.categories?.name || 'Uncategorized', oldPrice: Number(p.price) }))
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -134,8 +170,8 @@ export default function PriceImportPage() {
     setResult((r) => r && { ...r, added: r.added.map((a) => ({ ...a, include })) });
   };
 
-  const toggleAdded = (name: string, include: boolean) => {
-    setResult((r) => r && { ...r, added: r.added.map((a) => (a.name === name ? { ...a, include } : a)) });
+  const toggleAdded = (key: string, include: boolean) => {
+    setResult((r) => r && { ...r, added: r.added.map((a) => (priceRowKey(a) === key ? { ...a, include } : a)) });
   };
 
   const toApplyCount = result ? result.changed.filter((c) => c.useNew).length + result.added.filter((a) => a.include).length : 0;
@@ -144,44 +180,13 @@ export default function PriceImportPage() {
     if (!result) return;
     setApplying(true);
     try {
-      // Price updates for products where the manager chose the new price.
       const updates = result.changed.filter((c) => c.useNew);
-      for (const u of updates) {
-        const { error } = await supabase.from('products').update({ price: u.newPrice }).eq('id', u.productId);
-        if (error) throw error;
-      }
-
-      // New products: find or create their category by name, then insert.
       const inserts = result.added.filter((a) => a.include);
-      if (inserts.length > 0) {
-        const { data: cats, error: catError } = await supabase.from('categories').select('id, name');
-        if (catError) throw catError;
-        const catByName = new Map<string, string>((cats || []).map((c: any) => [normalize(c.name), c.id]));
-
-        for (const cat of Array.from(new Set(inserts.map((a) => a.category)))) {
-          if (!catByName.has(normalize(cat))) {
-            const { data: newCat, error: newCatError } = await supabase
-              .from('categories')
-              .insert([{ name: cat }])
-              .select('id')
-              .single();
-            if (newCatError) throw newCatError;
-            catByName.set(normalize(cat), newCat.id);
-          }
-        }
-
-        const stamp = Date.now().toString(36).toUpperCase();
-        const { error: insertError } = await supabase.from('products').insert(
-          inserts.map((a, i) => ({
-            name: a.name,
-            sku: `IMP-${stamp}-${String(i + 1).padStart(3, '0')}`,
-            price: a.price,
-            category_id: catByName.get(normalize(a.category)) || null,
-            current_stock: 0,
-          }))
-        );
-        if (insertError) throw insertError;
-      }
+      const { error } = await supabase.rpc('apply_catalog_price_import', {
+        p_updates: updates.map(row => ({ id: row.productId, name: row.name, category_id: row.categoryId, old_price: row.oldPrice, price: row.newPrice })),
+        p_additions: inserts.map(row => ({ name: row.name, category: row.category, price: row.price })),
+      });
+      if (error) throw error;
 
       toast({
         title: 'Import applied',
@@ -272,7 +277,7 @@ export default function PriceImportPage() {
             <Card className="border-amber-200 bg-amber-50">
               <CardContent className="py-4">
                 <p className="text-sm font-semibold text-amber-800 mb-1">
-                  {result.skipped.length} row{result.skipped.length === 1 ? '' : 's'} skipped (no valid price)
+                  {result.skipped.length} row{result.skipped.length === 1 ? '' : 's'} skipped
                 </p>
                 <ul className="text-xs text-amber-700 space-y-0.5">
                   {result.skipped.map((s) => (
@@ -368,13 +373,13 @@ export default function PriceImportPage() {
                   </TableHeader>
                   <TableBody>
                     {result.added.map((a) => (
-                      <TableRow key={a.name}>
+                      <TableRow key={priceRowKey(a)}>
                         <TableCell>
                           <input
                             type="checkbox"
                             className="h-4 w-4 accent-violet-600 cursor-pointer"
                             checked={a.include}
-                            onChange={(e) => toggleAdded(a.name, e.target.checked)}
+                            onChange={(e) => toggleAdded(priceRowKey(a), e.target.checked)}
                           />
                         </TableCell>
                         <TableCell className="font-medium">{a.name}</TableCell>

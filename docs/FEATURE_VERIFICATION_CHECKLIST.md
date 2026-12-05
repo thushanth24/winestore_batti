@@ -24,6 +24,8 @@ Overall status: **Existence review complete for all 21 features and six register
 
 Rechecked on 2026-12-04 using current source, a read-only check of the live database, and earlier rollback results documented in [the deployment runbook](ADMIN_SECURITY_DEPLOYMENT.md). Overall coverage is **partial**. Works boxes require a functional test of the complete check.
 
+Implementation update on 2026-12-05. The local POS can hold and resume unfinished bills. New database migrations enforce manager approval for staff discounts, returns, empty-bottle transactions and credit sales, and finish completed-sale reversals. Rollback validation exercised discount approval, rejection after the approved bill changed, checkout retries, and cash reversal with stock restoration. The migrations await deployment and Chrome verification of the new workflows. [Deployment notes](ADMIN_SECURITY_DEPLOYMENT.md#pos-feature-1-rollout)
+
 | ID | Check / expected behavior | Built | Works | Evidence / result |
 |---|---|---|---|---|
 | 1.01 | Cashier can find products by lookup and barcode scanning and control cart contents and quantities. | [x] | [ ] | POS search, barcode/SKU input and cart quantity controls in `POSPage.tsx`. |
@@ -31,36 +33,40 @@ Rechecked on 2026-12-04 using current source, a read-only check of the live data
 | 1.03 | Card payments complete and are recorded under the correct payment method. | [x] | [ ] | Staff Chrome session showed the exact Rs 800 due for Seylan and hid cash entry, quick amounts and change. The browser sale was cleared before posting. Earlier rollback tests covered posting for Seylan and DFCC. |
 | 1.04 | Split payments reconcile to the bill total. | [x] | [ ] | POS sends cash plus the remaining card amount. Checkout validates the sum. |
 | 1.05 | Credit payments create the correct customer balance and transaction records. | [x] | [ ] | POS selects a credit customer. Checkout records the sale and updates the customer's balance and ledger. |
-| 1.06 | Bills can be held and resumed without losing contents or duplicating sales. | [ ] | [ ] | Missing. The held queue concerns submitted transactions with sync issues. The logout prompt confirms unfinished carts are discarded. |
-| 1.07 | Cashiers can apply permitted discounts; restricted discounts require approval. | [ ] | [ ] | Partial. Bill discounts have amount validation, with no manager approval step on current checkout. |
+| 1.06 | Bills can be held and resumed without losing contents or duplicating sales. | [x] | [ ] | Hold Bill and Held Bills save and reopen drafts on the same register and cashier account. Verified by typecheck. Chrome verification remains open. |
+| 1.07 | Cashiers can apply permitted discounts; restricted discounts require approval. | [x] | [ ] | New checkout requires manager approval for staff discounts. A rollback test rejected an unapproved discount and a change to the approved bill. Awaiting deployment. |
 | 1.08 | Returns update sale, payment and inventory records correctly. | [x] | [ ] | POS supports returns and refunds through checkout. The backend records returned quantities, stock changes and applicable payments. |
 | 1.09 | Exchanges correctly account for replacement items, stock and price differences. | [x] | [ ] | Checkout accepts both sale and return lines and calculates the net amount. |
 | 1.10 | Empty-bottle purchases record quantities and payment effects correctly. | [x] | [ ] | POS supports bottle payouts. Checkout records bottles and associated payments. |
-| 1.11 | Cancellations apply the correct reversal and require manager approval where configured. | [ ] | [ ] | Partial. The manager's pending-bill cancellation RPC exists live. The completed-bill correction screen calls `reverse_completed_transaction`, which is absent from the live database. |
-| 1.12 | Sensitive POS actions enforce manager approval. | [ ] | [ ] | Partial. Manager approvals exist for legacy pending bills. Current checkout completes new staff transactions directly. |
+| 1.11 | Cancellations apply the correct reversal and require manager approval where configured. | [x] | [ ] | Pending-bill cancellation is live. The completed-bill reversal passed a rollback check for a cash sale in an open drawer. Cash reversals require the original drawer to be open. Awaiting deployment. |
+| 1.12 | Sensitive POS actions enforce manager approval. | [x] | [ ] | The new checkout wrapper requires bill-specific approval for staff discounts, returns, exchanges with returned items, empty bottles and credit. Discount approval passed rollback validation. Awaiting deployment. |
 | 1.13 | Transactions work during temporary connection loss and synchronize correctly after reconnection. | [x] | [ ] | Local queue and sync logic in `offlinePos.ts`. Earlier rollback tests covered server retry idempotency. Browser disconnect/reconnect remains unverified. |
 
 ## 2. Product Management — PDF page 2
 
 Reviewed the catalog, cashier search, Excel price import and live database schema on 2026-12-04. Overall coverage is **partial**.
 
+Implementation update on 2026-12-05. Product availability and safer bulk price import are implemented locally. Rollback checks confirmed inactive sale rejection, returns, import access restrictions, stale preview rejection and all-or-nothing writing. Live rollout and browser checks remain open.
+
 | ID | Check / expected behavior | Built | Works | Evidence / result |
 |---|---|---|---|---|
 | 2.01 | Administrators can add and update names, categories, SKUs, barcodes, prices and images. | [x] | [ ] | Catalog form inserts and updates all six fields and supports image uploads. The live schema contains the corresponding fields. [Catalog](../src/pages/staff/ProductsPage.tsx#L198) |
-| 2.02 | Active/inactive product status is saved and respected by selling workflows. | [ ] | [ ] | Missing. The catalog has no activation control, the live `products` table has no status column, and the POS loads products without a status filter. [POS product lookup](../src/pages/pos/POSPage.tsx#L340) |
+| 2.02 | Active/inactive product status is saved and respected by selling workflows. | [x] | [ ] | Catalog availability switch, POS filtering and a database sale-line guard are implemented. Inactive products remain returnable. The database guard passed rollback validation. Awaiting deployment. [Product availability migration](../supabase/migrations/20261205020000_product_availability_and_price_import.sql) |
 | 2.03 | Product organization supports cashier search and consistent selling prices. | [x] | [ ] | POS supports category browsing and name, SKU and barcode lookup. Checkout calculates totals from stored product prices. [POS](../src/pages/pos/POSPage.tsx#L423), [Checkout](../supabase/migrations/20261204010000_repair_live_pos_rpcs.sql#L88) |
-| 2.04 | Structured Excel imports update prices in bulk with correct product matching and input validation. | [ ] | [ ] | Partial. Excel parsing, price checks, preview and bulk updates exist. Matching uses normalized product names only, so duplicate names can select the wrong product. [Price Import](../src/pages/admin/PriceImportPage.tsx#L66) |
+| 2.04 | Structured Excel imports update prices in bulk with correct product matching and input validation. | [x] | [ ] | Preview matches by name and category and flags ambiguous or repeated rows. The import applies selected changes atomically and rejects stale previews. Database write behavior passed rollback validation. Awaiting deployment. [Price Import](../src/pages/admin/PriceImportPage.tsx#L66) |
 
 ## 3. Inventory Management — PDF page 2
 
 Reviewed the inventory screens, stock update code and live database schema on 2026-12-04. Overall coverage is **partial**.
 
+Implementation update on 2026-12-05. Atomic receiving, staff damage sync and unified movement history are implemented locally. Rollback checks covered receipt creation, edits, duplicate retries, negative-stock rejection, POS and admin damage, and movement records. Deployment and browser verification remain open.
+
 | ID | Check / expected behavior | Built | Works | Evidence / result |
 |---|---|---|---|---|
-| 3.01 | Available quantities and stock movement history reflect store operations. | [ ] | [ ] | Partial. Shelf Stock shows current quantities and stock-count history. Purchases, sales and damages have separate records. No unified product movement history was found. [Shelf Stock](../src/pages/admin/StockOverviewPage.tsx#L233) |
-| 3.02 | Purchases and goods receiving increase stock appropriately without double counting. | [ ] | [ ] | Partial. Add Purchase writes a purchase row and updates stock in separate requests. It can report success even if the stock update fails. No separate goods-receiving workflow was found. [Add Purchase](../src/pages/staff/PurchasesPage.tsx#L484) |
+| 3.01 | Available quantities and stock movement history reflect store operations. | [x] | [ ] | Shelf Stock shows a unified history of actual stock changes from migration onward. Earlier records remain in their existing reports. [Movement History](../src/components/manager/InventoryMovementHistory.tsx) |
+| 3.02 | Purchases and goods receiving increase stock appropriately without double counting. | [x] | [ ] | Receipt and stock changes save together. Retrying the same receipt write applies the stock adjustment once. Purchase orders remain part of Feature 4. [Inventory migration](../supabase/migrations/20261205030000_inventory_receiving_and_movements.sql) |
 | 3.03 | Sales, returns and exchanges apply the correct stock changes. | [x] | [ ] | Live checkout deducts sold quantities and adds returned quantities. Earlier rollback checks covered sales and retry idempotency. Returns and exchanges remain unverified end to end. [Checkout](../supabase/migrations/20261204010000_repair_live_pos_rpcs.sql#L161) |
-| 3.04 | Damages and authorized adjustments update stock with traceable movement records. | [ ] | [ ] | Partial. The admin damage report and stock-count approval use functions present in the live database. Staff POS damage sync calls `pos_sync_damage_operation_v2`, which is absent from the live database. [Damage report](../src/pages/staff/DamagesPage.tsx#L258), [POS sync](../src/lib/offlinePos.ts#L511) |
+| 3.04 | Damages and authorized adjustments update stock with traceable movement records. | [x] | [ ] | The new migration adds staff damage sync and records damage and approved stock-count changes with their references. POS and admin damage passed rollback validation. Awaiting deployment. [Inventory migration](../supabase/migrations/20261205030000_inventory_receiving_and_movements.sql) |
 | 3.05 | Physical counts support discrepancy review and investigation. | [x] | [ ] | Stock Update compares previous and actual quantities and supports saving and approving counts by session. The required tables and functions exist live. [Stock Update](../src/pages/staff/StockUpdatePage.tsx#L340) |
 | 3.06 | Low-stock visibility identifies products requiring attention. | [x] | [ ] | Shelf Stock flags products with 1–10 units as low stock and shows out-of-stock products separately. [Shelf Stock](../src/pages/admin/StockOverviewPage.tsx#L259) |
 
@@ -68,26 +74,30 @@ Reviewed the inventory screens, stock update code and live database schema on 20
 
 Reviewed Add Purchase, purchase exports and the live database schema on 2026-12-04. Overall coverage is **partial**. The app records product receipts by quantity and date. Supplier purchasing and invoice management are missing.
 
+Implementation update on 2026-12-05. The local Supplier Purchasing workspace adds orders, partial receiving, itemized invoices, payments and a monthly invoice register. Rollback checks verified authorization, receipts, retries, invoice totals and payment limits. Deployment and browser verification remain open.
+
 | ID | Check / expected behavior | Built | Works | Evidence / result |
 |---|---|---|---|---|
-| 4.01 | Purchase orders support supplier selection, products, quantities and purchase costs. | [ ] | [ ] | Partial. Add Purchase records product, quantity and date. No purchase order, supplier selection or costs were found. [Add Purchase](../src/pages/staff/PurchasesPage.tsx#L485) |
-| 4.02 | Goods receiving links purchasing records to stock movements. | [ ] | [ ] | Partial. Add Purchase attempts to increase stock after saving quantities. The two writes run separately, and there is no receipt linked to a purchase order. [Stock update](../src/pages/staff/PurchasesPage.tsx#L499) |
-| 4.03 | Supplier invoices store book number, invoice number, date and supplier. | [ ] | [ ] | Missing. No supplier invoice screen or table was found. The live purchase records have a purchase date and no invoice or supplier reference. |
-| 4.04 | Invoice lines record products, quantities, pre-VAT values, applicable VAT and accurate totals. | [ ] | [ ] | Missing. The live purchase records contain product and quantity fields. Invoice amounts and tax fields are absent. |
-| 4.05 | Invoice payment status reflects settlements. | [ ] | [ ] | Missing. No invoice settlement or payment status workflow was found. |
-| 4.06 | Monthly invoice registers and subtotals match source invoices. | [ ] | [ ] | Missing. The purchase export reads dated product quantities. It has no supplier invoices or invoice amounts to summarize. [Purchase export](../src/components/DataExport.tsx#L363) |
-| 4.07 | Replenishment, stock movements and purchasing expenditure link without duplicate entry. | [ ] | [ ] | Partial. Basic purchase entries update stock quantities. No link from those records to purchasing expenditure or supplier payments was found. |
+| 4.01 | Purchase orders support supplier selection, products, quantities and purchase costs. | [x] | [ ] | The workspace creates numbered orders linked to a supplier and stores quantities and estimated unit costs. [Supplier Purchasing](../src/pages/admin/SupplierPurchasingPage.tsx) |
+| 4.02 | Goods receiving links purchasing records to stock movements. | [x] | [ ] | Receiving posts an invoice and inventory receipt together. Partial receiving and over-receipt protection passed rollback validation. |
+| 4.03 | Supplier invoices store book number, invoice number, date and supplier. | [x] | [ ] | Invoices store those fields and link to the order and receipt. Duplicate invoice numbers are rejected for the same supplier. |
+| 4.04 | Invoice lines record products, quantities, pre-VAT values, applicable VAT and accurate totals. | [x] | [ ] | Stores invoiced unit costs and entered VAT amounts by line, then computes pre-VAT, VAT and grand totals. Rollback checks confirmed the calculations. Tax rules are outside this workflow. |
+| 4.05 | Invoice payment status reflects settlements. | [x] | [ ] | Records dated payments by method. The register derives unpaid, part paid and paid states from actual settlements. Retries and payment limits passed rollback checks. |
+| 4.06 | Monthly invoice registers and subtotals match source invoices. | [x] | [ ] | Monthly register and CSV read saved invoices and display totals. Browser export and visual checks remain open. |
+| 4.07 | Replenishment, stock movements and purchasing expenditure link without duplicate entry. | [x] | [ ] | Order, invoice, stock receipt, movements and payments share references. Retrying receiving does not add stock twice. [Supplier purchasing migration](../supabase/migrations/20261205040000_supplier_purchasing.sql) |
 
 ## 5. Customer & Credit Management — PDF page 3
 
 Reviewed the manager credit workspace, staff POS and live database schema on 2026-12-04. Overall coverage is **partial**.
 
+Implementation update on 2026-12-05. The local app adds customer history and contact editing, partial credit at checkout, and staff repayments. Rollback checks covered linked paid sales, partial credit, cash and card repayments, retries, overpayment rejection, drawer totals and manager history access. Deployment and Chrome verification remain open.
+
 | ID | Check / expected behavior | Built | Works | Evidence / result |
 |---|---|---|---|---|
-| 5.01 | Customer profiles store contact details and show purchase history. | [ ] | [ ] | Partial. Credit accounts store name and phone. The manager screen shows the latest 50 credit entries across customers. No full per-customer purchase history was found. [Credit workspace](../src/pages/manager/ManagerPage.tsx#L532) |
+| 5.01 | Customer profiles store contact details and show purchase history. | [x] | [ ] | The manager History panel lets authorized users edit contact details and see paginated linked purchases and credit entries. Staff may attach a customer to a paid bill. Earlier bills without a customer link cannot be attributed. [Customer history](../src/components/manager/CreditCustomerHistory.tsx) |
 | 5.02 | Credit limits and outstanding balances are maintained correctly. | [x] | [ ] | Managers can set a limit during account creation. Checkout checks the limit and records the new balance and ledger entry. [Checkout](../supabase/migrations/20261204010000_repair_live_pos_rpcs.sql#L123) |
-| 5.03 | Full and partial credit sales update the correct customer account. | [ ] | [ ] | Partial. Staff POS offers full credit. Cash plus card is the only staff split option. Part credit plus another payment method is exposed in the manager approval screen for older pending bills. [Staff checkout](../src/pages/pos/POSPage.tsx#L816), [Manager approval](../src/pages/manager/ManagerPage.tsx#L2168) |
-| 5.04 | Repayments reduce balances and appear in account activity. | [ ] | [ ] | Partial. The manager repayment function is deployed and the manager screen shows repayment activity. The staff Cash Drawer calls `cashier_record_credit_payment`, which is missing from the live database. [Manager repayment](../src/pages/manager/ManagerPage.tsx#L875), [Cash Drawer](../src/hooks/useCashierSession.ts#L81) |
+| 5.03 | Full and partial credit sales update the correct customer account. | [x] | [ ] | Staff POS supports full or partial credit with cash, Seylan or DFCC for the remainder. The same bill-specific manager approval applies. A rollback test confirmed that the customer balance increased by the credit portion only. |
+| 5.04 | Repayments reduce balances and appear in account activity. | [x] | [ ] | The new drawer function records cash or card collections against the cashier's session and customer ledger, handles unchanged retries and rejects overpayments. Only cash collections increase expected drawer cash. [Credit migration](../supabase/migrations/20261205050000_customer_credit_workflows.sql) |
 | 5.05 | Authorized staff can review amounts due and unsettled balances. | [x] | [ ] | Managers can review account balances and the total outstanding. Staff see the amount due when selecting an active credit customer in POS. [Manager balances](../src/pages/manager/ManagerPage.tsx#L1506), [POS customer picker](../src/pages/pos/POSPage.tsx#L1547) |
 
 ## 6. Financial, Expense & Daily Cash Management — PDF page 3

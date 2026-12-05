@@ -241,6 +241,23 @@ function operationPayments(operation: OfflinePOSOperation): OfflinePOSPayment[] 
   return total === 0 ? [] : [{ method:'cash', amount:total }];
 }
 
+export function checkoutPayload(operation: OfflinePOSOperation) {
+  return {
+    p_client_operation_id: operation.id,
+    p_kind: operation.kind,
+    p_sale_items: operation.kind === 'return' || operation.kind === 'bottle_purchase' ? [] : operation.items,
+    p_return_items: operation.kind === 'return' ? operation.items : operation.returnItems || [],
+    p_bottles: operation.bottles,
+    p_payments: operationPayments(operation),
+    p_discount_amount: operation.discountAmount || 0,
+    p_cash_received: operation.cashReceived,
+    p_credit_customer_id: operation.creditCustomerId || null,
+    p_terminal_id: operation.terminalId || getDeviceId(),
+    p_cashier_session_id: operation.cashierSessionId || legacySessionId(operation.cashierId),
+    p_created_at: operation.createdAt,
+  };
+}
+
 function shouldHoldOperation(error: unknown, failedAttempts: number): boolean {
   const value = (error || {}) as { code?: string; message?: string; status?: number };
   const code = String(value.code || '').toUpperCase();
@@ -515,20 +532,7 @@ async function performSync(): Promise<SyncResult> {
             p_terminal_id: operation.terminalId || getDeviceId(),
             p_cashier_session_id: operation.cashierSessionId || legacySessionId(operation.cashierId),
           })
-        : await supabase.rpc('pos_complete_operation', {
-            p_client_operation_id: operation.id,
-            p_kind: operation.kind,
-            p_sale_items: operation.kind === 'return' || operation.kind === 'bottle_purchase' ? [] : operation.items,
-            p_return_items: operation.kind === 'return' ? operation.items : operation.returnItems || [],
-            p_bottles: operation.bottles,
-            p_payments: operationPayments(operation),
-            p_discount_amount: operation.discountAmount || 0,
-            p_cash_received: operation.cashReceived,
-            p_credit_customer_id: operation.creditCustomerId || null,
-            p_terminal_id: operation.terminalId || getDeviceId(),
-            p_cashier_session_id: operation.cashierSessionId || legacySessionId(operation.cashierId),
-            p_created_at: operation.createdAt,
-          });
+        : await supabase.rpc('pos_complete_operation', checkoutPayload(operation));
 
       if (error) throw error;
       await deletePOSOperation(operation.id);

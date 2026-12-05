@@ -21,8 +21,8 @@ export interface ParsedPriceList {
   skipped: string[];
 }
 
-const isNumericCell = (v: any) =>
-  typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
+const isNumericCell = (v: unknown) =>
+  (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) && Number.isFinite(Number(v));
 
 // Parses one sheet; returns null when the sheet doesn't look like a price list.
 function parseSheet(raw: any[][]): ParsedPriceList | null {
@@ -90,7 +90,8 @@ function parseSheet(raw: any[][]): ParsedPriceList | null {
     if (typeof item !== 'string' || !item.trim()) continue;
 
     const rawPrice = row[priceCol];
-    const hasPrice = rawPrice != null && rawPrice !== '' && Number.isFinite(Number(rawPrice));
+    const hasPrice = isNumericCell(rawPrice);
+    const isBlankPrice = rawPrice == null || (typeof rawPrice === 'string' && rawPrice.trim() === '');
     const desc = descCol !== -1 ? row[descCol] : undefined;
     const hasDesc = typeof desc === 'string' && desc.trim() !== '';
 
@@ -105,7 +106,7 @@ function parseSheet(raw: any[][]): ParsedPriceList | null {
         currentCategory = category;
         continue;
       }
-    } else if (!hasDesc && (!hasPrice || Number(rawPrice) === 0)) {
+    } else if (!hasDesc && isBlankPrice) {
       // Plain format: a row with no description and no price is a category header.
       currentCategory = item.trim();
       continue;
@@ -115,7 +116,7 @@ function parseSheet(raw: any[][]): ParsedPriceList | null {
     }
 
     const price = Number(rawPrice);
-    if (!hasPrice || price < 0) {
+    if (!hasPrice || price <= 0 || price >= 10_000_000_000 || Number(price.toFixed(2)) !== price) {
       skipped.push(`Row ${i + 1}: "${name}" has no valid price`);
       continue;
     }

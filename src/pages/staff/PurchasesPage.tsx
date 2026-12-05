@@ -1,6 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '@/hooks/useAuth';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -59,9 +58,9 @@ export default function PurchasesPage() {
   const [itemsPerPage] = useState(10);
   const [totalItems, setTotalItems] = useState(0);
   const [isEditMode, setIsEditMode] = useState(false);
-  const [editingPurchaseId, setEditingPurchaseId] = useState<string | null>(null);
+  const [editingReceipt, setEditingReceipt] = useState<{ id: string; revision: number } | null>(null);
+  const pendingSave = useRef<{ draft: string; receiptId: string; requestId: string } | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const { user } = useAuth();
   const { toast } = useToast();
 
   useEffect(() => {
@@ -106,8 +105,9 @@ export default function PurchasesPage() {
           id,
           quantity,
           purchase_date,
-          products!inner(name, sku)
+          products!inner(name, sku), purchase_receipts!inner(managed_by_invoice)
         `)
+        .eq('purchase_receipts.managed_by_invoice', false)
         .order('created_at', { ascending: false })
         .limit(10)
         .overrideTypes<Purchase[], { merge: false }>();
@@ -133,7 +133,8 @@ export default function PurchasesPage() {
       // Get total count
       const { count, error: countError } = await supabase
         .from('purchases')
-        .select('*', { count: 'exact', head: true });
+        .select('id, purchase_receipts!inner(managed_by_invoice)', { count: 'exact', head: true })
+        .eq('purchase_receipts.managed_by_invoice', false);
       
       if (countError) throw countError;
       setTotalItems(count || 0);
@@ -147,8 +148,9 @@ export default function PurchasesPage() {
         .from('purchases')
         .select(`
           *,
-          products (name, sku)
+          products (name, sku), purchase_receipts!inner(managed_by_invoice)
         `)
+        .eq('purchase_receipts.managed_by_invoice', false)
         .order('created_at', { ascending: false })
         .range(from, to);
 
@@ -248,55 +250,25 @@ export default function PurchasesPage() {
     });
   };
 
-  const loadPurchaseForEditing = async (purchaseId: string) => {
+  const loadLastPurchaseForEditing = async () => {
+    setSubmitting(true);
     try {
-      setSubmitting(true);
-      
-      // First, get the purchase date of the selected purchase
-      const { data: selectedPurchase, error: purchaseError } = await supabase
-        .from('purchases')
-        .select('purchase_date')
-        .eq('id', purchaseId)
-        .single();
-
-      if (purchaseError) throw purchaseError;
-      
-      if (!selectedPurchase) {
-        throw new Error('Purchase not found');
-      }
-      
-      // Get all purchases made at the same time (same purchase_date)
-      const { data: purchaseData, error: purchasesError } = await supabase
-        .from('purchases')
-        .select('*, products(*)')
-        .eq('purchase_date', selectedPurchase.purchase_date)
-        .order('created_at', { ascending: false });
-        
-      if (purchasesError) throw purchasesError;
-      
-      if (!purchaseData || purchaseData.length === 0) {
-        throw new Error('No purchases found');
-      }
-      
-      // Create entries for all products in this purchase
-      const entries = {};
-      purchaseData.forEach(purchase => {
-        if (purchase.product_id) {
-          entries[purchase.product_id] = purchase.quantity;
-        }
-      });
-      
-      // Set the form state
-      setPurchaseDate(selectedPurchase.purchase_date);
-      setPurchaseEntries(entries);
-      setEditingPurchaseId(purchaseId);
+      const { data: selected, error: selectionError } = await supabase
+        .from('purchases').select('receipt_id, purchase_receipts!inner(managed_by_invoice)')
+        .eq('purchase_receipts.managed_by_invoice', false).order('created_at', { ascending: false })
+        .order('id', { ascending: false }).limit(1).single();
+      if (selectionError) throw selectionError;
+      const receiptId = selected.receipt_id;
+      const receipt = await supabase.from('purchase_receipts')
+        .select('purchase_date, revision, purchases(product_id, quantity)').eq('id', receiptId).single();
+      if (receipt.error) throw receipt.error;
+      pendingSave.current = null;
+      setPurchaseDate(receipt.data.purchase_date);
+      setPurchaseEntries(Object.fromEntries((receipt.data.purchases ?? []).map((line: PurchaseEntry) => [line.product_id, line.quantity])));
+      setEditingReceipt({ id: receiptId, revision: receipt.data.revision });
       setIsEditMode(true);
-    } catch (error: any) {
-      toast({
-        title: 'Error',
-        description: 'Failed to load purchase for editing',
-        variant: 'destructive',
-      });
+    } catch (error) {
+      toast({ title: 'Could not open the receipt', description: (error as { message?: string })?.message, variant: 'destructive' });
     } finally {
       setSubmitting(false);
     }
@@ -306,7 +278,8 @@ export default function PurchasesPage() {
     setPurchaseDate('');
     setPurchaseEntries({});
     setIsEditMode(false);
-    setEditingPurchaseId(null);
+    setEditingReceipt(null);
+    pendingSave.current = null;
     setHasUnsavedChanges(false);
   };
 
@@ -327,6 +300,7 @@ export default function PurchasesPage() {
   }, [hasUnsavedChanges]);
 
   const handleSubmit = async () => {
+    if (submitting) return;
     const validEntries = Object.entries(purchaseEntries)
       .filter(([_, quantity]) => quantity > 0)
       .map(([productId, quantity]) => ({
@@ -355,171 +329,29 @@ export default function PurchasesPage() {
     setSubmitting(true);
     
     try {
-      if (isEditMode && editingPurchaseId) {
-        // Get the original purchase date to find all related purchases
-        const { data: originalPurchase, error: fetchError } = await supabase
-          .from('purchases')
-          .select('purchase_date')
-          .eq('id', editingPurchaseId)
-          .single();
-
-        if (fetchError) throw fetchError;
-        
-        if (!originalPurchase) {
-          throw new Error('Original purchase not found');
-        }
-        
-        // Get all original purchases made at the same time
-        const { data: originalPurchases, error: fetchAllError } = await supabase
-          .from('purchases')
-          .select('id, product_id, quantity')
-          .eq('purchase_date', originalPurchase.purchase_date);
-          
-        if (fetchAllError) throw fetchAllError;
-        
-        if (!originalPurchases || originalPurchases.length === 0) {
-          throw new Error('No original purchases found');
-        }
-        
-        // Create a map of product_id to original purchase for easy lookup
-        const originalPurchasesMap = new Map(
-          originalPurchases.map(p => [p.product_id, p])
-        );
-        
-        // First, update all existing purchases and calculate stock differences
-        for (const entry of validEntries) {
-          const originalPurchase = originalPurchasesMap.get(entry.product_id);
-          
-          if (originalPurchase) {
-            // Update existing purchase
-            const { error: updateError } = await supabase
-              .from('purchases')
-              .update({
-                quantity: entry.quantity,
-                purchase_date: purchaseDate
-              })
-              .eq('id', originalPurchase.id);
-              
-            if (updateError) throw updateError;
-            
-            // Calculate stock difference
-            const quantityDifference = entry.quantity - originalPurchase.quantity;
-            
-            // Update product stock
-            const { data: product } = await supabase
-              .from('products')
-              .select('current_stock')
-              .eq('id', entry.product_id)
-              .single();
-              
-            if (product) {
-              await supabase
-                .from('products')
-                .update({ current_stock: product.current_stock + quantityDifference })
-                .eq('id', entry.product_id);
-            }
-          } else {
-            // This is a new product being added to the purchase
-            const { error: insertError } = await supabase
-              .from('purchases')
-              .insert([{
-                product_id: entry.product_id,
-                quantity: entry.quantity,
-                purchase_date: purchaseDate,
-                created_by: user?.id
-              }]);
-              
-            if (insertError) throw insertError;
-            
-            // Update product stock for new item
-            const { data: product } = await supabase
-              .from('products')
-              .select('current_stock')
-              .eq('id', entry.product_id)
-              .single();
-              
-            if (product) {
-              await supabase
-                .from('products')
-                .update({ current_stock: product.current_stock + entry.quantity })
-                .eq('id', entry.product_id);
-            }
-          }
-        }
-        
-        // Handle case where products were removed from the purchase
-        const updatedProductIds = validEntries.map(e => e.product_id);
-        const purchasesToDelete = originalPurchases.filter(
-          p => !updatedProductIds.includes(p.product_id)
-        );
-        
-        // Delete purchases that were removed
-        for (const purchase of purchasesToDelete) {
-          // First, adjust the product stock
-          const { data: product } = await supabase
-            .from('products')
-            .select('current_stock')
-            .eq('id', purchase.product_id)
-            .single();
-            
-          if (product) {
-            await supabase
-              .from('products')
-              .update({ current_stock: product.current_stock - purchase.quantity })
-              .eq('id', purchase.product_id);
-          }
-          
-          // Then delete the purchase record
-          await supabase
-            .from('purchases')
-            .delete()
-            .eq('id', purchase.id);
-        }
-
-        toast({
-          title: 'Success',
-          description: 'Purchase updated successfully',
-        });
-      } else {
-        // Create new purchase records
-        const purchaseRecords = validEntries.map(entry => ({
-          product_id: entry.product_id,
-          quantity: entry.quantity,
-          purchase_date: purchaseDate,
-          created_by: user?.id,
-        }));
-
-        const { error } = await supabase
-          .from('purchases')
-          .insert(purchaseRecords);
-
-        if (error) throw error;
-
-        // Update product current stock for each product
-        for (const entry of validEntries) {
-          const { data: product } = await supabase
-            .from('products')
-            .select('current_stock')
-            .eq('id', entry.product_id)
-            .single();
-
-          if (product) {
-            await supabase
-              .from('products')
-              .update({ current_stock: product.current_stock + entry.quantity })
-              .eq('id', entry.product_id);
-          }
-        }
-
-        toast({
-          title: 'Success',
-          description: `${validEntries.length} purchase(s) logged successfully`,
-        });
+      const draft = JSON.stringify({ editingReceipt, purchaseDate, validEntries });
+      if (pendingSave.current?.draft !== draft) {
+        pendingSave.current = {
+          draft,
+          receiptId: editingReceipt?.id ?? crypto.randomUUID(),
+          requestId: crypto.randomUUID(),
+        };
       }
+      const { receiptId, requestId } = pendingSave.current;
+      const { error } = await supabase.rpc('save_purchase_receipt', {
+        p_receipt_id: receiptId,
+        p_request_id: requestId,
+        p_expected_revision: editingReceipt?.revision ?? null,
+        p_purchase_date: purchaseDate,
+        p_items: validEntries,
+      });
+      if (error) throw error;
+      toast({ title: editingReceipt ? 'Receipt updated' : 'Purchase received', description: 'Stock updated.' });
 
       // Reset form and refresh data
       resetForm();
-      fetchData();
+      await fetchData();
+      await fetchPurchases();
     } catch (error: any) {
       toast({
         title: 'Error',
@@ -598,6 +430,7 @@ export default function PurchasesPage() {
         <div className="w-full sm:w-auto">
           <h1 className="text-lg sm:text-xl md:text-2xl font-semibold tracking-tight break-words">Purchase Management</h1>
         </div>
+        <Button asChild variant="secondary"><Link to="/dashboard/supplier-purchasing">Supplier Orders & Invoices</Link></Button>
       </div>
 
       <Card className="border shadow-sm overflow-hidden">
@@ -834,7 +667,7 @@ export default function PurchasesPage() {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => loadPurchaseForEditing(purchases[0].id)}
+                    onClick={() => void loadLastPurchaseForEditing()}
                     disabled={submitting}
                     className="w-full sm:w-auto bg-yellow-50 text-yellow-700 hover:bg-yellow-100 border-yellow-200"
                   >

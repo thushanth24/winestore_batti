@@ -5,6 +5,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -20,6 +21,7 @@ interface Product {
   sku: string;
   barcode: string | null;
   image_url: string | null;
+  is_active: boolean;
   price: number;
   current_stock: number;
   created_at: string;
@@ -35,6 +37,7 @@ interface Category {
 }
 
 const PRODUCT_IMAGE_BUCKET = 'bar-products';
+const EMPTY_PRODUCT_FORM = { name: '', sku: '', barcode: '', price: '', category_id: 'none', image_url: '', is_active: true };
 
 export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -45,14 +48,7 @@ export default function ProductsPage() {
   const [barcodeFilter, setBarcodeFilter] = useState<'all' | 'with' | 'without'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
-  const [formData, setFormData] = useState({
-    name: '',
-    sku: '',
-    barcode: '',
-    price: '',
-    category_id: 'none',
-    image_url: '',
-  });
+  const [formData, setFormData] = useState(EMPTY_PRODUCT_FORM);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -71,7 +67,7 @@ export default function ProductsPage() {
 
       const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
       const existingNames = new Set(products.map((p) => norm(p.name)));
-      const toAdd = rows.filter((r) => !existingNames.has(norm(r.name)));
+      const toAdd = rows.filter((r) => r.price > 0 && !existingNames.has(norm(r.name)));
       // The same product can only be added once even if the file repeats it.
       const seen = new Set<string>();
       const unique = toAdd.filter((r) => !seen.has(norm(r.name)) && seen.add(norm(r.name)));
@@ -220,6 +216,7 @@ export default function ProductsPage() {
         sku: formData.sku,
         barcode: formData.barcode.trim() || null,
         image_url: imageUrl,
+        is_active: formData.is_active,
         price: parseFloat(formData.price),
         category_id: formData.category_id === 'none' ? null : formData.category_id || null,
         created_by: user?.id,
@@ -250,7 +247,7 @@ export default function ProductsPage() {
         });
       }
 
-      setFormData({ name: '', sku: '', barcode: '', price: '', category_id: 'none', image_url: '' });
+      setFormData(EMPTY_PRODUCT_FORM);
       setImageFile(null);
       setImagePreview(null);
       setEditingProduct(null);
@@ -283,6 +280,7 @@ export default function ProductsPage() {
       price: product.price.toString(),
       category_id: product.category_id || 'none',
       image_url: product.image_url || '',
+      is_active: product.is_active !== false,
     });
     setImageFile(null);
     setImagePreview(product.image_url || null);
@@ -291,7 +289,7 @@ export default function ProductsPage() {
 
   const openCreateDialog = () => {
     setEditingProduct(null);
-    setFormData({ name: '', sku: '', barcode: '', price: '', category_id: 'none', image_url: '' });
+    setFormData(EMPTY_PRODUCT_FORM);
     setImageFile(null);
     setImagePreview(null);
     setDialogOpen(true);
@@ -488,6 +486,13 @@ export default function ProductsPage() {
                   required
                 />
               </div>
+              <div className="flex items-center justify-between gap-3 rounded-md border p-3">
+                <div>
+                  <Label htmlFor="product-active">Available for sale</Label>
+                  <p className="text-sm text-muted-foreground">Inactive products stay in the catalog and can still be returned.</p>
+                </div>
+                <Switch id="product-active" checked={formData.is_active} onCheckedChange={is_active => setFormData(data => ({ ...data, is_active }))} />
+              </div>
               <Button type="submit" className="w-full" disabled={uploadingImage}>
                 {uploadingImage ? 'Uploading image...' : editingProduct ? 'Update Product' : 'Create Product'}
               </Button>
@@ -528,7 +533,7 @@ export default function ProductsPage() {
                         <div className="h-10 w-10 rounded-md border border-gray-200 bg-gray-50 shrink-0" />
                       )}
                       <div className="min-w-0">
-                        <div className="text-sm font-medium text-gray-900">{product.name}</div>
+                        <div className="text-sm font-medium text-gray-900">{product.name} {product.is_active === false && <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">Inactive</span>}</div>
                         <div className="text-xs text-gray-500">
                           SKU: {product.sku}
                           {product.barcode && <> • Barcode: {product.barcode}</>}

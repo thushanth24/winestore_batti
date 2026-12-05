@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '@/hooks/useAuth';
-import { supabase } from '@/integrations/supabase/client';
+import { createApprovalClient, supabase } from '@/integrations/supabase/client';
 import '@/types/supabase_rpc';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { NumberPadDialog } from '@/components/pos/NumberPadDialog';
 import { AppUpdateButton } from '@/components/AppUpdateButton';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { Search, Plus, Minus, Trash2, ShoppingCart, LogOut, Banknote, UserRound, Recycle, ArrowLeft, Image as ImageIcon, Type, Undo2, X, CloudOff, RefreshCw, BadgePercent, TriangleAlert } from 'lucide-react';
@@ -16,6 +16,7 @@ import {
   POS_QUEUE_CHANGED_EVENT,
   POS_HELD_COMMAND_APPLIED_EVENT,
   createOfflineOperation,
+  checkoutPayload,
   enqueuePOSOperation,
   getPOSCache,
   getPOSQueueStatus,
@@ -39,6 +40,7 @@ interface Product {
   sku: string;
   barcode: string | null;
   image_url: string | null;
+  is_active?: boolean;
   price: number;
   current_stock: number;
   category_id: string | null;
@@ -61,8 +63,23 @@ interface CartLine {
   quantity: number;
 }
 
-interface LastSubmittedBill {
+interface ParkedBill {
+  id: string;
+  savedAt: string;
+  cart: CartLine[];
+  returnCart: CartLine[];
+  bottleQuantities: Record<string, number>;
+  discount: string;
+  creditCustomerId: string;
   saleType: 'cash' | 'credit';
+  paymentMethod: 'cash' | 'seylan' | 'dfcc' | 'split';
+  splitCardMethod: 'seylan' | 'dfcc';
+  creditRemainderMethod?: 'cash' | 'seylan' | 'dfcc';
+  creditMode?: 'full' | 'partial';
+}
+
+interface LastSubmittedBill {
+  payments: Array<{ method: string; amount: number }>;
   lines: Array<{
     productId: string;
     name: string;
@@ -87,6 +104,7 @@ interface LastSubmittedBill {
 interface CreditCustomerOption { id: string; name: string; outstanding_balance: number; credit_limit: number | null }
 
 const SWIPE_DISMISS_THRESHOLD = 80;
+const approvalCancelled = new Error('Manager approval cancelled.');
 
 function CartLineRow({
   line,
@@ -201,6 +219,10 @@ export default function POSPage() {
   const [splitCardMethod, setSplitCardMethod] = useState<'seylan' | 'dfcc'>('seylan');
   const [creditCustomers, setCreditCustomers] = useState<CreditCustomerOption[]>([]);
   const [creditCustomerId, setCreditCustomerId] = useState('');
+  const [creditMode, setCreditMode] = useState<'full' | 'partial'>('full');
+  const [creditPortion, setCreditPortion] = useState('');
+  const [creditRemainderMethod, setCreditRemainderMethod] = useState<'cash' | 'seylan' | 'dfcc'>('cash');
+  const [attachCustomer, setAttachCustomer] = useState(false);
   const [bottleDialogOpen, setBottleDialogOpen] = useState(false);
   const [bottlePadTarget, setBottlePadTarget] = useState<BottlePrice | null>(null);
   const [padOpen, setPadOpen] = useState(false);
@@ -212,6 +234,60 @@ export default function POSPage() {
   const [heldCount, setHeldCount] = useState(0);
   const [syncingQueue, setSyncingQueue] = useState(false);
   const [queueError, setQueueError] = useState<string | null>(null);
+  const [parkedBills, setParkedBills] = useState<ParkedBill[]>([]);
+  const [parkedOpen, setParkedOpen] = useState(false);
+  const [changingParkedBill, setChangingParkedBill] = useState(false);
+  const [approval, setApproval] = useState<{ payload: ReturnType<typeof checkoutPayload>; reasons: string[] } | null>(null);
+  const [approving, setApproving] = useState(false);
+  const [approvalError, setApprovalError] = useState('');
+  const approvalResponse = useRef<((approved: boolean) => void) | null>(null);
+  const parkedKey = profile?.id ? `winestore-pos:parked-bills:${profile.id}` : null;
+
+  useEffect(() => {
+    const refreshParked = () => {
+      try {
+        const bills: unknown = JSON.parse(parkedKey ? localStorage.getItem(parkedKey) ?? '[]' : '[]');
+        setParkedBills(Array.isArray(bills) ? bills : []);
+      } catch {
+        setParkedBills([]);
+      }
+    };
+    refreshParked();
+    window.addEventListener('storage', refreshParked);
+    return () => window.removeEventListener('storage', refreshParked);
+  }, [parkedKey]);
+
+  useEffect(() => () => { approvalResponse.current?.(false); }, []);
+
+  const finishApproval = (approved: boolean) => {
+    approvalResponse.current?.(approved);
+    approvalResponse.current = null;
+    setApproval(null);
+    setApprovalError('');
+  };
+
+  const approveCheckout = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!approval || approving) return;
+    const form = new FormData(event.currentTarget);
+    const client = createApprovalClient();
+    setApproving(true);
+    setApprovalError('');
+    try {
+      const { error: loginError } = await client.auth.signInWithPassword({
+        email: String(form.get('email')).trim(), password: String(form.get('password')),
+      });
+      if (loginError) throw new Error('Manager sign-in failed. Check the credentials and connection.');
+      const { error } = await client.rpc('approve_pos_checkout', { p_checkout: approval.payload });
+      if (error) throw new Error(error.message);
+      finishApproval(true);
+    } catch (error) {
+      setApprovalError(error instanceof Error ? error.message : 'Approval could not be saved.');
+    } finally {
+      setApproving(false);
+      void client.auth.signOut({ scope: 'local' });
+    }
+  };
   const searchInputRef = useRef<HTMLInputElement>(null);
   // Set when a scan/entry completes (Enter). If the code didn't match, its
   // number stays in the box; the next scan should replace it rather than
@@ -336,14 +412,19 @@ export default function POSPage() {
 
   const fetchProducts = async () => {
     try {
-      const { data, error } = await supabase
-        .from('products')
-        .select('id, name, sku, barcode, image_url, price, current_stock, category_id, categories(name)')
-        .order('name')
-        .overrideTypes<Product[], { merge: false }>();
-      if (error) throw error;
+      const products: Product[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await supabase.from('products')
+          .select('id, name, sku, barcode, image_url, price, current_stock, category_id, is_active, categories(name)')
+          .order('name').order('id').range(offset, offset + 499)
+          .overrideTypes<Product[], { merge: false }>();
+        if (error) throw error;
+        const page = data ?? [];
+        products.push(...page);
+        if (page.length < 500) break;
+      }
       const queuedStockDeltas = await getQueuedStockDeltas();
-      const nextProducts = (data || []).map((product) => ({
+      const nextProducts = products.map((product) => ({
         ...product,
         current_stock: product.current_stock + (queuedStockDeltas.get(product.id) || 0),
       }));
@@ -404,8 +485,8 @@ export default function POSPage() {
   // Barcoded products remain in `products` so findByScan can add them, but
   // they cannot be selected manually from the tiles.
   const manualProducts = useMemo(
-    () => products.filter((product) => !product.barcode?.trim()),
-    [products]
+    () => products.filter(product => !product.barcode?.trim() && (entryMode !== 'sale' || product.is_active !== false)),
+    [products, entryMode]
   );
 
   const withImageCount = useMemo(
@@ -471,8 +552,12 @@ export default function POSPage() {
     if (e.key !== 'Enter') return;
     const match = findByScan(searchTerm.trim());
     if (match) {
-      addToCart(match);
-      setSearchTerm('');
+      if (entryMode === 'sale' && match.is_active === false) {
+        toast({ title: 'Product unavailable', description: `${match.name} is inactive.`, variant: 'destructive' });
+      } else {
+        addToCart(match);
+        setSearchTerm('');
+      }
     }
     // Whether or not it matched, the entry is finished — flag it so the next
     // keystroke starts a fresh code instead of appending to this one.
@@ -622,6 +707,10 @@ export default function POSPage() {
     setCashReceived('');
     setDiscount('');
     setSaleType('cash');
+    setCreditMode('full');
+    setCreditPortion('');
+    setCreditCustomerId('');
+    setAttachCustomer(false);
     setBottleQuantities({});
   };
 
@@ -645,6 +734,70 @@ export default function POSPage() {
     : 0;
   const cartTotal = Math.round((totalBeforeDiscount - discountAmount) * 100) / 100;
 
+  const hasBill = cart.length > 0 || returnCart.length > 0 || selectedBottles.length > 0;
+  const hasDraft = hasBill || damageCart.length > 0;
+
+  const updateParkedBills = async (update: (bills: ParkedBill[]) => ParkedBill[]) => {
+    if (!parkedKey) throw new Error('Sign in before holding a bill.');
+    // Take the lock before reading so two tabs cannot both claim the same bill.
+    await navigator.locks.request(parkedKey, () => {
+      const bills: ParkedBill[] = JSON.parse(localStorage.getItem(parkedKey) ?? '[]');
+      const next = update(bills);
+      localStorage.setItem(parkedKey, JSON.stringify(next));
+      setParkedBills(next);
+    });
+  };
+
+  const changeParkedBill = async (bill?: ParkedBill) => {
+    if (charging || changingParkedBill || (bill ? hasDraft : !hasBill || entryMode === 'damage')) return;
+    setChangingParkedBill(true);
+    try {
+      if (bill) {
+        const refreshLines = (lines: CartLine[]) => lines.map(line => {
+          const product = products.find(item => item.id === line.product.id);
+          if (!product) throw new Error(`${line.product.name} is no longer available in the catalog.`);
+          return { ...line, product };
+        });
+        const nextCart = refreshLines(bill.cart);
+        const inactive = nextCart.find(line => line.product.is_active === false);
+        if (inactive) throw new Error(`${inactive.product.name} is no longer available for sale.`);
+        const nextReturns = refreshLines(bill.returnCart);
+        if (Object.keys(bill.bottleQuantities).some(key => bill.bottleQuantities[key] > 0 && !bottlePrices.some(item => bottleKey(item) === key))) {
+          throw new Error('An empty-bottle price on this bill is no longer available.');
+        }
+        await updateParkedBills(bills => {
+          if (!bills.some(item => item.id === bill.id)) throw new Error('This bill has already been resumed.');
+          return bills.filter(item => item.id !== bill.id);
+        });
+        clearCart();
+        setCart(nextCart);
+        setReturnCart(nextReturns);
+        setBottleQuantities(bill.bottleQuantities);
+        setDiscount(bill.discount);
+        setSaleType(bill.saleType);
+        setPaymentMethod(bill.paymentMethod);
+        setSplitCardMethod(bill.splitCardMethod);
+        setCreditCustomerId(bill.creditCustomerId);
+        setCreditMode(bill.creditMode ?? 'full');
+        setCreditRemainderMethod(bill.creditRemainderMethod ?? 'cash');
+        setAttachCustomer(Boolean(bill.creditCustomerId));
+        setParkedOpen(false);
+      } else {
+        const draft: ParkedBill = { id: crypto.randomUUID(), savedAt: new Date().toISOString(), cart, returnCart, bottleQuantities, discount, creditCustomerId, saleType, paymentMethod, splitCardMethod, creditMode, creditRemainderMethod };
+        await updateParkedBills(bills => [draft, ...bills]);
+        clearCart();
+        setPaymentMethod('cash');
+        setCreditCustomerId('');
+        toast({ title: 'Bill held', description: 'Open Held Bills on this register to resume it.' });
+      }
+      setSplitCash('');
+    } catch (error) {
+      toast({ title: bill ? 'Could not resume bill' : 'Could not hold bill', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+    } finally {
+      setChangingParkedBill(false);
+    }
+  };
+
   // Removing items or adding a return can lower the bill after a discount was
   // entered. Persist the clamped value so it cannot silently grow again when a
   // different product is added to the next bill.
@@ -664,16 +817,20 @@ export default function POSPage() {
   const damageTotal = damageCart.reduce((sum, line) => sum + line.quantity * Number(line.product.price), 0);
   const cashAmount = parseFloat(cashReceived) || 0;
   const changeDue = cashAmount - cartTotal;
+  const creditPart = Number(creditPortion);
+  const validCreditPart = creditPart > 0 && creditPart < cartTotal && Number(creditPart.toFixed(2)) === creditPart;
+  const creditRemainder = validCreditPart ? Number((cartTotal - creditPart).toFixed(2)) : null;
 
   const formatMoney = (value: number) =>
     value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   const rememberSubmittedBill = (
-    submittedSaleType: 'cash' | 'credit',
-    received: number | null
+    payments: LastSubmittedBill['payments'],
+    received: number | null,
+    customerId: string | null,
   ) => {
     setLastSubmittedBill({
-      saleType: submittedSaleType,
+      payments,
       lines: cart.map((line) => ({
         productId: line.product.id,
         name: line.product.name,
@@ -692,7 +849,7 @@ export default function POSPage() {
       total: cartTotal,
       cashReceived: received,
       changeDue: received == null ? null : received - cartTotal,
-      customerName: null,
+      customerName: creditCustomers.find(customer => customer.id === customerId)?.name ?? null,
     });
   };
 
@@ -749,6 +906,23 @@ export default function POSPage() {
       cashierSessionId: activeSession?.id || null,
     });
 
+    if (profile.role === 'staff' && kind !== 'damage') {
+      const reasons = [
+        appliedDiscount > 0 && 'bill discount',
+        (kind === 'return' || returnItems.length > 0) && 'returned items',
+        bottles.length > 0 && 'empty bottles',
+        payments.some(payment => payment.method === 'credit') && 'credit payment',
+      ].filter((reason): reason is string => Boolean(reason));
+      if (reasons.length) {
+        if (!navigator.onLine) throw new Error('This bill needs an online manager approval. Hold the bill and resume it when connected.');
+        const approved = await new Promise<boolean>(resolve => {
+          approvalResponse.current = resolve;
+          setApproval({ payload: checkoutPayload(operation), reasons });
+        });
+        if (!approved) throw approvalCancelled;
+      }
+    }
+
     // Queue first even while online. If the response is lost after the server
     // commits, the UUID makes the retry harmless instead of duplicating cash.
     await enqueuePOSOperation(operation);
@@ -797,7 +971,12 @@ export default function POSPage() {
   };
 
   const handleCompleteSale = async (cashOverride?: string) => {
-    if (cart.length === 0 && returnCart.length === 0) return;
+    if (charging || (cart.length === 0 && returnCart.length === 0)) return;
+    const inactive = cart.find(line => products.find(product => product.id === line.product.id)?.is_active === false);
+    if (inactive) {
+      toast({ title: 'Product unavailable', description: `Remove ${inactive.product.name} from the bill before completing the sale.`, variant: 'destructive' });
+      return;
+    }
     const effectiveCashAmount = cartTotal <= 0 || saleType === 'credit' || paymentMethod !== 'cash'
       ? null : cashOverride !== undefined ? parseFloat(cashOverride) || 0 : cashAmount;
     setCharging(true);
@@ -814,18 +993,24 @@ export default function POSPage() {
       }));
 
       const splitCashAmount = Number(splitCash || 0);
+      if (cartTotal > 0 && saleType === 'credit') {
+        if (!creditCustomerId) throw new Error('Select a credit customer.');
+        if (creditMode === 'partial' && creditRemainder === null) throw new Error('Enter a credit portion below the bill total.');
+      }
       const settlement = cartTotal === 0 ? [] : cartTotal < 0
         ? [{ method: 'cash' as const, amount: Number(cartTotal.toFixed(2)) }]
         : saleType === 'credit'
-        ? [{ method: 'credit' as const, amount: Number(cartTotal.toFixed(2)) }]
+        ? creditMode === 'partial' && creditRemainder !== null
+          ? [{ method: 'credit' as const, amount: creditPart }, { method: creditRemainderMethod, amount: creditRemainder }]
+          : [{ method: 'credit' as const, amount: Number(cartTotal.toFixed(2)) }]
         : paymentMethod === 'split'
           ? [
               { method: 'cash' as const, amount: Number(splitCashAmount.toFixed(2)) },
               { method: splitCardMethod, amount: Number((cartTotal - splitCashAmount).toFixed(2)) },
             ]
           : [{ method: paymentMethod, amount: Number(cartTotal.toFixed(2)) }];
-      if (saleType === 'credit' && !creditCustomerId) throw new Error('Select a credit customer.');
-      if (paymentMethod === 'split' && (splitCashAmount <= 0 || splitCashAmount >= cartTotal)) throw new Error('Enter a valid cash portion for the split payment.');
+      if (cartTotal > 0 && saleType === 'cash' && paymentMethod === 'split' && (splitCashAmount <= 0 || splitCashAmount >= cartTotal)) throw new Error('Enter a valid cash portion for the split payment.');
+      const selectedCustomerId = cartTotal > 0 && (saleType === 'credit' || attachCustomer) ? creditCustomerId || null : null;
       const result = await saveCashOperation(
           returnItems.length > 0 ? 'exchange' : 'sale',
           items,
@@ -839,7 +1024,7 @@ export default function POSPage() {
           returnItems,
           discountAmount,
           settlement,
-          saleType === 'credit' ? creditCustomerId : null,
+          selectedCustomerId,
         );
 
         toast({
@@ -851,7 +1036,7 @@ export default function POSPage() {
               : `Rs${formatMoney(cartTotal)} saved for automatic posting. ${result.remaining} queued.`,
           duration: 1200,
         });
-        rememberSubmittedBill(saleType, effectiveCashAmount);
+        rememberSubmittedBill(settlement, effectiveCashAmount, selectedCustomerId);
         setCart([]);
         setReturnCart([]);
         setEntryMode('sale');
@@ -861,9 +1046,13 @@ export default function POSPage() {
         setPaymentMethod('cash');
         setSplitCash('');
         setCreditCustomerId('');
+        setCreditMode('full');
+        setCreditPortion('');
+        setAttachCustomer(false);
         setBottleQuantities({});
         return;
     } catch (error: unknown) {
+      if (error === approvalCancelled) return;
       void recordDiagnosticError(error, { source: 'pos-credit-sale', queueCount: queuedCount }).catch(() => undefined);
       toast({ title: 'Sale failed', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
     } finally {
@@ -905,7 +1094,7 @@ export default function POSPage() {
   // cannot ride on pos_create_sale — it books its own negative transaction and,
   // like a refund, records cash leaving the active drawer.
   const handleSubmitBottlePayout = async () => {
-    if (selectedBottles.length === 0) return;
+    if (selectedBottles.length === 0 || charging) return;
     setCharging(true);
     try {
       const result = await saveCashOperation(
@@ -932,6 +1121,7 @@ export default function POSPage() {
       });
       setBottleQuantities({});
     } catch (error: unknown) {
+      if (error === approvalCancelled) return;
       toast({ title: 'Payout failed', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
     } finally {
       setCharging(false);
@@ -1244,6 +1434,10 @@ export default function POSPage() {
                 </Badge>
               )}
             </div>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" className="h-11" disabled={!hasBill || entryMode === 'damage' || charging || changingParkedBill} onClick={() => void changeParkedBill()}>Hold Bill</Button>
+              <Button type="button" variant="outline" className="h-11" onClick={() => setParkedOpen(true)}>Held Bills ({parkedBills.length})</Button>
+            </div>
           </div>
 
           <ScrollArea className="flex-1">
@@ -1375,7 +1569,7 @@ export default function POSPage() {
                       {lastSubmittedBill.total < 0 ? 'Refund recorded' : 'No payment required'}
                     </div>
                   </div>
-                ) : lastSubmittedBill.saleType === 'cash' ? (
+                ) : lastSubmittedBill.cashReceived !== null ? (
                   <>
                     <div className="flex justify-between text-base text-slate-700">
                       <span>Cash Received</span>
@@ -1389,13 +1583,13 @@ export default function POSPage() {
                     </div>
                   </>
                 ) : (
-                  <div className="rounded-lg border-2 border-amber-200 bg-amber-50 px-4 py-3 text-center">
-                    <div className="text-sm font-semibold text-amber-800">Credit Sale</div>
-                    <div className="text-lg font-bold text-slate-900">
-                      {lastSubmittedBill.customerName || 'Selected customer'}
-                    </div>
+                  <div className="space-y-1 rounded-lg border bg-white px-4 py-3">
+                    {lastSubmittedBill.payments.map(payment => <div key={payment.method} className="flex justify-between gap-3">
+                      <span>{payment.method.toUpperCase()}</span><strong>Rs{formatMoney(payment.amount)}</strong>
+                    </div>)}
                   </div>
                 )}
+                {lastSubmittedBill.customerName && <p className="text-center text-sm">Customer: {lastSubmittedBill.customerName}</p>}
 
                 <p className="text-center text-xs font-medium text-slate-500">
                   The next scan, tap, or POS action will clear this bill.
@@ -1513,9 +1707,7 @@ export default function POSPage() {
                 type="button"
                 variant={saleType === 'cash' ? 'default' : 'ghost'}
                 className={`h-12 gap-2 ${saleType === 'cash' ? 'bg-emerald-600 hover:bg-emerald-700' : ''}`}
-                onClick={() => {
-                  setSaleType('cash');
-                }}
+                onClick={() => setSaleType('cash')}
               >
                 <Banknote className="h-5 w-5" />
                 Cash / Card
@@ -1541,12 +1733,23 @@ export default function POSPage() {
                 </div>
               ) : null
             ) : saleType === 'credit' ? (
-              <div className="rounded-lg border-2 border-amber-200 bg-amber-50 p-4 text-center">
+              <div className="space-y-3 rounded-lg border-2 border-amber-200 bg-amber-50 p-4">
                 <div className="font-bold text-amber-900">Credit sale</div>
                 <Select value={creditCustomerId} onValueChange={setCreditCustomerId}>
                   <SelectTrigger className="mt-3 bg-white"><SelectValue placeholder="Select customer" /></SelectTrigger>
                   <SelectContent>{creditCustomers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name} · Rs{Number(customer.outstanding_balance).toFixed(2)} due</SelectItem>)}</SelectContent>
                 </Select>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button type="button" variant={creditMode === 'full' ? 'default' : 'outline'} onClick={() => setCreditMode('full')}>Full credit</Button>
+                  <Button type="button" variant={creditMode === 'partial' ? 'default' : 'outline'} onClick={() => setCreditMode('partial')}>Part credit</Button>
+                </div>
+                {creditMode === 'partial' && <div className="grid grid-cols-2 gap-2">
+                  <Label>Credit portion<Input type="number" min="0.01" max={Math.max(0, cartTotal - 0.01)} step="0.01" value={creditPortion} onChange={event => setCreditPortion(event.target.value)} /></Label>
+                  <Label>Pay remainder by<Select value={creditRemainderMethod} onValueChange={(method: typeof creditRemainderMethod) => setCreditRemainderMethod(method)}>
+                    <SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="seylan">Seylan</SelectItem><SelectItem value="dfcc">DFCC</SelectItem></SelectContent>
+                  </Select></Label>
+                  {creditRemainder !== null && <p className="col-span-2 text-sm font-medium">Collect Rs{formatMoney(creditRemainder)} by {creditRemainderMethod.toUpperCase()}.</p>}
+                </div>}
               </div>
             ) : (
               <>
@@ -1610,6 +1813,13 @@ export default function POSPage() {
                   <p className="text-sm text-slate-600">Card portion: Rs{formatMoney(Math.max(0,cartTotal-Number(splitCash||0)))}</p>
                 </div>}
                 {(paymentMethod==='seylan'||paymentMethod==='dfcc') && <div className="rounded-lg bg-blue-50 p-3 text-center font-medium text-blue-900">Confirm the full Rs{formatMoney(cartTotal)} on the {paymentMethod.toUpperCase()} terminal.</div>}
+                <Button type="button" size="sm" variant="ghost" onClick={() => { setAttachCustomer(!attachCustomer); setCreditCustomerId(''); }}>
+                  {attachCustomer ? 'Remove customer' : 'Attach customer (optional)'}
+                </Button>
+                {attachCustomer && <Select value={creditCustomerId} onValueChange={setCreditCustomerId}>
+                  <SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger>
+                  <SelectContent>{creditCustomers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>)}</SelectContent>
+                </Select>}
               </>
             )}
 
@@ -1620,7 +1830,7 @@ export default function POSPage() {
                 charging ||
                 (cartTotal > 0 && saleType === 'cash' && paymentMethod === 'cash' && (!cashReceived || changeDue < 0)) ||
                 (cartTotal > 0 && saleType === 'cash' && paymentMethod === 'split' && (Number(splitCash)<=0 || Number(splitCash)>=cartTotal)) ||
-                (cartTotal > 0 && saleType === 'credit' && !creditCustomerId)
+                (cartTotal > 0 && saleType === 'credit' && (!creditCustomerId || (creditMode === 'partial' && !validCreditPart)))
               }
               size="lg"
               className={`w-full h-16 text-xl font-semibold ${
@@ -1729,6 +1939,49 @@ export default function POSPage() {
             <Button type="button" className="h-11 bg-blue-600 px-6 font-semibold hover:bg-blue-700" onClick={() => setBottleDialogOpen(false)}>
               {payoutOnly ? 'Done' : 'Apply Deduction'}
             </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={approval !== null} onOpenChange={open => { if (!open && !approving) finishApproval(false); }}>
+        <DialogContent className="max-w-xl" onEscapeKeyDown={event => { if (approving) event.preventDefault(); }}>
+          <DialogHeader>
+            <DialogTitle>Manager approval required</DialogTitle>
+            <DialogDescription>Review the {approval?.reasons.join(', ')} on this bill and sign in to approve it.</DialogDescription>
+          </DialogHeader>
+          {approval && <p className="rounded-lg bg-muted p-3 font-medium">
+            Bill total Rs {formatMoney(approval.payload.p_payments.reduce((sum, payment) => sum + payment.amount, 0))}
+            {approval.payload.p_discount_amount > 0 && ` · Discount Rs ${formatMoney(approval.payload.p_discount_amount)}`}
+          </p>}
+          <form className="space-y-4" onSubmit={approveCheckout}>
+            <div className="space-y-2"><Label htmlFor="approval-email">Manager email</Label><Input id="approval-email" name="email" type="email" autoComplete="off" required /></div>
+            <div className="space-y-2"><Label htmlFor="approval-password">Manager password</Label><Input id="approval-password" name="password" type="password" autoComplete="off" required /></div>
+            {approvalError && <p role="alert" className="text-sm text-destructive">{approvalError}</p>}
+            <div className="grid grid-cols-2 gap-4">
+              <Button className="h-14" type="button" variant="outline" disabled={approving} onClick={() => finishApproval(false)}>Cancel</Button>
+              <Button className="h-14" type="submit" disabled={approving}>{approving ? 'Checking…' : 'Approve and continue'}</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={parkedOpen} onOpenChange={setParkedOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Held Bills</DialogTitle>
+            <DialogDescription>{hasDraft ? 'Hold or clear the current bill before resuming another.' : 'Choose a bill saved on this register. Review current prices and enter payment again.'}</DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[55vh] space-y-3 overflow-y-auto">
+            {parkedBills.length === 0 && <p className="text-sm text-muted-foreground">No held bills.</p>}
+            {parkedBills.map(bill => (
+              <div key={bill.id} className="flex items-center justify-between gap-4 rounded-lg border p-3">
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{bill.cart[0]?.product.name ?? bill.returnCart[0]?.product.name ?? 'Empty bottles'}</p>
+                  <p className="text-sm text-muted-foreground">{new Date(bill.savedAt).toLocaleString()}</p>
+                </div>
+                <Button type="button" className="h-12" disabled={hasDraft || loading || charging || changingParkedBill} onClick={() => void changeParkedBill(bill)}>Resume</Button>
+              </div>
+            ))}
           </div>
         </DialogContent>
       </Dialog>

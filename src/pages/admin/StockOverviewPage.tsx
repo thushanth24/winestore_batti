@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { usePagination } from '@/hooks/usePagination';
 import { PaginationControls } from '@/components/ui/PaginationControls';
 import { generateCategoryStockPDF, downloadPDF, exportToExcel } from '@/lib/categoryPdfUtils';
+import { InventoryMovementHistory } from '@/components/manager/InventoryMovementHistory';
 
 interface Category {
   id: string;
@@ -543,6 +544,8 @@ export default function StockOverviewPage() {
             )}
           </CardContent>
         </Card>
+
+        <InventoryMovementHistory />
 
         <Card className="min-w-0 overflow-hidden border-0 shadow-md transition-shadow duration-200 hover:shadow-lg">
           <CardHeader className="bg-gradient-to-r from-indigo-50 to-blue-50 border-b">

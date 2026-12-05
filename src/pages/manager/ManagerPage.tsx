@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { AppUpdateButton } from '@/components/AppUpdateButton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { CreditCustomerHistory } from '@/components/manager/CreditCustomerHistory';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -163,7 +164,7 @@ interface CreditCustomer {
 interface CreditLedgerEntry {
   id: string;
   customer_id: string;
-  entry_type: 'sale' | 'payment';
+  entry_type: 'sale' | 'payment' | 'adjustment';
   amount: number;
   balance_after: number;
   payment_method: CollectedPaymentMethod | 'split' | null;
@@ -255,6 +256,7 @@ export default function ManagerPage() {
   const [customerLimit, setCustomerLimit] = useState('');
   const [savingCustomer, setSavingCustomer] = useState(false);
   const [paymentCustomer, setPaymentCustomer] = useState<CreditCustomer | null>(null);
+  const [historyCustomer, setHistoryCustomer] = useState<CreditCustomer | null>(null);
   const [paymentAmount, setPaymentAmount] = useState('');
   const [collectionMethod, setCollectionMethod] = useState<CollectedPaymentMethod>('cash');
   const [combinedPayment, setCombinedPayment] = useState(false);
@@ -1562,7 +1564,8 @@ export default function ManagerPage() {
                                 <TableCell className="text-right font-bold text-amber-700">
                                   Rs{formatMoney(Number(customer.outstanding_balance))}
                                 </TableCell>
-                                <TableCell className="text-right">
+                                <TableCell className="space-x-2 whitespace-nowrap text-right">
+                                  <Button size="sm" variant="ghost" onClick={() => setHistoryCustomer(customer)}>History</Button>
                                   <Button
                                     size="sm"
                                     variant="outline"
@@ -1619,7 +1622,7 @@ export default function ManagerPage() {
                                 </div>
                               </div>
                               <div className="mt-2 flex justify-between text-xs text-slate-500">
-                                <span>{entry.entry_type === 'sale' ? 'Credit sale' : entry.note || 'Payment received'}</span>
+                                <span>{entry.entry_type === 'sale' ? 'Credit sale' : entry.note || (entry.entry_type === 'adjustment' ? 'Credit adjustment' : 'Payment received')}</span>
                                 <span>Balance Rs{formatMoney(Number(entry.balance_after))}</span>
                               </div>
                             </div>
@@ -2447,6 +2450,12 @@ export default function ManagerPage() {
         </DialogContent>
       </Dialog>
 
+      {historyCustomer && <CreditCustomerHistory
+        key={historyCustomer.id}
+        customer={creditCustomers.find(customer => customer.id === historyCustomer.id) ?? historyCustomer}
+        onClose={() => setHistoryCustomer(null)}
+        onSaved={() => void fetchCreditAccounts()}
+      />}
       <Dialog open={cancelTarget != null} onOpenChange={(open) => { if (!open && !cancellingId) setCancelTarget(null); }}>
         <DialogContent className="max-w-md p-8">
           <DialogHeader>

@@ -76,11 +76,11 @@ export function useCashierSession(userId?: string) {
     if (requestError) throw requestError;
     save(null); return data as unknown as CashierSession;
   };
-  const collectCredit = async (customerId: string, amount: number, note: string) => {
+  const collectCredit = async (customerId: string, amount: number, method: 'cash' | 'seylan' | 'dfcc', note: string, requestId: string) => {
     if (!session) throw new Error('No active Cashier session');
     const { error: requestError } = await supabase.rpc('cashier_record_credit_payment', {
       p_session_id: session.id, p_terminal_id: terminalId, p_customer_id: customerId,
-      p_payments: [{ method: 'cash', amount }], p_note: note || null,
+      p_payments: [{ method, amount }], p_note: note || null, p_request_id: requestId,
     });
     if (requestError) throw requestError;
   };

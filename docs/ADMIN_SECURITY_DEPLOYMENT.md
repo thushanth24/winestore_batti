@@ -22,6 +22,36 @@ Installed `20261204010000_repair_live_pos_rpcs` using `scripts/apply-pos-rpc-rep
 
 The frontend now registers the current user's device before polling held commands and only caches successful heartbeats. Cash Drawer and Number Pad dialogs have accessible descriptions. `cashier_record_credit_payment` remains a separate undeployed capability; this repair does not claim that all later backend stages are installed.
 
+### POS Feature 1 rollout
+
+Hold Bill and Held Bills store unfinished bills in the current register's browser under the cashier account. Resuming a draft refetches its product details from the register's loaded catalog and requires payment entry again.
+
+For the configured database, apply `20261123040000_stage7_transaction_corrections` if absent, then `20261205000000_require_pos_checkout_approval` and `20261205010000_finish_pos_reversals`. These files were validated together in a rolled-back transaction. The new frontend and backend should be released together. Resolve pre-existing sensitive queued bills before enabling approvals because they were created without bill-specific approvals.
+
+Staff discounts, returns, empty-bottle transactions and credit sales now require online manager approval before queueing. Ordinary sales still use the offline queue, and a cashier can park a sensitive bill pending connection. The drawer cannot close while that cashier has queued transactions for it. Cash reversals require the original drawer to be open. Credit sales with subsequent repayments require separate repayment reconciliation.
+
+### Product Management rollout
+
+Apply `20261205020000_product_availability_and_price_import` before releasing the matching frontend. Existing products start active. The sale-line guard blocks new sales of inactive products and allows returns, damage records and completed-sale reversals. Registers use their last loaded catalog while offline, so a stale register can queue a sale that is rejected when it reconnects. Resolve the resulting held sale through Device Health.
+
+Price Import validates positive prices with up to two decimal places, previews ambiguous matches and saves selected rows in one transaction. If the preview becomes stale, upload the file again. The migration was checked against the configured database inside a rolled-back transaction.
+
+### Inventory Management rollout
+
+Deploy `20261205030000_inventory_receiving_and_movements` with the new Add Purchase screen. After migration, only the receipt function can write purchases through the application. It saves receipts and quantities together, handles retries, and blocks edits that would take stock below zero. Existing purchase lines remain individually editable because the old records lack receipt IDs. New receipts group the lines from one submission.
+
+Shelf Stock movement history begins at deployment. Earlier records remain in their original reports. The migration adds the cashier-session aware damage endpoint used by the offline queue and logs stock changes from receipts, checkout, reversals, damage and approved stock counts. Deploy the Feature 1 migrations with this release to label checkout and reversal movements. Inventory rollback checks passed without retaining test receipts or stock movements.
+
+### Supplier Purchasing rollout
+
+Deploy `20261205040000_supplier_purchasing` after the inventory receiving migration. It adds Supplier Orders & Invoices under Add Purchase. Quick Stock Receipt remains available for receipts without a supplier invoice. Invoice receipts are protected from edits in that workflow.
+
+Purchasing administrators create orders, receive them in one or more invoices, and post individual payments. The monthly register reports invoice values and balances. VAT amounts are copied from supplier invoices, and supplier payment records are separate from the general expense ledger. Rollback checks passed for permissions, duplicate receiving, wrong quantities, invoice totals, payment balances and receipt linkage.
+
+### Customer & Credit rollout
+
+Deploy `20261205050000_customer_credit_workflows` with the current Feature 1 checkout migration and frontend. The manager Credit tab opens customer history. Older bills without customer links remain unattributed. Staff partial credit requires the same online manager approval as full credit. Cash Drawer collections require an online connection and an active session. The customer ledger and drawer expectation include the new payments. Store-wide daily cash reporting is covered separately under Financial, Expense & Daily Cash Management.
+
 ### Full stage deployment prerequisites
 
 1. Obtain a dedicated Supabase staging project containing synthetic data only.
