@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useManagerPageSize } from '@/hooks/useManagerPageSize';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,6 +23,7 @@ interface Category {
 }
 
 export default function CategoriesPage() {
+  const { isManager, pageSize } = useManagerPageSize(10, 275, 72, 165);
   const [categories, setCategories] = useState<Category[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -36,7 +38,7 @@ export default function CategoriesPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
-  } = usePagination({ data: categories, itemsPerPage: 10 });
+  } = usePagination({ data: categories, itemsPerPage: pageSize });
 
   useEffect(() => {
     fetchCategories();
@@ -174,7 +176,10 @@ export default function CategoriesPage() {
   }
 
   return (
-    <div className="w-full px-6 py-8 flex-1 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 180px)' }}>
+    <div
+      className={isManager ? 'w-full space-y-3' : 'w-full px-6 py-8 flex-1 overflow-y-auto'}
+      style={isManager ? undefined : { maxHeight: 'calc(100vh - 180px)' }}
+    >
       <div className="flex flex-col md:flex-row justify-between items-start gap-3 p-4 sm:p-6 bg-gradient-to-r from-blue-600 to-purple-600 rounded-xl text-white shadow-lg">
         <div>
           <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight">Categories</h1>

@@ -24,16 +24,16 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
 
   return (
     <div
-      className="min-h-screen w-full"
+      className="min-h-screen w-full md:h-dvh md:min-h-0 md:overflow-hidden"
       style={{ backgroundColor: 'hsl(var(--background))' }}
     >
       {useMobileSidebar ? (
         <div className="md:hidden h-screen w-full">
           <SidebarProvider>
             <div className="flex h-screen w-full">
-              <Sidebar />
+              <Sidebar mobile />
               <div className="flex min-w-0 flex-1 flex-col">
-                <Header />
+                <Header showSidebarTrigger />
                 <main className="flex-1 overflow-auto p-3 w-full">
                   {children}
                 </main>
@@ -63,7 +63,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
           </header>
 
           {/* Main Content (mobile) */}
-          <main className="flex-1 overflow-auto p-4 w-full">
+          <main className={`flex-1 overflow-auto p-4 w-full ${profile.role === 'manager' ? 'pb-24' : ''}`}>
             {children}
           </main>
 
@@ -79,13 +79,13 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       )}
 
       {/* Desktop / Tablet layout */}
-      <div className="hidden md:block h-screen w-full">
-        <SidebarProvider>
-          <div className="flex h-full w-full">
+      <div className="hidden h-full w-full md:block">
+        <SidebarProvider className="h-full min-h-0">
+          <div className="flex h-full min-h-0 w-full">
             <Sidebar />
-            <div className="flex-1 flex flex-col h-full w-full">
-              <Header />
-              <main className="flex-1 overflow-auto p-6 w-full">
+            <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+              <Header showSidebarTrigger={profile.role !== 'manager'} />
+              <main className={`min-h-0 w-full flex-1 overflow-auto ${profile.role === 'manager' ? 'p-3' : 'p-6'}`}>
                 <div className="w-full">
                   {children}
                 </div>

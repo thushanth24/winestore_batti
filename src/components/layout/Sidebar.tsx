@@ -103,7 +103,7 @@ function getInitials(name?: string, email?: string) {
   return source.slice(0, 2).toUpperCase();
 }
 
-export function Sidebar() {
+export function Sidebar({ mobile = false }: { mobile?: boolean }) {
   const location = useLocation();
   const { profile, signOut } = useAuth();
   const role = profile?.role as AdminRole | undefined;
@@ -118,7 +118,7 @@ export function Sidebar() {
   );
 
   return (
-    <SidebarBase className="border-r border-[#1e4a58] bg-[#102c39] shadow-none [&_[data-sidebar=sidebar]]:bg-[#102c39]">
+    <SidebarBase collapsible={role === 'manager' && !mobile ? 'none' : 'offcanvas'} className="shrink-0 border-r border-[#1e4a58] bg-[#102c39] shadow-none [&_[data-sidebar=sidebar]]:bg-[#102c39]">
       <SidebarHeader className="border-b border-white/10 px-5 py-6">
         <div className="flex items-center gap-3">
           <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-[#e5bf77] text-[#102c39] shadow-lg shadow-black/10">
@@ -134,46 +134,69 @@ export function Sidebar() {
       </SidebarHeader>
 
       <SidebarContent className="gap-1 px-3 py-5">
-        {visibleItems.filter(item => ['/dashboard', '/dashboard/purchases', '/dashboard/bottles'].includes(item.href)).map(item => {
-          const Icon = item.icon;
-          return <SidebarGroup key={item.href} className="p-0"><SidebarMenu><SidebarMenuItem><SidebarMenuButton asChild isActive={location.pathname === item.href} tooltip={item.label} className="h-11 rounded-2xl px-3 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white data-[active=true]:bg-[#e5bf77] data-[active=true]:font-semibold data-[active=true]:text-[#102c39]"><Link to={item.href}><span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/10"><Icon className="size-[18px]" aria-hidden="true" /></span><span>{item.label}</span></Link></SidebarMenuButton></SidebarMenuItem></SidebarMenu></SidebarGroup>;
-        })}
-        {navigationGroups.map(group => {
-          const items = visibleItems.filter(item => group.items.includes(item.href));
-          if (!items.length) return null;
-          const isOpen = openGroup === group.label;
-          return <Collapsible key={group.label} open={isOpen} onOpenChange={open => setOpenGroup(open ? group.label : '')}>
-            <SidebarGroup className="p-0">
-              <CollapsibleTrigger className="flex h-11 w-full items-center justify-between rounded-xl px-3 text-xs font-bold uppercase tracking-wider text-white/60 hover:bg-white/10 hover:text-white">
-                {group.label}<ChevronDown className={`size-4 transition-transform ${isOpen ? '' : '-rotate-90'}`} />
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-          <SidebarMenu className="gap-1.5 pt-1">
-            {items.map((item) => {
-              const Icon = item.icon;
-              const isActive = location.pathname === item.href;
-
-              return (
-                <SidebarMenuItem key={item.href}>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={isActive}
-                    tooltip={item.label}
-                    className="h-11 rounded-2xl px-3 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white data-[active=true]:bg-[#e5bf77] data-[active=true]:font-semibold data-[active=true]:text-[#102c39] data-[active=true]:hover:bg-[#e5bf77] data-[active=true]:hover:text-[#102c39]"
-                  >
-                    <Link to={item.href}>
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/10 group-data-[active=true]:bg-[#102c39]/10"><Icon className="size-[18px]" aria-hidden="true" /></span>
-                      <span>{item.label}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
+        {role === 'manager' ? (
+          <SidebarMenu className="gap-1">
+            {visibleItems.map(({ icon: Icon, href, label }) => (
+              <SidebarMenuItem key={href}>
+                <SidebarMenuButton
+                  asChild
+                  isActive={location.pathname === href}
+                  className="h-10 rounded-xl px-3 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white data-[active=true]:bg-[#e5bf77] data-[active=true]:font-semibold data-[active=true]:text-[#102c39] data-[active=true]:hover:bg-[#e5bf77] data-[active=true]:hover:text-[#102c39]"
+                >
+                  <Link to={href} aria-current={location.pathname === href ? 'page' : undefined}>
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/10">
+                      <Icon className="size-[18px]" aria-hidden="true" />
+                    </span>
+                    <span>{label}</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
           </SidebarMenu>
-              </CollapsibleContent>
-            </SidebarGroup>
-          </Collapsible>;
-        })}
+        ) : (
+          <>
+            {visibleItems.filter(item => ['/dashboard', '/dashboard/purchases', '/dashboard/bottles'].includes(item.href)).map(item => {
+              const Icon = item.icon;
+              return <SidebarGroup key={item.href} className="p-0"><SidebarMenu><SidebarMenuItem><SidebarMenuButton asChild isActive={location.pathname === item.href} tooltip={item.label} className="h-11 rounded-2xl px-3 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white data-[active=true]:bg-[#e5bf77] data-[active=true]:font-semibold data-[active=true]:text-[#102c39]"><Link to={item.href}><span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/10"><Icon className="size-[18px]" aria-hidden="true" /></span><span>{item.label}</span></Link></SidebarMenuButton></SidebarMenuItem></SidebarMenu></SidebarGroup>;
+            })}
+            {navigationGroups.map(group => {
+              const items = visibleItems.filter(item => group.items.includes(item.href));
+              if (!items.length) return null;
+              const isOpen = openGroup === group.label;
+              return <Collapsible key={group.label} open={isOpen} onOpenChange={open => setOpenGroup(open ? group.label : '')}>
+                <SidebarGroup className="p-0">
+                  <CollapsibleTrigger className="flex h-11 w-full items-center justify-between rounded-xl px-3 text-xs font-bold uppercase tracking-wider text-white/60 hover:bg-white/10 hover:text-white">
+                    {group.label}<ChevronDown className={`size-4 transition-transform ${isOpen ? '' : '-rotate-90'}`} />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+              <SidebarMenu className="gap-1.5 pt-1">
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = location.pathname === item.href;
+
+                  return (
+                    <SidebarMenuItem key={item.href}>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={isActive}
+                        tooltip={item.label}
+                        className="h-11 rounded-2xl px-3 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white data-[active=true]:bg-[#e5bf77] data-[active=true]:font-semibold data-[active=true]:text-[#102c39] data-[active=true]:hover:bg-[#e5bf77] data-[active=true]:hover:text-[#102c39]"
+                      >
+                        <Link to={item.href}>
+                          <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/10 group-data-[active=true]:bg-[#102c39]/10"><Icon className="size-[18px]" aria-hidden="true" /></span>
+                          <span>{item.label}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+                  </CollapsibleContent>
+                </SidebarGroup>
+              </Collapsible>;
+            })}
+          </>
+        )}
       </SidebarContent>
 
       <SidebarFooter className="border-t border-white/10 p-3">

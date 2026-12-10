@@ -22,10 +22,11 @@ export function usePagination<T>({
   data, 
   itemsPerPage = 10 
 }: UsePaginationProps<T>): UsePaginationReturn<T> {
-  const [currentPage, setCurrentPage] = useState(1);
+  const [requestedPage, setCurrentPage] = useState(1);
 
   const totalPages = Math.ceil(data.length / itemsPerPage);
   const totalItems = data.length;
+  const currentPage = Math.min(requestedPage, Math.max(1, totalPages));
 
   const currentData = useMemo(() => {
     const startIndex = (currentPage - 1) * itemsPerPage;

@@ -12,7 +12,7 @@ import {
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { LogOut, Menu } from 'lucide-react';
 
-export function Header() {
+export function Header({ showSidebarTrigger = false }: { showSidebarTrigger?: boolean }) {
   const { profile, signOut } = useAuth();
 
   const getRoleColor = (role: string) => {
@@ -35,11 +35,11 @@ export function Header() {
   };
 
   return (
-    <header className="flex items-center justify-between border-b border-[#e8e1d3] bg-[#fbf8f1] px-6 py-3">
+    <header className="flex shrink-0 items-center justify-between border-b border-[#e8e1d3] bg-[#fbf8f1] px-6 py-3">
       <div className="flex items-center gap-4">
-        <SidebarTrigger className="rounded-xl bg-[#102c39] p-2 text-white shadow-sm transition-colors hover:bg-[#1d4c59]">
+        {showSidebarTrigger && <SidebarTrigger className="rounded-xl bg-[#102c39] p-2 text-white shadow-sm transition-colors hover:bg-[#1d4c59]">
           <Menu className="h-4 w-4" />
-        </SidebarTrigger>
+        </SidebarTrigger>}
       </div>
       
       <div className="flex items-center gap-4">

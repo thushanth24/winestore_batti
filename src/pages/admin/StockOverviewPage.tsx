@@ -1,4 +1,7 @@
+import { ManagerTabPanel } from '@/components/manager/ManagerTabPanel';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useState, useEffect } from 'react';
+import { useManagerPageSize } from '@/hooks/useManagerPageSize';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -42,10 +45,12 @@ interface StockUpdateWithProduct {
 }
 
 export default function StockOverviewPage() {
+  const { isManager, pageSize } = useManagerPageSize(10, 340, 75, 200);
+  const { pageSize: historyPageSize } = useManagerPageSize(10, 365, 105, 200);
   const [products, setProducts] = useState<ProductWithStock[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [filteredProducts, setFilteredProducts] = useState<ProductWithStock[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<string>('none');
+  const [selectedCategory, setSelectedCategory] = useState<string>(isManager ? 'all' : 'none');
   const [recentUpdates, setRecentUpdates] = useState<StockUpdateWithProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
@@ -57,7 +62,7 @@ export default function StockOverviewPage() {
     goToPage: goToProductsPage,
     canGoNext: productsCanGoNext,
     canGoPrevious: productsCanGoPrevious,
-  } = usePagination({ data: filteredProducts, itemsPerPage: 10 });
+  } = usePagination({ data: filteredProducts, itemsPerPage: pageSize });
 
   const {
     currentData: paginatedUpdates,
@@ -66,7 +71,7 @@ export default function StockOverviewPage() {
     goToPage: goToUpdatesPage,
     canGoNext: updatesCanGoNext,
     canGoPrevious: updatesCanGoPrevious,
-  } = usePagination({ data: recentUpdates, itemsPerPage: 10 });
+  } = usePagination({ data: recentUpdates, itemsPerPage: historyPageSize });
 
   useEffect(() => {
     fetchStockData();
@@ -224,7 +229,7 @@ export default function StockOverviewPage() {
 
       if (productsError) throw productsError;
       setProducts(productsData || []);
-      setFilteredProducts([]); // Start with empty filtered products
+      setFilteredProducts(isManager ? productsData || [] : []);
 
       // Fetch recent stock updates
       const { data: updatesData, error: updatesError } = await supabase
@@ -351,8 +356,8 @@ export default function StockOverviewPage() {
   }
 
   return (
-    <div className="w-full space-y-6 px-3 py-4 sm:px-4 sm:py-6 lg:px-6 lg:py-8">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 p-4 md:p-6 bg-gradient-to-r from-blue-600 to-purple-600 rounded-xl text-white shadow-lg">
+    <Tabs defaultValue="stock" className={isManager ? "w-full space-y-2" : "w-full space-y-6 px-3 py-4 sm:px-4 sm:py-6 lg:px-6 lg:py-8"}>
+      <div className={`flex flex-wrap items-center justify-between bg-gradient-to-r from-blue-600 to-purple-600 rounded-xl text-white shadow-lg ${isManager ? "gap-2 p-2" : "gap-4 p-4 md:p-6"}`}>
         <div>
           <h1 className="text-2xl md:text-4xl font-bold tracking-tight">Stock Overview</h1>
         </div>
@@ -408,6 +413,15 @@ export default function StockOverviewPage() {
         </div>
       </div>
 
+      {isManager && (
+        <TabsList className="flex h-auto flex-wrap justify-start gap-1">
+          <TabsTrigger value="stock">Stock</TabsTrigger>
+          <TabsTrigger value="summary">Summary</TabsTrigger>
+          <TabsTrigger value="movements">Movements</TabsTrigger>
+          <TabsTrigger value="updates">Recent updates</TabsTrigger>
+        </TabsList>
+      )}
+      <ManagerTabPanel isManager={isManager} value="summary">
       <div className="grid gap-4 md:grid-cols-3 xl:gap-6">
         <Card className="border-0 shadow-md hover:shadow-lg transition-shadow duration-200">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 bg-gradient-to-r from-blue-50 to-indigo-50">
@@ -449,7 +463,9 @@ export default function StockOverviewPage() {
         </Card>
       </div>
 
-      <div className="grid items-start gap-6 lg:grid-cols-2">
+      </ManagerTabPanel>
+      <div className={isManager ? "" : "grid items-start gap-6 lg:grid-cols-2"}>
+        <ManagerTabPanel isManager={isManager} value="stock">
         <Card className="min-w-0 overflow-hidden border-0 shadow-xl">
           <CardHeader className="bg-gradient-to-r from-indigo-50 to-blue-50 border-b">
             <CardTitle className="text-xl font-bold text-indigo-800">Current Stock Levels</CardTitle>
@@ -533,7 +549,7 @@ export default function StockOverviewPage() {
             
             {products.length > 0 && (
               <div className="p-4 border-t">
-                <PaginationControls
+                <PaginationControls compact={isManager}
                   currentPage={productsCurrentPage}
                   totalPages={productsTotalPages}
                   onPageChange={goToProductsPage}
@@ -545,7 +561,12 @@ export default function StockOverviewPage() {
           </CardContent>
         </Card>
 
-        <InventoryMovementHistory />
+        </ManagerTabPanel>
+        <ManagerTabPanel isManager={isManager} value="movements">
+          <InventoryMovementHistory pageSize={isManager ? historyPageSize : undefined} />
+        </ManagerTabPanel>
+
+        <ManagerTabPanel isManager={isManager} value="updates">
 
         <Card className="min-w-0 overflow-hidden border-0 shadow-md transition-shadow duration-200 hover:shadow-lg">
           <CardHeader className="bg-gradient-to-r from-indigo-50 to-blue-50 border-b">
@@ -627,7 +648,7 @@ export default function StockOverviewPage() {
             
             {recentUpdates.length > 0 && (
               <div className="p-4 border-t">
-                <PaginationControls
+                <PaginationControls compact={isManager}
                   currentPage={updatesCurrentPage}
                   totalPages={updatesTotalPages}
                   onPageChange={goToUpdatesPage}
@@ -638,7 +659,8 @@ export default function StockOverviewPage() {
             )}
           </CardContent>
         </Card>
+        </ManagerTabPanel>
       </div>
-    </div>
+    </Tabs>
   );
 }

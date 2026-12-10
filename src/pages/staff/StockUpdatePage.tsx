@@ -1,4 +1,7 @@
+import { ManagerTabPanel } from '@/components/manager/ManagerTabPanel';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useManagerPageSize } from '@/hooks/useManagerPageSize';
 import { BrowserMultiFormatReader, type IScannerControls } from '@zxing/browser';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
@@ -50,6 +53,8 @@ const getErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback;
 
 export default function StockUpdatePage() {
+  const { isManager, pageSize } = useManagerPageSize(12, 330, 85);
+  const [stockTab, setStockTab] = useState("counts");
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [filteredProducts, setFilteredProducts] = useState<Product[]>([]);
@@ -83,7 +88,7 @@ export default function StockUpdatePage() {
     goToPage,
     canGoNext,
     canGoPrevious,
-  } = usePagination({ data: filteredProducts, itemsPerPage: 12 });
+  } = usePagination({ data: filteredProducts, itemsPerPage: pageSize });
 
   const fetchStockSessionsForDate = useCallback(async (date: string) => {
     if (!date) {
@@ -539,7 +544,14 @@ export default function StockUpdatePage() {
   }
 
   return (
-    <div className="w-full px-0 pt-0 pb-32 space-y-2 md:px-4 md:pt-8 md:pb-8 md:space-y-6">
+    <Tabs value={stockTab} onValueChange={setStockTab} className={isManager ? "w-full space-y-2 pb-24 md:pb-0" : "w-full px-0 pt-0 pb-32 space-y-2 md:px-4 md:pt-8 md:pb-8 md:space-y-6"}>
+      {isManager && (
+        <TabsList>
+          <TabsTrigger value="counts">Stock counts</TabsTrigger>
+          <TabsTrigger value="controls">Filters &amp; session</TabsTrigger>
+        </TabsList>
+      )}
+      <ManagerTabPanel isManager={isManager} value="controls">
       <Card className="border border-slate-200 shadow-sm rounded-lg md:rounded-xl">
         <CardHeader className="px-2.5 pt-2 pb-1 md:px-6 md:pt-6 md:pb-4">
           <CardTitle className="flex flex-row items-center justify-between gap-2 md:flex-col md:items-start">
@@ -660,7 +672,10 @@ export default function StockUpdatePage() {
             </Button>
             <Button
               type="button"
-              onClick={() => setReviewMode(mode => !mode)}
+              onClick={() => {
+                setReviewMode(mode => !mode);
+                if (isManager) setStockTab('counts');
+              }}
               variant={reviewMode ? 'default' : 'outline'}
               size="sm"
               className="h-8 flex items-center justify-center gap-1.5 px-2 text-xs md:h-9 md:gap-2 md:text-sm"
@@ -671,6 +686,8 @@ export default function StockUpdatePage() {
           </div>
         </CardContent>
       </Card>
+      </ManagerTabPanel>
+      <ManagerTabPanel isManager={isManager} value="counts">
 
       <Card className="border border-slate-200 shadow-sm rounded-lg md:rounded-xl">
         <CardHeader className="px-2.5 pt-2.5 pb-1.5 md:px-6 md:pt-6 md:pb-4">
@@ -818,7 +835,7 @@ export default function StockUpdatePage() {
               )}
 
               <div className="hidden md:block">
-                <PaginationControls
+                <PaginationControls compact={isManager}
                   currentPage={currentPage}
                   totalPages={totalPages}
                   onPageChange={goToPage}
@@ -898,6 +915,8 @@ export default function StockUpdatePage() {
         </div>
       </div>
 
+      </ManagerTabPanel>
+
       <Dialog open={scannerOpen} onOpenChange={setScannerOpen}>
         <DialogContent className="w-[calc(100vw-1.5rem)] rounded-lg p-3 md:max-w-md md:p-6">
           <DialogHeader className="space-y-1 text-left">
@@ -935,7 +954,7 @@ export default function StockUpdatePage() {
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </Tabs>
   );
 }
 

@@ -26,7 +26,7 @@ export default function LoginPage() {
     // pointless /dashboard hop for staff and managers.
     if (!user || !profile) return;
     const landing =
-      profile.role === 'staff' ? '/pos' : profile.role === 'manager' ? '/manager' : '/dashboard';
+      profile.role === 'staff' ? '/pos' : profile.role === 'manager' ? '/dashboard/stock-overview' : '/dashboard';
     navigate(landing, { replace: true });
   }, [user, profile, navigate]);
 

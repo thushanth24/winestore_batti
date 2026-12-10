@@ -18,7 +18,7 @@ interface Movement {
 
 const PAGE_SIZE = 20;
 
-export function InventoryMovementHistory() {
+export function InventoryMovementHistory({ pageSize = PAGE_SIZE }: { pageSize?: number }) {
   const [enabled, setEnabled] = useState(false);
   const [entry, setEntry] = useState('');
   const [filter, setFilter] = useState('');
@@ -37,7 +37,7 @@ export function InventoryMovementHistory() {
         .select('id, product_name, sku, previous_stock, current_stock, reason, reference, occurred_at');
       if (filter) query = query.ilike('product_name', `%${filter.replace(/[\\%_]/g, '\\$&')}%`);
       const { data, error } = await query.order('id', { ascending: false })
-        .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).overrideTypes<Movement[], { merge: false }>();
+        .range(page * pageSize, (page + 1) * pageSize).overrideTypes<Movement[], { merge: false }>();
       if (cancelled) return;
       setRows(data ?? []);
       setError(error ? 'Movement history could not be loaded.' : '');
@@ -45,7 +45,7 @@ export function InventoryMovementHistory() {
     };
     void load();
     return () => { cancelled = true; };
-  }, [enabled, page, filter]);
+  }, [enabled, page, pageSize, filter]);
 
   return (
     <Card>
@@ -64,7 +64,7 @@ export function InventoryMovementHistory() {
               <TableHead>Time</TableHead><TableHead>Product</TableHead><TableHead>Reason</TableHead>
               <TableHead className="text-right">Before</TableHead><TableHead className="text-right">Change</TableHead><TableHead className="text-right">After</TableHead>
             </TableRow></TableHeader>
-            <TableBody>{rows.slice(0, PAGE_SIZE).map(row => {
+            <TableBody>{rows.slice(0, pageSize).map(row => {
               const delta = row.current_stock - row.previous_stock;
               return <TableRow key={row.id}>
                 <TableCell>{new Date(row.occurred_at).toLocaleString('en-LK', { timeZone: 'Asia/Colombo' })}</TableCell>
@@ -78,7 +78,7 @@ export function InventoryMovementHistory() {
           </Table>}
           <div className="flex justify-end gap-2">
             <Button variant="outline" disabled={page === 0} onClick={() => setPage(value => value - 1)}>Previous</Button>
-            <Button variant="outline" disabled={rows.length <= PAGE_SIZE} onClick={() => setPage(value => value + 1)}>Next</Button>
+            <Button variant="outline" disabled={rows.length <= pageSize} onClick={() => setPage(value => value + 1)}>Next</Button>
           </div>
         </>}
       </CardContent>}

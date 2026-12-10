@@ -213,7 +213,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
   const [loading, setLoading] = useState(true);
   const [charging, setCharging] = useState(false);
   const [saleType, setSaleType] = useState<'cash' | 'credit'>('cash');
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card'>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'split'>('cash');
   const [creditCustomers, setCreditCustomers] = useState<CreditCustomerOption[]>([]);
   const [creditCustomerId, setCreditCustomerId] = useState('');
   const [creditMode, setCreditMode] = useState<'full' | 'partial'>('full');
@@ -222,6 +222,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
   const [bottleDialogOpen, setBottleDialogOpen] = useState(false);
   const [bottlePadTarget, setBottlePadTarget] = useState<BottlePrice | null>(null);
   const [checkoutDetailsOpen, setCheckoutDetailsOpen] = useState(false);
+  const [splitCash, setSplitCash] = useState('');
   const [selectedCardTerminal, setSelectedCardTerminal] = useState<'seylan' | 'dfcc' | null>(null);
   const [discountPadOpen, setDiscountPadOpen] = useState(false);
   const [discount, setDiscount] = useState('');
@@ -800,7 +801,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
         setBottleQuantities(bill.bottleQuantities);
         setDiscount(bill.discount);
         setSaleType(bill.saleType);
-        setPaymentMethod(bill.paymentMethod === 'cash' ? 'cash' : 'card');
+        setPaymentMethod(bill.paymentMethod === 'seylan' || bill.paymentMethod === 'dfcc' ? 'card' : bill.paymentMethod);
         setCreditCustomerId(bill.creditCustomerId);
         setCreditMode(bill.creditMode ?? 'full');
         setCreditRemainderMethod(bill.creditRemainderMethod ?? 'cash');
@@ -836,6 +837,12 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
   const refundDue = cartTotal < 0;
   const cartItemCount = [...cart, ...returnCart, ...damageCart].reduce((sum, l) => sum + l.quantity, 0);
   const damageTotal = damageCart.reduce((sum, line) => sum + line.quantity * Number(line.product.price), 0);
+  const payableAmount = Number(cartTotal.toFixed(2));
+  const splitCashAmount = Number(splitCash);
+  const validSplitCash = splitCashAmount > 0
+    && splitCashAmount < payableAmount
+    && Number(splitCashAmount.toFixed(2)) === splitCashAmount;
+  const splitCardAmount = validSplitCash ? Number((payableAmount - splitCashAmount).toFixed(2)) : null;
   const creditPart = Number(creditPortion);
   const validCreditPart = creditPart > 0 && creditPart < cartTotal && Number(creditPart.toFixed(2)) === creditPart;
   const creditRemainder = validCreditPart ? Number((cartTotal - creditPart).toFixed(2)) : null;
@@ -1024,9 +1031,14 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
         ? creditMode === 'partial' && creditRemainder !== null
           ? [{ method: 'credit' as const, amount: creditPart }, { method: creditRemainderMethod, amount: creditRemainder }]
           : [{ method: 'credit' as const, amount: Number(cartTotal.toFixed(2)) }]
-        : [{ method: cardTerminal ?? 'cash' as const, amount: Number(cartTotal.toFixed(2)) }];
-      if (cartTotal > 0 && saleType === 'cash' && paymentMethod === 'card' && !cardTerminal) {
+        : paymentMethod === 'split' && cardTerminal && splitCardAmount !== null
+          ? [{ method: 'cash' as const, amount: splitCashAmount }, { method: cardTerminal, amount: splitCardAmount }]
+          : [{ method: cardTerminal ?? 'cash' as const, amount: Number(cartTotal.toFixed(2)) }];
+      if (cartTotal > 0 && saleType === 'cash' && paymentMethod !== 'cash' && !cardTerminal) {
         throw new Error('Select the card terminal used for this payment.');
+      }
+      if (cartTotal > 0 && saleType === 'cash' && paymentMethod === 'split' && splitCardAmount === null) {
+        throw new Error('Enter a cash portion greater than zero and below the total.');
       }
       const selectedCustomerId = cartTotal > 0 && saleType === 'credit' ? creditCustomerId : null;
       const result = await saveCashOperation(
@@ -1701,8 +1713,8 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
               )}
 
               {cartTotal > 0 && (
-                <div className="grid grid-cols-3 gap-2" role="group" aria-label="Payment method">
-                  {(['cash', 'card', 'credit'] as const).map((method) => {
+                <div className="grid grid-cols-2 gap-2 lg:grid-cols-4" role="group" aria-label="Payment method">
+                  {(['cash', 'card', 'split', 'credit'] as const).map((method) => {
                     const selected = method === 'credit' ? saleType === 'credit' : saleType === 'cash' && paymentMethod === method;
                     return (
                       <Button
@@ -1711,7 +1723,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
                         variant={selected ? 'default' : 'outline'}
                         aria-pressed={selected}
                         aria-haspopup="dialog"
-                        disabled={charging}
+                        disabled={charging || (method === 'split' && payableAmount < 0.02)}
                         className="h-14 px-2 text-base font-semibold capitalize sm:text-lg"
                         onClick={() => {
                           setSaleType(method === 'credit' ? 'credit' : 'cash');
@@ -1976,10 +1988,13 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
       />
 
       <Dialog
-        open={checkoutDetailsOpen && (saleType === 'credit' || paymentMethod === 'card')}
+        open={checkoutDetailsOpen && (saleType === 'credit' || paymentMethod !== 'cash')}
         onOpenChange={(open) => {
           setCheckoutDetailsOpen(open);
-          if (!open) setSelectedCardTerminal(null);
+          if (!open) {
+            setSelectedCardTerminal(null);
+            setSplitCash('');
+          }
         }}
       >
         <DialogContent
@@ -1987,11 +2002,13 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
           onCloseAutoFocus={focusSearchOnDialogClose}
         >
           <DialogHeader>
-            <DialogTitle className="text-2xl">{saleType === 'credit' ? 'Complete credit sale' : 'Confirm card payment'}</DialogTitle>
+            <DialogTitle className="text-2xl">{saleType === 'credit' ? 'Complete credit sale' : paymentMethod === 'split' ? 'Split cash and card payment' : 'Confirm card payment'}</DialogTitle>
             <DialogDescription className="text-base">
               {saleType === 'credit'
                 ? 'Select the account for this credit sale.'
-                : `Charge Rs${formatMoney(cartTotal)} on the terminal, then select it below.`}
+                : paymentMethod === 'split'
+                  ? `Enter the cash portion of Rs${formatMoney(cartTotal)}, then choose the terminal for the remainder.`
+                  : `Charge Rs${formatMoney(cartTotal)} on the terminal, then select it below.`}
             </DialogDescription>
           </DialogHeader>
           {saleType === 'credit' ? (
@@ -2026,6 +2043,31 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
             </>
           ) : (
             <>
+              {paymentMethod === 'split' && (
+                <div className="space-y-3 rounded-lg border bg-slate-50 p-3">
+                  <div className="space-y-2">
+                    <Label htmlFor="split-cash" className="text-base">Cash portion</Label>
+                    <Input
+                      id="split-cash"
+                      className="h-14 bg-white text-lg"
+                      type="number"
+                      inputMode="decimal"
+                      min="0.01"
+                      max={Number((cartTotal - 0.01).toFixed(2))}
+                      step="0.01"
+                      value={splitCash}
+                      onChange={(event) => setSplitCash(event.target.value)}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2" aria-live="polite">
+                    <span>Card remainder</span>
+                    <strong className="text-xl">{splitCardAmount === null ? '—' : `Rs${formatMoney(splitCardAmount)}`}</strong>
+                  </div>
+                  {splitCash !== '' && !validSplitCash && (
+                    <p className="text-sm text-destructive">Enter a cash amount below the total, with up to two decimal places.</p>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3" role="group" aria-label="Card terminal">
                 {(['seylan', 'dfcc'] as const).map((terminal) => {
                   const selected = selectedCardTerminal === terminal;
@@ -2047,11 +2089,12 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
               <Button
                 type="button"
                 className="h-16 w-full text-xl font-bold sm:h-20 sm:text-2xl"
-                disabled={charging || !selectedCardTerminal}
+                disabled={charging || !selectedCardTerminal || (paymentMethod === 'split' && !validSplitCash)}
                 onClick={() => {
                   if (!selectedCardTerminal) return;
                   setCheckoutDetailsOpen(false);
                   setSelectedCardTerminal(null);
+                  setSplitCash('');
                   void handleCompleteSale({ cardTerminal: selectedCardTerminal });
                 }}
               >

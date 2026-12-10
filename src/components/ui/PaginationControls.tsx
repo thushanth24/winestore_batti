@@ -15,6 +15,7 @@ interface PaginationControlsProps {
   onPageChange: (page: number) => void;
   canGoNext: boolean;
   canGoPrevious: boolean;
+  compact?: boolean;
 }
 
 export function PaginationControls({
@@ -23,8 +24,24 @@ export function PaginationControls({
   onPageChange,
   canGoNext,
   canGoPrevious,
+  compact = false,
 }: PaginationControlsProps) {
   if (totalPages <= 1) return null;
+
+  if (compact) {
+    return (
+      <nav className="flex flex-wrap items-center justify-between gap-2" aria-label="Pagination">
+        <Button type="button" size="sm" variant="outline" disabled={!canGoPrevious} onClick={() => onPageChange(currentPage - 1)}>
+          Previous
+        </Button>
+        <span className="text-sm text-muted-foreground" aria-live="polite">{currentPage} / {totalPages}</span>
+        <Button type="button" size="sm" variant="outline" disabled={!canGoNext} onClick={() => onPageChange(currentPage + 1)}>
+          Next
+        </Button>
+      </nav>
+    );
+  }
+
 
   const getVisiblePages = () => {
     const pages: (number | string)[] = [];

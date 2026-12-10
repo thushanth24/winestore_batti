@@ -25,7 +25,6 @@ const StockUpdatePage = lazy(() => import("@/pages/staff/StockUpdatePage"));
 const DamagesPage = lazy(() => import("@/pages/staff/DamagesPage"));
 const RestoreSalesPage = lazy(() => import("@/pages/staff/RestoreSalesPage"));
 const SalesEntryPage = lazy(() => import("@/pages/staff/SalesEntryPage"));
-const ManagerPage = lazy(() => import("@/pages/manager/ManagerPage"));
 const ReportsPage = lazy(() => import("@/pages/admin/ReportsPage"));
 const StockOverviewPage = lazy(() => import("@/pages/admin/StockOverviewPage"));
 const DamageReportsPage = lazy(() => import("@/pages/admin/DamageReportsPage"));
@@ -104,7 +103,7 @@ const router = createBrowserRouter([
   },
   {
     path: "/manager",
-    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><ManagerPage /></ProtectedRoute>,
+    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><Navigate to="/dashboard/stock-overview" replace /></ProtectedRoute>,
   },
   {
     path: "/dashboard/damages",

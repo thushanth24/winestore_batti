@@ -62,7 +62,7 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
 
   if (allowedRoles && !allowedRoles.includes(profile.role)) {
     const fallback =
-      profile.role === 'staff' ? '/pos' : profile.role === 'manager' ? '/manager' : '/dashboard';
+      profile.role === 'staff' ? '/pos' : profile.role === 'manager' ? '/dashboard/stock-overview' : '/dashboard';
     return <Navigate to={fallback} replace />;
   }
 

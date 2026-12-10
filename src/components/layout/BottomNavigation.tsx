@@ -33,7 +33,7 @@ export function BottomNavigation({ onMoreClick }: BottomNavigationProps) {
   const navigate = useNavigate();
   const { profile } = useAuth();
   const items = profile?.role === 'manager' ? [
-    { id: 'manager', label: 'Manager', icon: PanelsTopLeft, path: '/manager' },
+    { id: 'inventory', label: 'Shelf Stock', icon: PanelsTopLeft, path: '/dashboard/stock-overview' },
     { id: 'stock', label: 'Stock Counts', icon: ShoppingBasket, path: '/dashboard/stock-update' },
     { id: 'more', label: 'More', icon: Ellipsis, path: '/dashboard/more' },
   ] : navigationItems;
