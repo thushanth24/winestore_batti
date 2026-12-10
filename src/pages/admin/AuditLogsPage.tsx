@@ -1,3 +1,7 @@
+import { DashboardPagination } from '@/components/layout/DashboardPagination';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
+import { usePagination } from '@/hooks/usePagination';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -171,21 +175,35 @@ export default function AuditLogsPage() {
 
   const saveRetention=async(value:string)=>{const {error}=await supabase.rpc('configure_audit_retention',{p_retention:value});if(error){toast({title:'Could not update retention',description:error.message,variant:'destructive'});return;}setRetention(value);toast({title:'Audit retention updated'});};
 
+  const { pageSize } = useDashboardPageSize(12, 300, 85);
+  const operationalLogsPage = usePagination({ data: operationalLogs, itemsPerPage: pageSize });
+  const accountLogsPage = usePagination({ data: accountLogs, itemsPerPage: pageSize });
+  const auditLogsPage = usePagination({ data: auditLogs, itemsPerPage: pageSize });
+
   if (loading) {
     return <div>Loading audit logs...</div>;
   }
 
   return (
-    <div className="space-y-6">
+    <Tabs defaultValue="operational" className="w-full space-y-3">
       <div>
         <h1 className="text-3xl font-bold">Audit Logs</h1>
         <p className="text-muted-foreground">Track role changes and security events</p>
       </div>
 
-      {profile?.role==='super_admin'&&<Card><CardHeader><CardTitle>Audit retention</CardTitle></CardHeader><CardContent><Select value={retention} onValueChange={value=>void saveRetention(value)}><SelectTrigger className="max-w-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="1_year">1 year</SelectItem><SelectItem value="3_years">3 years</SelectItem><SelectItem value="5_years">5 years</SelectItem><SelectItem value="permanent">Permanent</SelectItem></SelectContent></Select></CardContent></Card>}
+      <TabsList className="h-auto max-w-full flex-wrap justify-start">
+        <TabsTrigger value="operational">Operational</TabsTrigger>
+        <TabsTrigger value="accounts">Accounts</TabsTrigger>
+        <TabsTrigger value="roles">Role changes</TabsTrigger>
+        <TabsTrigger value="filters">Date filter</TabsTrigger>
+        <TabsTrigger value="summary">Summary</TabsTrigger>
+        {profile?.role === 'super_admin' && <TabsTrigger value="retention">Retention</TabsTrigger>}
+      </TabsList>
+      <TabsContent value="operational">
+      <Card><CardHeader><CardTitle>Operational Activity</CardTitle></CardHeader><CardContent><Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Event</TableHead><TableHead>Subject</TableHead><TableHead>Details</TableHead></TableRow></TableHeader><TableBody>{operationalLogsPage.currentData.map(log=><TableRow key={log.id}><TableCell>{new Date(log.occurred_at).toLocaleString()}</TableCell><TableCell>{log.event_type.replace(/_/g,' ')}</TableCell><TableCell>{log.subject_type} {log.subject_id?.slice(0,8)}</TableCell><TableCell className="max-w-md truncate font-mono text-xs">{JSON.stringify(log.details)}</TableCell></TableRow>)}{operationalLogs.length===0&&<TableRow><TableCell colSpan={4}>No operational activity in this period</TableCell></TableRow>}</TableBody></Table><DashboardPagination page={operationalLogsPage} /></CardContent></Card>
 
-      <Card><CardHeader><CardTitle>Operational Activity</CardTitle></CardHeader><CardContent><Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Event</TableHead><TableHead>Subject</TableHead><TableHead>Details</TableHead></TableRow></TableHeader><TableBody>{operationalLogs.map(log=><TableRow key={log.id}><TableCell>{new Date(log.occurred_at).toLocaleString()}</TableCell><TableCell>{log.event_type.replace(/_/g,' ')}</TableCell><TableCell>{log.subject_type} {log.subject_id?.slice(0,8)}</TableCell><TableCell className="max-w-md truncate font-mono text-xs">{JSON.stringify(log.details)}</TableCell></TableRow>)}{operationalLogs.length===0&&<TableRow><TableCell colSpan={4}>No operational activity in this period</TableCell></TableRow>}</TableBody></Table></CardContent></Card>
-
+      </TabsContent>
+      <TabsContent value="accounts">
       <Card>
         <CardHeader><CardTitle>Account Activity</CardTitle></CardHeader>
         <CardContent>
@@ -196,7 +214,7 @@ export default function AuditLogsPage() {
               <TableHead>Role Change</TableHead>
             </TableRow></TableHeader>
             <TableBody>
-              {accountLogs.map(log => <TableRow key={log.id}>
+              {accountLogsPage.currentData.map(log => <TableRow key={log.id}>
                 <TableCell>{new Date(log.occurred_at).toLocaleString()}</TableCell>
                 <TableCell>{log.action.replace('_', ' ')}</TableCell>
                 <TableCell>{accountNames[log.target_id] || log.target_id}</TableCell>
@@ -205,10 +223,16 @@ export default function AuditLogsPage() {
               </TableRow>)}
               {accountLogs.length === 0 && <TableRow><TableCell colSpan={5}>No account activity in this period</TableCell></TableRow>}
             </TableBody>
-          </Table>
+          </Table><DashboardPagination page={accountLogsPage} />
         </CardContent>
       </Card>
 
+      </TabsContent>
+      <TabsContent value="retention">
+      {profile?.role==='super_admin'&&<Card><CardHeader><CardTitle>Audit retention</CardTitle></CardHeader><CardContent><Select value={retention} onValueChange={value=>void saveRetention(value)}><SelectTrigger className="max-w-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="1_year">1 year</SelectItem><SelectItem value="3_years">3 years</SelectItem><SelectItem value="5_years">5 years</SelectItem><SelectItem value="permanent">Permanent</SelectItem></SelectContent></Select></CardContent></Card>}
+
+      </TabsContent>
+      <TabsContent value="filters">
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -217,7 +241,7 @@ export default function AuditLogsPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="flex gap-4 items-end">
+          <div className="flex flex-wrap items-end gap-3">
             <div className="space-y-2">
               <Label htmlFor="from-date">From Date</Label>
               <Input
@@ -243,6 +267,8 @@ export default function AuditLogsPage() {
         </CardContent>
       </Card>
 
+      </TabsContent>
+      <TabsContent value="summary">
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -285,6 +311,8 @@ export default function AuditLogsPage() {
         </Card>
       </div>
 
+      </TabsContent>
+      <TabsContent value="roles">
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -305,7 +333,7 @@ export default function AuditLogsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {auditLogs.map((log) => (
+              {auditLogsPage.currentData.map((log) => (
                 <TableRow key={log.id}>
                   <TableCell>
                     <div>
@@ -358,9 +386,10 @@ export default function AuditLogsPage() {
                 </TableRow>
               )}
             </TableBody>
-          </Table>
+          </Table><DashboardPagination page={auditLogsPage} />
         </CardContent>
       </Card>
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 }

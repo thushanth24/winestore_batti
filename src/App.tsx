@@ -37,6 +37,9 @@ const AuditLogsPage = lazy(() => import("@/pages/admin/AuditLogsPage"));
 const PriceImportPage = lazy(() => import("@/pages/admin/PriceImportPage"));
 const BottlesPage = lazy(() => import("@/pages/BottlesPage"));
 const DeviceHealthPage = lazy(() => import("@/pages/admin/DeviceHealthPage"));
+const CustomersCreditPage = lazy(() => import("@/pages/management/CustomersCreditPage"));
+const DayClosingPage = lazy(() => import("@/pages/management/DayClosingPage"));
+const StaffAttendancePage = lazy(() => import("@/pages/management/StaffAttendancePage"));
 const CashierSessionsPage = lazy(() => import("@/pages/management/CashierSessionsPage"));
 const TransactionCorrectionsPage = lazy(() => import("@/pages/management/TransactionCorrectionsPage"));
 const NotFound = lazy(() => import("./pages/NotFound"));
@@ -44,13 +47,16 @@ const NotFound = lazy(() => import("./pages/NotFound"));
 const queryClient = new QueryClient();
 
 // Create a layout component that includes DashboardLayout
-const DashboardLayoutWrapper = ({ children }: { children: React.ReactNode }) => {
+const DashboardLayoutWrapper = ({ children, plainBackground = false }: { children: React.ReactNode; plainBackground?: boolean }) => {
   const location = useLocation();
   const isStorePulse = location.pathname === '/dashboard';
 
   return (
     <DashboardLayout>
-      <div className={isStorePulse ? undefined : 'admin-pulse-page'}>
+      <div
+        className={isStorePulse ? undefined : 'admin-pulse-page'}
+        style={plainBackground ? { backgroundImage: 'none' } : undefined}
+      >
         {children}
       </div>
     </DashboardLayout>
@@ -87,7 +93,7 @@ const router = createBrowserRouter([
   },
   {
     path: "/dashboard/supplier-purchasing",
-    element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper><SupplierPurchasingPage /></DashboardLayoutWrapper></ProtectedRoute>,
+    element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper plainBackground><SupplierPurchasingPage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/stock-update",
@@ -123,11 +129,11 @@ const router = createBrowserRouter([
   },
   {
     path: "/dashboard/other-income",
-    element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper><OtherIncomePage /></DashboardLayoutWrapper></ProtectedRoute>,
+    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><OtherIncomePage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/other-expenses",
-    element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper><OtherExpensePage /></DashboardLayoutWrapper></ProtectedRoute>,
+    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><OtherExpensePage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/categories",
@@ -152,6 +158,18 @@ const router = createBrowserRouter([
   {
     path: "/dashboard/device-health",
     element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper><DeviceHealthPage /></DashboardLayoutWrapper></ProtectedRoute>,
+  },
+  {
+    path: "/dashboard/customers-credit",
+    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><CustomersCreditPage /></DashboardLayoutWrapper></ProtectedRoute>,
+  },
+  {
+    path: "/dashboard/day-closing",
+    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><DayClosingPage /></DashboardLayoutWrapper></ProtectedRoute>,
+  },
+  {
+    path: "/dashboard/staff-attendance",
+    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><StaffAttendancePage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/cashier-sessions",

@@ -1,3 +1,4 @@
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -30,6 +31,7 @@ interface UserProfile {
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export default function UserManagementPage() {
+  const { pageSize } = useDashboardPageSize(10, 245, 76, 112);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -54,7 +56,7 @@ export default function UserManagementPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
-  } = usePagination({ data: users, itemsPerPage: 10 });
+  } = usePagination({ data: users, itemsPerPage: pageSize });
 
   useEffect(() => {
     fetchUsers();

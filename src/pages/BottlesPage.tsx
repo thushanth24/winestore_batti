@@ -1,3 +1,7 @@
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { DashboardPagination } from '@/components/layout/DashboardPagination';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
+import { usePagination } from '@/hooks/usePagination';
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
@@ -284,8 +288,11 @@ export default function BottlesPage() {
     }
   };
 
+  const { pageSize } = useDashboardPageSize(12, 280, 64, 90);
+  const stockSummaryPage = usePagination({ data: stockSummary, itemsPerPage: pageSize });
+
   return (
-    <div className="w-full p-4">
+    <Tabs defaultValue="stock" className="w-full space-y-3">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-2">
         <div>
           <h1 className="text-2xl font-bold">Bottle Stock</h1>
@@ -293,7 +300,12 @@ export default function BottlesPage() {
         </div>
       </div>
       
-      <div className="bg-white rounded-lg shadow-md p-4 sm:p-6 mb-8">
+      <TabsList className="h-auto max-w-full flex-wrap justify-start">
+        <TabsTrigger value="stock">Stock summary</TabsTrigger>
+        <TabsTrigger value="clear">Clear stock</TabsTrigger>
+      </TabsList>
+      <TabsContent value="clear">
+      <div className="bg-white rounded-lg shadow-md p-3 sm:p-4">
         <div className="mb-4 flex items-center gap-2 border-b pb-4">
           <div className="rounded-md bg-red-50 p-2 text-red-600">
             <Minus className="h-4 w-4" />
@@ -305,8 +317,8 @@ export default function BottlesPage() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="col-span-2 space-y-2">
                   <Label>Bottle Type</Label>
                   <Select onValueChange={handleBottleSelect} value={selectedBottle?.id || ''}>
                     <SelectTrigger className="w-full">
@@ -421,6 +433,8 @@ export default function BottlesPage() {
             </form>
       </div>
       
+      </TabsContent>
+      <TabsContent value="stock">
       <div className="bg-white rounded-lg shadow-md p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-3">
           <h2 className="text-lg sm:text-xl font-semibold">Bottles Stock Summary</h2>
@@ -463,7 +477,7 @@ export default function BottlesPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200 bg-white">
-                    {stockSummary.map((item, index) => (
+                    {stockSummaryPage.currentData.map((item, index) => (
                       <tr key={index} className="hover:bg-gray-50">
                         <td className="whitespace-nowrap py-4 pl-4 pr-3 text-sm font-medium text-gray-900 sm:pl-6">
                           <div className="font-medium">{item.type}</div>
@@ -505,7 +519,9 @@ export default function BottlesPage() {
             </div>
           </div>
         )}
+        <DashboardPagination page={stockSummaryPage} />
       </div>
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 }

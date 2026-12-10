@@ -1,3 +1,5 @@
+import { DashboardPagination } from '@/components/layout/DashboardPagination';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
@@ -39,6 +41,7 @@ interface RestoreEntry {
 }
 
 export default function RestoreSalesPage() {
+  const { pageSize } = useDashboardPageSize(15, 360, 90, 160);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [filteredProducts, setFilteredProducts] = useState<Product[]>([]);
@@ -50,6 +53,7 @@ export default function RestoreSalesPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [recentSales, setRecentSales] = useState<any[]>([]);
+  const recentSalesPage = usePagination({ data: recentSales, itemsPerPage: pageSize });
   const { user } = useAuth();
   const { toast } = useToast();
 
@@ -60,7 +64,7 @@ export default function RestoreSalesPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
-  } = usePagination({ data: filteredProducts, itemsPerPage: 15 });
+  } = usePagination({ data: filteredProducts, itemsPerPage: pageSize });
 
   useEffect(() => {
     fetchProducts();
@@ -487,14 +491,14 @@ export default function RestoreSalesPage() {
   }
 
   return (
-    <div className="w-full px-3 sm:px-4 py-4 sm:py-6 flex-1 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 180px)' }}>
+    <div className="w-full">
       <motion.div
         initial={{ opacity: 0, y: 16, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.35, ease: 'easeOut' }}
-        className="space-y-4 sm:space-y-6"
+        className="space-y-3"
       >
-        <div className="w-full space-y-4 sm:space-y-6">
+        <div className="w-full space-y-3">
           <motion.div
             className="p-4 sm:p-5 bg-gradient-to-r from-indigo-600 to-purple-600 rounded-lg sm:rounded-xl text-white shadow-lg"
             initial={{ opacity: 0, y: -8 }}
@@ -514,7 +518,7 @@ export default function RestoreSalesPage() {
           >
             <Card className="border-0 shadow-sm sm:shadow-xl">
               <CardContent className="p-3 sm:p-4 md:p-6">
-                <div className="space-y-4 sm:space-y-6">
+                <div className="space-y-3">
                   <div className="space-y-4">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
                       <div className="w-full sm:w-auto">
@@ -595,7 +599,7 @@ export default function RestoreSalesPage() {
                               </TableRow>
                             </TableHeader>
                             <TableBody>
-                              {recentSales.map((sale) => {
+                              {recentSalesPage.currentData.map((sale) => {
                                 const product = products.find(p => p.id === sale.product_id);
                                 const restoreEntry = restoreEntries.find(entry => entry.sale_id === sale.id) || 
                                   { product_id: sale.product_id, quantity: 0, sale_id: sale.id, price: sale.price || 0 };
@@ -671,6 +675,7 @@ export default function RestoreSalesPage() {
                     )}
                   </div>
                   
+                  <DashboardPagination page={recentSalesPage} />
                   {recentSales.length > 0 && (
                     <div className="mt-6 pt-4 border-t border-gray-200">
                       <div className="flex flex-col space-y-4 sm:space-y-0 sm:flex-row justify-between items-start sm:items-center gap-4">

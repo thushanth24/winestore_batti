@@ -15,8 +15,55 @@ if (!supabaseUrl || !supabaseAnonKey) {
 const projectRef = new URL(supabaseUrl).hostname.split('.')[0];
 export const SUPABASE_AUTH_STORAGE_KEY = `sb-${projectRef}-auth-token`;
 const SUPABASE_FETCH_TIMEOUT_MS = 15000;
+const REFRESH_COOLDOWN_KEY = `${SUPABASE_AUTH_STORAGE_KEY}-refresh-cooldown`;
+const DEFAULT_REFRESH_COOLDOWN_MS = 60_000;
+const refreshEndpoint = new URL('/auth/v1/token', supabaseUrl);
+let refreshBlockedUntil = 0;
+
+function readRefreshCooldown() {
+  try {
+    return Math.max(refreshBlockedUntil, Number(localStorage.getItem(REFRESH_COOLDOWN_KEY)) || 0);
+  } catch {
+    return refreshBlockedUntil;
+  }
+}
+
+function deferSessionRefresh(retryAfter: string | null) {
+  const now = Date.now();
+  const deadline = retryAfter === null
+    ? now + DEFAULT_REFRESH_COOLDOWN_MS
+    : /^\d+$/.test(retryAfter)
+      ? now + Number(retryAfter) * 1_000
+      : Date.parse(retryAfter);
+
+  if (!Number.isFinite(deadline) || deadline <= now) {
+    refreshBlockedUntil = now + DEFAULT_REFRESH_COOLDOWN_MS;
+  } else {
+    refreshBlockedUntil = deadline;
+  }
+  try {
+    localStorage.setItem(REFRESH_COOLDOWN_KEY, String(refreshBlockedUntil));
+  } catch {
+    // Keep the in-memory cooldown when browser storage is unavailable.
+  }
+}
+
+function deferredRefreshResponse() {
+  // The installed Auth SDK treats 503 as retryable and preserves the session.
+  // Returning the upstream 429 directly would make it discard the refresh token.
+  return new Response(JSON.stringify({ message: 'Session refresh is temporarily rate limited.' }), {
+    status: 503,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
 
 async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}) {
+  const requestUrl = new URL(input instanceof Request ? input.url : input, supabaseUrl);
+  const isSessionRefresh = requestUrl.origin === refreshEndpoint.origin
+    && requestUrl.pathname === refreshEndpoint.pathname
+    && requestUrl.searchParams.get('grant_type') === 'refresh_token';
+  if (isSessionRefresh && Date.now() < readRefreshCooldown()) return deferredRefreshResponse();
+
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort(init.signal?.reason);
   if (init.signal?.aborted) abortFromCaller();
@@ -28,7 +75,12 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
   );
 
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    const response = await fetch(input, { ...init, signal: controller.signal });
+    if (isSessionRefresh && response.status === 429) {
+      deferSessionRefresh(response.headers.get('Retry-After'));
+      return deferredRefreshResponse();
+    }
+    return response;
   } finally {
     clearTimeout(timer);
     init.signal?.removeEventListener('abort', abortFromCaller);

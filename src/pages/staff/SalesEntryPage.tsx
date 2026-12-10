@@ -1,3 +1,4 @@
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
@@ -39,6 +40,7 @@ interface SaleEntry {
 }
 
 export default function SalesEntryPage() {
+  const { pageSize } = useDashboardPageSize(15, 400, 90, 185);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [filteredProducts, setFilteredProducts] = useState<Product[]>([]);
@@ -60,7 +62,7 @@ export default function SalesEntryPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
-  } = usePagination({ data: filteredProducts, itemsPerPage: 15 });
+  } = usePagination({ data: filteredProducts, itemsPerPage: pageSize });
 
   useEffect(() => {
     fetchProducts();
@@ -339,16 +341,16 @@ export default function SalesEntryPage() {
   }
 
   return (
-    <div className="w-full px-3 sm:px-4 py-4 sm:py-6 flex-1 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 180px)' }}>
+    <div className="w-full">
       <motion.div
         initial={{ opacity: 0, y: 16, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.35, ease: 'easeOut' }}
-        className="space-y-4 sm:space-y-6"
+        className="space-y-3"
       >
-        <div className="w-full space-y-4 sm:space-y-6">
+        <div className="w-full space-y-3">
           <motion.div
-            className="p-4 sm:p-5 bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg sm:rounded-xl text-white shadow-lg"
+            className="p-3 bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg sm:rounded-xl text-white shadow-lg"
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, delay: 0.05 }}
@@ -362,17 +364,17 @@ export default function SalesEntryPage() {
             transition={{ duration: 0.35, delay: 0.1 }}
           >
             <Card className="border-0 shadow-sm sm:shadow-xl">
-              <CardContent className="p-3 sm:p-4 md:p-6">
-                <div className="space-y-4 sm:space-y-6">
-                  <div className="space-y-4">
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+              <CardContent className="p-3">
+                <div className="space-y-3">
+                  <div className="grid items-end gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
+                <div className="space-y-1">
                   <div className="w-full sm:w-auto">
                     <h3 className="text-sm font-medium text-gray-700">Record Sales</h3>
                     <p className="text-xs text-gray-500">
                       {filteredProducts.length} active products
                     </p>
                   </div>
-                  <div className="w-full sm:w-56 md:w-64">
+                  <div className="w-full min-w-0">
                     <div className="relative">
                       <Input
                         type="text"
@@ -384,7 +386,7 @@ export default function SalesEntryPage() {
                     </div>
                   </div>
                 </div>
-                <div className="w-full sm:w-64">
+                <div className="w-full min-w-0">
                 <Select value={selectedCategory} onValueChange={filterProductsByCategory}>
                   <SelectTrigger className="w-full border-gray-300 focus:ring-blue-500 focus:border-blue-500">
                     <SelectValue placeholder="Filter by category" />
@@ -404,7 +406,7 @@ export default function SalesEntryPage() {
                 </Select>
               </div>
               {/* Date selection for stock update */}
-              <div className="w-full sm:w-64">
+              <div className="w-full min-w-0">
                 <Label className="text-sm text-gray-700">Sales Date *</Label>
                 <Input
                   type="date"
@@ -414,9 +416,6 @@ export default function SalesEntryPage() {
                   className={`mt-1 w-full bg-white ${!selectedDate ? 'border-red-500' : 'border-gray-300'} focus:border-blue-500 focus:ring-blue-500`}
                   required
                 />
-                <p className="text-xs text-gray-500 mt-1">
-                  Select the date for these sales entries
-                </p>
                 {!selectedDate && (
                   <p className="text-xs text-red-500 mt-1">
                     Please select a date before recording sales
@@ -436,13 +435,13 @@ export default function SalesEntryPage() {
                   return (
                     <motion.div
                       key={product.id}
-                      className={`p-3 space-y-3 ${hasEntry ? 'bg-blue-50' : 'bg-white'}`}
+                      className={`grid grid-cols-2 gap-2 p-2 ${hasEntry ? 'bg-blue-50' : 'bg-white'}`}
                       initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.25, delay: 0.05 * idx }}
                     >
-                      <div className="text-sm font-medium text-gray-900 truncate">{product.name}</div>
-                      <div className="flex items-center justify-between">
+                      <div className="col-span-2 truncate text-sm font-medium text-gray-900">{product.name}</div>
+                      <div className="col-span-2 flex items-center justify-between">
                         <span className="text-xs text-gray-500">In Stock</span>
                         <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
                           product.current_stock > 10 ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
@@ -482,7 +481,7 @@ export default function SalesEntryPage() {
                             }`}
                           />
                         </div>
-                        <div className="text-right">
+                        <div className="col-span-2 text-right">
                           <span className="text-sm font-medium text-gray-900">Total: </span>
                           <span className={`text-sm font-medium ${
                             hasEntry ? 'text-blue-700' : 'text-gray-500'
@@ -620,7 +619,7 @@ export default function SalesEntryPage() {
               </div>
               
               {filteredProducts.length > 0 && (
-                <div className="mt-6 pt-4 border-t border-gray-200">
+                <div className="mt-2 border-t border-gray-200 pt-2">
                   <div className="flex flex-col space-y-4 sm:space-y-0 sm:flex-row justify-between items-start sm:items-center gap-4">
                     <div className="text-sm text-gray-600 whitespace-nowrap">
                       Showing {paginatedProducts.length} of {filteredProducts.length} products
@@ -655,7 +654,7 @@ export default function SalesEntryPage() {
                       </Button>
                       
                       <div className="w-full sm:w-auto flex justify-center sm:justify-end">
-                        <PaginationControls
+                        <PaginationControls compact
                           currentPage={currentPage}
                           totalPages={totalPages}
                           onPageChange={(page: number) => goToPage(page)}

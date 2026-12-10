@@ -1,3 +1,6 @@
+import { DashboardPagination } from '@/components/layout/DashboardPagination';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
+import { usePagination } from '@/hooks/usePagination';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -44,9 +47,11 @@ interface PurchaseEntry {
 }
 
 export default function PurchasesPage() {
+  const { pageSize } = useDashboardPageSize(12, 480, 84, 175);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [filteredProducts, setFilteredProducts] = useState<Product[]>([]);
+  const productPage = usePagination({ data: filteredProducts, itemsPerPage: pageSize });
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -425,7 +430,7 @@ export default function PurchasesPage() {
   }
 
   return (
-    <div className="w-full px-4 py-4 flex-1 overflow-y-auto space-y-4 md:space-y-6" style={{ maxHeight: 'calc(100vh - 180px)' }}>
+    <div className="w-full space-y-3">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-3 p-3 md:p-4 bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg text-white shadow-sm">
         <div className="w-full sm:w-auto">
           <h1 className="text-lg sm:text-xl md:text-2xl font-semibold tracking-tight break-words">Purchase Management</h1>
@@ -435,7 +440,7 @@ export default function PurchasesPage() {
 
       <Card className="border shadow-sm overflow-hidden">
 
-        <CardContent className="p-4">
+        <CardContent className="p-3">
           <div className="space-y-3">
             <div className="bg-white p-3 sm:p-4 rounded-lg border border-gray-200">
               <div className="space-y-2">
@@ -450,14 +455,6 @@ export default function PurchasesPage() {
                       className="w-full border-gray-300 focus:border-blue-500 focus:ring-blue-500 rounded-md shadow-sm"
                     />
                   </div>
-                  <span className="text-sm text-gray-500 text-center sm:text-left">
-                    {new Date(purchaseDate).toLocaleDateString('en-US', { 
-                      weekday: 'short', 
-                      year: 'numeric', 
-                      month: 'short', 
-                      day: 'numeric' 
-                    })}
-                  </span>
                 </div>
               </div>
             </div>
@@ -467,7 +464,7 @@ export default function PurchasesPage() {
                 <div className="space-y-3">
                   <div className="flex flex-col gap-2">
                     <h3 className="text-sm sm:text-base font-semibold text-gray-900">Purchase Items</h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-2 gap-2">
                       <div className="w-full">
                         <div className="relative">
                           <Input
@@ -515,7 +512,7 @@ export default function PurchasesPage() {
                     </TableHeader>
                     <TableBody className="bg-white divide-y divide-gray-200">
                       {filteredProducts.length > 0 ? (
-                        filteredProducts.map((product) => (
+                        productPage.currentData.map((product) => (
                           <TableRow 
                             key={product.id}
                             className="hover:bg-blue-50 transition-colors duration-150"
@@ -574,7 +571,7 @@ export default function PurchasesPage() {
                 {/* Mobile View */}
                 <div className="md:hidden space-y-3 mt-4">
                   {filteredProducts.length > 0 ? (
-                    filteredProducts.map((product) => (
+                    productPage.currentData.map((product) => (
                       <div key={product.id} className="bg-white p-3 rounded-lg border border-gray-200 shadow-sm">
                         <div className="flex justify-between items-start">
                           <div>
@@ -626,6 +623,7 @@ export default function PurchasesPage() {
               </div>
             </div>
             
+            <DashboardPagination page={productPage} />
             <div className="mt-4">
               <div className="flex flex-col sm:flex-row gap-3">
                 <Button

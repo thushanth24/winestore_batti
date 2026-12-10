@@ -1,3 +1,4 @@
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -59,7 +60,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <Tabs defaultValue="pos" className="w-full space-y-3">
       <div className="flex items-center gap-3">
         <div className="p-2 rounded-xl bg-gradient-to-br from-slate-700 to-slate-900 shadow-lg">
           <Lock className="h-5 w-5 text-white" />
@@ -70,7 +71,13 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <StaffPOSGridSettings />
+      <TabsList className="h-auto max-w-full flex-wrap justify-start">
+        <TabsTrigger value="pos">Staff POS</TabsTrigger>
+        <TabsTrigger value="security">Manager PIN</TabsTrigger>
+      </TabsList>
+      <TabsContent value="pos"><StaffPOSGridSettings /></TabsContent>
+
+      <TabsContent value="security">
 
       <Card className="max-w-xl">
         <CardHeader>
@@ -132,6 +139,7 @@ export default function SettingsPage() {
           </form>
         </CardContent>
       </Card>
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 }

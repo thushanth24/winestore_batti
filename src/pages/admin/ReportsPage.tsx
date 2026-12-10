@@ -1,3 +1,5 @@
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { useState, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { usePagination } from '@/hooks/usePagination';
@@ -56,6 +58,7 @@ interface ReportDamageRow {
 }
 
 export default function ReportsPage() {
+  const { pageSize } = useDashboardPageSize(10, 320, 76, 150);
   const [sales, setSales] = useState<SalesData[]>([]);
   const [stats, setStats] = useState<DashboardStats>({
     totalRevenue: 0,
@@ -79,7 +82,7 @@ export default function ReportsPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
-  } = usePagination({ data: sales, itemsPerPage: 10 });
+  } = usePagination({ data: sales, itemsPerPage: pageSize });
 
   useEffect(() => {
     fetchReportsData();
@@ -480,7 +483,7 @@ export default function ReportsPage() {
   }
 
   return (
-    <div className="w-full px-2 sm:px-3 py-2 sm:py-3 flex-1 overflow-y-auto space-y-4 sm:space-y-5" style={{ maxHeight: 'calc(100vh - 100px)' }}>
+    <Tabs defaultValue="details" className="w-full space-y-3">
       <motion.div 
         className="p-2.5 sm:p-3 bg-gradient-to-r from-blue-600 to-purple-600 rounded-md text-white shadow-sm"
         initial={{ opacity: 0, y: -8 }}
@@ -490,6 +493,13 @@ export default function ReportsPage() {
         <h1 className="text-base sm:text-lg font-semibold tracking-tight">Sales Reports</h1>
       </motion.div>
 
+      <TabsList className="h-auto max-w-full flex-wrap justify-start">
+        <TabsTrigger value="details">Sales details</TabsTrigger>
+        <TabsTrigger value="summary">Summary</TabsTrigger>
+        <TabsTrigger value="filters">Date range</TabsTrigger>
+        <TabsTrigger value="export">Data export</TabsTrigger>
+      </TabsList>
+      <TabsContent value="filters">
       <Card className="border-0 shadow-xs mt-2 sm:mt-3">
         <CardContent className="p-2">
           <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 sm:items-end">
@@ -532,6 +542,8 @@ export default function ReportsPage() {
         </CardContent>
       </Card>
 
+      </TabsContent>
+      <TabsContent value="summary">
       <div className="grid gap-2 grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 mt-2 sm:mt-3">
         <Card className="border-0 shadow-xs hover:shadow-sm transition-all duration-100 h-full">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 p-1.5 sm:p-2 bg-gradient-to-r from-blue-50 to-indigo-50">
@@ -590,6 +602,8 @@ export default function ReportsPage() {
         </Card>
       </div>
 
+      </TabsContent>
+      <TabsContent value="details">
       <Card className="mt-4 sm:mt-5">
         <CardHeader className="bg-gradient-to-r from-indigo-50 to-blue-50 border-b">
           <div className="flex justify-between items-center">
@@ -765,17 +779,11 @@ export default function ReportsPage() {
         </CardContent>
       </Card>
       
-      <Card className="border-0 shadow-xs overflow-hidden mt-4 sm:mt-5">
-        <CardHeader className="bg-gradient-to-r from-indigo-50 to-blue-50 border-b p-2">
-          <CardTitle className="text-sm font-medium text-indigo-800">Data Export</CardTitle>
-        </CardHeader>
-        <CardContent className="p-2">
-          <div className="scale-90 sm:scale-100 origin-top-left">
-            <DataExport />
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+      </TabsContent>
+      <TabsContent value="export">
+        <DataExport />
+      </TabsContent>
+    </Tabs>
   );
 }
 

@@ -683,7 +683,7 @@ export function DataExport() {
         <CardTitle>Data Export</CardTitle>
       </CardHeader>
       <CardContent>
-        <div className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="table">Table</Label>
             <Select
@@ -755,7 +755,7 @@ export function DataExport() {
             />
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex justify-end sm:col-span-2">
             <Button
               onClick={handleExport}
               disabled={exporting || !options.table}

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useManagerPageSize } from '@/hooks/useManagerPageSize';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { useAuth } from '@/hooks/useAuth';
 import { parsePriceList } from '@/lib/priceListParser';
 import { supabase } from '@/integrations/supabase/client';
@@ -41,7 +41,7 @@ const PRODUCT_IMAGE_BUCKET = 'bar-products';
 const EMPTY_PRODUCT_FORM = { name: '', sku: '', barcode: '', price: '', category_id: 'none', image_url: '', is_active: true };
 
 export default function ProductsPage() {
-  const { isManager, pageSize } = useManagerPageSize(10, 360, 88, 190);
+  const { compact, pageSize } = useDashboardPageSize(10, 360, 88, 190);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
@@ -334,8 +334,8 @@ export default function ProductsPage() {
 
   return (
     <div
-      className={isManager ? 'w-full space-y-3' : 'w-full px-6 py-8 flex-1 overflow-y-auto'}
-      style={isManager ? undefined : { maxHeight: 'calc(100vh - 180px)' }}
+      className={compact ? 'w-full space-y-3' : 'w-full px-6 py-8 flex-1 overflow-y-auto'}
+      style={compact ? undefined : { maxHeight: 'calc(100vh - 180px)' }}
     >
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 p-4 sm:p-6 bg-gradient-to-r from-blue-600 to-purple-600 rounded-xl text-white shadow-lg">
         <div className="w-full">

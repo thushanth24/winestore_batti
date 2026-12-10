@@ -35,7 +35,7 @@ export function usePagination<T>({
   }, [data, currentPage, itemsPerPage]);
 
   const goToPage = (page: number) => {
-    if (page >= 1 && page <= totalPages) {
+    if (page >= 1 && page <= Math.max(1, totalPages)) {
       setCurrentPage(page);
     }
   };

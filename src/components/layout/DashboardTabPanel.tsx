@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
 import { TabsContent } from '@/components/ui/tabs';
 
-export function ManagerTabPanel({ isManager, value, children }: {
-  isManager: boolean;
+export function DashboardTabPanel({ compact, value, children }: {
+  compact: boolean;
   value: string;
   children: ReactNode;
 }) {
-  if (!isManager) return <>{children}</>;
+  if (!compact) return <>{children}</>;
 
   return (
     <TabsContent value={value} forceMount className="mt-0 data-[state=inactive]:hidden">

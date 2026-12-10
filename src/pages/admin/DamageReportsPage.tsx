@@ -1,3 +1,5 @@
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -41,6 +43,7 @@ interface DamageStats {
 }
 
 export default function DamageReportsPage() {
+  const { pageSize } = useDashboardPageSize(10, 300, 65, 140);
   const [damages, setDamages] = useState<DamageReportData[]>([]);
   const [editingDamage, setEditingDamage] = useState<DamageReportData | null>(null);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
@@ -69,7 +72,7 @@ export default function DamageReportsPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
-  } = usePagination({ data: damages, itemsPerPage: 10 });
+  } = usePagination({ data: damages, itemsPerPage: pageSize });
 
   useEffect(() => {
     fetchDamageData();
@@ -365,7 +368,7 @@ export default function DamageReportsPage() {
   }
 
   return (
-    <div className="w-full px-4 py-4 flex-1 overflow-y-auto space-y-4 md:space-y-6" style={{ maxHeight: 'calc(100vh - 180px)' }}>
+    <Tabs defaultValue="reports" className="w-full space-y-3">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 p-3 md:p-4 bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg text-white shadow-sm">
         <div>
           <h1 className="text-lg md:text-xl font-semibold tracking-tight">Damage Reports</h1>
@@ -417,6 +420,11 @@ export default function DamageReportsPage() {
         </CardContent>
       </Card>
 
+      <TabsList className="h-auto max-w-full flex-wrap justify-start">
+        <TabsTrigger value="reports">Damage details</TabsTrigger>
+        <TabsTrigger value="summary">Summary</TabsTrigger>
+      </TabsList>
+      <TabsContent value="summary">
       <div className="grid gap-5 md:gap-6 md:grid-cols-3">
         <Card className="border shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 bg-gradient-to-r from-blue-50 to-indigo-50">
@@ -453,6 +461,8 @@ export default function DamageReportsPage() {
         </Card>
       </div>
 
+      </TabsContent>
+      <TabsContent value="reports">
       <Card className="border shadow-sm overflow-hidden">
         <CardHeader className="bg-gradient-to-r from-indigo-50 to-blue-50 border-b py-3">
           <CardTitle className="text-base font-semibold text-indigo-800">Damage Report Details</CardTitle>
@@ -567,6 +577,8 @@ export default function DamageReportsPage() {
         </CardContent>
       </Card>
 
+      </TabsContent>
+
       {/* Edit Damage Dialog */}
       <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
         <DialogContent className="sm:max-w-[425px]">
@@ -629,6 +641,6 @@ export default function DamageReportsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Tabs>
   );
 }

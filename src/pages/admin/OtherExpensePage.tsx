@@ -1,3 +1,8 @@
+import { DashboardFormRows } from '@/components/layout/DashboardFormRows';
+import { DashboardPagination } from '@/components/layout/DashboardPagination';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
+import { usePagination } from '@/hooks/usePagination';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -205,16 +210,24 @@ const OtherExpensePage = () => {
     }
   };
 
+  const { pageSize } = useDashboardPageSize(10, 390, 70, 150);
+  const filteredEntriesPage = usePagination({ data: filteredEntries, itemsPerPage: pageSize });
+
   return (
-    <div className="w-full space-y-6 px-4 py-4 md:py-6">
+    <Tabs defaultValue="entries" className="w-full space-y-3">
       <div className="space-y-1">
         <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-slate-900">Other Expenses</h1>
 </div>
 
+      <TabsList className="h-auto max-w-full flex-wrap justify-start">
+        <TabsTrigger value="entries">Recent entries</TabsTrigger>
+        <TabsTrigger value="new">Add expense</TabsTrigger>
+      </TabsList>
+      <TabsContent value="new" forceMount className="data-[state=inactive]:hidden">
       <Card className="border-blue-100 shadow-sm">
-        <CardContent className="pt-6">
-          <form className="space-y-6" onSubmit={handleSubmit}>
-            <div className="grid gap-4 md:grid-cols-2">
+        <CardContent className="p-3">
+          <form className="space-y-3" onSubmit={handleSubmit}>
+            <div className="grid grid-cols-2 gap-2">
               <div className="space-y-2">
                 <Label htmlFor="expense-date">Expense Date</Label>
                 <Input
@@ -235,12 +248,14 @@ const OtherExpensePage = () => {
             </div>
 
             <div className="space-y-4">
-              {fields.map((field, index) => (
+              <DashboardFormRows rows={fields} pageSize={1} rowKey={(_, index) => index}>
+                {(field, index) => (
+
                 <div
                   key={index}
-                  className="rounded-2xl border border-slate-200/80 bg-white/70 shadow-sm p-4 md:p-5 space-y-4"
+                  className="rounded-2xl border border-slate-200/80 bg-white/70 shadow-sm p-3 space-y-2"
                 >
-                  <div className="grid gap-4 md:grid-cols-2">
+                  <div className="grid grid-cols-2 gap-2">
                     <div className="space-y-2">
                       <Label htmlFor={`expense-label-${index}`}>Field label</Label>
                       <Input
@@ -277,7 +292,8 @@ const OtherExpensePage = () => {
                     </div>
                   )}
                 </div>
-              ))}
+                )}
+              </DashboardFormRows>
               <Button
                 type="button"
                 variant="outline"
@@ -305,6 +321,8 @@ const OtherExpensePage = () => {
         </CardContent>
       </Card>
 
+      </TabsContent>
+      <TabsContent value="entries">
       <Card className="border-slate-200">
         <CardHeader className="bg-slate-50 border-b border-slate-200">
           <CardTitle className="text-lg font-semibold text-slate-900">Recent expense entries</CardTitle>
@@ -312,8 +330,8 @@ const OtherExpensePage = () => {
             Review up to the 50 most recent entries. Filter by date to focus on a specific day.
           </CardDescription>
         </CardHeader>
-        <CardContent className="pt-6 space-y-6">
-          <div className="grid gap-4 md:grid-cols-3">
+        <CardContent className="space-y-3 p-3">
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
             <div className="space-y-2">
               <Label htmlFor="filter-date">Filter by date</Label>
               <Input
@@ -370,7 +388,7 @@ const OtherExpensePage = () => {
                     </TableCell>
                   </TableRow>
                 )}
-                {!isLoading && filteredEntries.map((entry) => (
+                {!isLoading && filteredEntriesPage.currentData.map((entry) => (
                   <TableRow key={entry.id} className="hover:bg-slate-50/60">
                     <TableCell className="font-medium text-slate-800">
                       {entry.expense_date}
@@ -386,9 +404,11 @@ const OtherExpensePage = () => {
               </TableBody>
             </Table>
           </div>
+          <DashboardPagination page={filteredEntriesPage} />
         </CardContent>
       </Card>
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 };
 

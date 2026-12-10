@@ -15,6 +15,7 @@ import {
   HelpCircle,
   X,
   ClipboardCheck,
+  CalendarClock,
 } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -57,6 +58,8 @@ export function MoreOptionsSheet({ isOpen, onClose }: MoreOptionsSheetProps) {
   ];
 
   const adminItems = [
+    { icon: BarChart3, label: 'Day Closing', href: '/dashboard/day-closing' },
+    { icon: CalendarClock, label: 'Staff Attendance', href: '/dashboard/staff-attendance' },
     { icon: BarChart3, label: 'Reports', href: '/dashboard/reports' },
     { icon: Package, label: 'Products', href: '/dashboard/products' },
     { icon: Package2, label: 'Categories', href: '/dashboard/categories' },
@@ -73,6 +76,11 @@ export function MoreOptionsSheet({ isOpen, onClose }: MoreOptionsSheetProps) {
       { icon: Package2, label: 'Categories', href: '/dashboard/categories' },
       { icon: ClipboardCheck, label: 'Stock Counts', href: '/dashboard/stock-update' },
       { icon: Package, label: 'Shelf Stock', href: '/dashboard/stock-overview' },
+      { icon: Users, label: 'Customers & Credit', href: '/dashboard/customers-credit' },
+      { icon: BarChart3, label: 'Day Closing', href: '/dashboard/day-closing' },
+      { icon: CalendarClock, label: 'Staff Attendance', href: '/dashboard/staff-attendance' },
+      { icon: Wallet, label: 'Other Income', href: '/dashboard/other-income' },
+      { icon: Receipt, label: 'Other Expenses', href: '/dashboard/other-expenses' },
     ];
     let items = [...staffItems];
 

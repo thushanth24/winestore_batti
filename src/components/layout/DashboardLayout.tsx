@@ -63,7 +63,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
           </header>
 
           {/* Main Content (mobile) */}
-          <main className={`flex-1 overflow-auto p-4 w-full ${profile.role === 'manager' ? 'pb-24' : ''}`}>
+          <main className="min-h-0 w-full flex-1 overflow-auto p-3 pb-24">
             {children}
           </main>
 
@@ -85,7 +85,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
             <Sidebar />
             <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
               <Header showSidebarTrigger={profile.role !== 'manager'} />
-              <main className={`min-h-0 w-full flex-1 overflow-auto ${profile.role === 'manager' ? 'p-3' : 'p-6'}`}>
+              <main className="min-h-0 w-full flex-1 overflow-auto p-3">
                 <div className="w-full">
                   {children}
                 </div>

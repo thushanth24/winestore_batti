@@ -1,3 +1,6 @@
+import { DashboardPagination } from '@/components/layout/DashboardPagination';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
@@ -55,11 +58,14 @@ interface DamageRpcResult {
 }
 
 export default function DamagesPage() {
+  const { pageSize } = useDashboardPageSize(10, 265, 64, 150);
+  const { pageSize: draftPageSize } = useDashboardPageSize(6, 420, 75, 260);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [filteredProducts, setFilteredProducts] = useState<Product[]>([]);
   const [damages, setDamages] = useState<Damage[]>([]);
   const [damageEntries, setDamageEntries] = useState<DamageEntry[]>([]);
+  const draftPage = usePagination({ data: damageEntries, itemsPerPage: draftPageSize });
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [loading, setLoading] = useState(true);
@@ -75,7 +81,7 @@ export default function DamagesPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
-  } = usePagination({ data: damages, itemsPerPage: 10 });
+  } = usePagination({ data: damages, itemsPerPage: pageSize });
 
   useEffect(() => {
     fetchData();
@@ -327,7 +333,12 @@ export default function DamagesPage() {
   }
 
   return (
-    <div className="w-full space-y-5 p-4 md:p-6">
+    <Tabs defaultValue="entry" className="w-full space-y-3">
+      <TabsList className="h-auto max-w-full flex-wrap justify-start">
+        <TabsTrigger value="entry">Report damage</TabsTrigger>
+        <TabsTrigger value="history">Recent reports</TabsTrigger>
+      </TabsList>
+      <TabsContent value="entry" forceMount className="data-[state=inactive]:hidden">
       <Card className="overflow-hidden border-slate-200 shadow-sm">
         <CardHeader className="border-b bg-slate-50/80 p-4">
           <CardTitle className="text-lg font-semibold text-slate-900">Report Damage</CardTitle>
@@ -397,7 +408,8 @@ export default function DamagesPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody className="bg-white divide-y divide-gray-200">
-                      {damageEntries.map((entry, index) => {
+                      {draftPage.currentData.map((entry, pageIndex) => {
+                        const index = (draftPage.currentPage - 1) * draftPageSize + pageIndex;
                         const selectedProduct = products.find(p => p.id === entry.product_id);
                         return (
                           <TableRow key={index} className="flex flex-col gap-2 p-3 hover:bg-slate-50 sm:table-row sm:p-0">
@@ -471,6 +483,7 @@ export default function DamagesPage() {
                       })}
                     </TableBody>
                   </Table>
+                  <DashboardPagination page={draftPage} />
                 </div>
               )}
 
@@ -511,6 +524,8 @@ export default function DamagesPage() {
         </CardContent>
       </Card>
 
+      </TabsContent>
+      <TabsContent value="history">
       <Card className="overflow-hidden border-slate-200 shadow-sm">
         <CardHeader className="border-b bg-slate-50/80 p-4">
           <CardTitle className="text-base font-semibold text-slate-900">Recent Damage Reports</CardTitle>
@@ -612,6 +627,7 @@ export default function DamagesPage() {
           )}
         </CardContent>
       </Card>
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 }

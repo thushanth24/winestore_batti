@@ -1,3 +1,7 @@
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { DashboardPagination } from '@/components/layout/DashboardPagination';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
+import { usePagination } from '@/hooks/usePagination';
 import { useRef, useState } from 'react';
 import { parsePriceList } from '@/lib/priceListParser';
 import { supabase } from '@/integrations/supabase/client';
@@ -201,6 +205,12 @@ export default function PriceImportPage() {
     }
   };
 
+  const { pageSize } = useDashboardPageSize(12, 360, 76, 175);
+  const skippedPage = usePagination({ data: result?.skipped ?? [], itemsPerPage: pageSize });
+  const changedPage = usePagination({ data: result?.changed ?? [], itemsPerPage: pageSize });
+  const addedPage = usePagination({ data: result?.added ?? [], itemsPerPage: pageSize });
+  const missingPage = usePagination({ data: result?.missing ?? [], itemsPerPage: pageSize });
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -245,7 +255,16 @@ export default function PriceImportPage() {
       )}
 
       {result && (
-        <>
+        <Tabs defaultValue={result.changed.length ? 'changed' : result.added.length ? 'added' : 'summary'} className="space-y-3">
+          <TabsList className="h-auto max-w-full flex-wrap justify-start">
+            <TabsTrigger value="changed" disabled={result.changed.length === 0}>Price changes</TabsTrigger>
+            <TabsTrigger value="added" disabled={result.added.length === 0}>New products</TabsTrigger>
+            <TabsTrigger value="missing" disabled={result.missing.length === 0}>Missing products</TabsTrigger>
+            <TabsTrigger value="skipped" disabled={result.skipped.length === 0}>Skipped rows</TabsTrigger>
+            <TabsTrigger value="summary">Summary</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="summary">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <Card>
               <CardContent className="pt-6">
@@ -273,6 +292,8 @@ export default function PriceImportPage() {
             </Card>
           </div>
 
+          </TabsContent>
+          <TabsContent value="skipped">
           {result.skipped.length > 0 && (
             <Card className="border-amber-200 bg-amber-50">
               <CardContent className="py-4">
@@ -280,14 +301,17 @@ export default function PriceImportPage() {
                   {result.skipped.length} row{result.skipped.length === 1 ? '' : 's'} skipped
                 </p>
                 <ul className="text-xs text-amber-700 space-y-0.5">
-                  {result.skipped.map((s) => (
+                  {skippedPage.currentData.map((s) => (
                     <li key={s}>{s}</li>
                   ))}
                 </ul>
+                <DashboardPagination page={skippedPage} />
               </CardContent>
             </Card>
           )}
 
+          </TabsContent>
+          <TabsContent value="changed">
           {result.changed.length > 0 && (
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0">
@@ -309,7 +333,7 @@ export default function PriceImportPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {result.changed.map((c) => (
+                    {changedPage.currentData.map((c) => (
                       <TableRow key={c.productId}>
                         <TableCell className="font-medium">{c.name}</TableCell>
                         <TableCell className="text-slate-500">{c.category}</TableCell>
@@ -347,10 +371,13 @@ export default function PriceImportPage() {
                     ))}
                   </TableBody>
                 </Table>
+                <DashboardPagination page={changedPage} />
               </CardContent>
             </Card>
           )}
 
+          </TabsContent>
+          <TabsContent value="added">
           {result.added.length > 0 && (
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0">
@@ -372,7 +399,7 @@ export default function PriceImportPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {result.added.map((a) => (
+                    {addedPage.currentData.map((a) => (
                       <TableRow key={priceRowKey(a)}>
                         <TableCell>
                           <input
@@ -390,10 +417,13 @@ export default function PriceImportPage() {
                     ))}
                   </TableBody>
                 </Table>
+                <DashboardPagination page={addedPage} />
               </CardContent>
             </Card>
           )}
 
+          </TabsContent>
+          <TabsContent value="missing">
           {result.missing.length > 0 && (
             <Card>
               <CardHeader>
@@ -410,7 +440,7 @@ export default function PriceImportPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {result.missing.map((m) => (
+                    {missingPage.currentData.map((m) => (
                       <TableRow key={m.name}>
                         <TableCell className="font-medium">{m.name}</TableCell>
                         <TableCell className="text-slate-500">{m.category}</TableCell>
@@ -420,10 +450,12 @@ export default function PriceImportPage() {
                     ))}
                   </TableBody>
                 </Table>
+                <DashboardPagination page={missingPage} />
               </CardContent>
             </Card>
           )}
 
+          </TabsContent>
           {result.changed.length === 0 && result.added.length === 0 ? (
             <Card>
               <CardContent className="py-10 flex flex-col items-center text-slate-500">
@@ -443,7 +475,7 @@ export default function PriceImportPage() {
               </Button>
             </div>
           )}
-        </>
+        </Tabs>
       )}
     </div>
   );

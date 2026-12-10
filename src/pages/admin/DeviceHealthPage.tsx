@@ -1,3 +1,7 @@
+import { DashboardPagination } from '@/components/layout/DashboardPagination';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
+import { usePagination } from '@/hooks/usePagination';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, ChevronDown, Clock3, Monitor, RefreshCw, ShieldCheck, WifiOff } from 'lucide-react';
 
@@ -266,8 +270,14 @@ export default function DeviceHealthPage() {
     }
   };
 
+  const { pageSize } = useDashboardPageSize(12, 300, 85);
+  const devicesPage = usePagination({ data: devices, itemsPerPage: pageSize });
+  const candidatesPage = usePagination({ data: candidates, itemsPerPage: pageSize });
+  const heldPage = usePagination({ data: held, itemsPerPage: pageSize });
+  const errorsPage = usePagination({ data: errors, itemsPerPage: pageSize });
+
   return (
-    <div className="w-full space-y-5">
+    <Tabs defaultValue="terminals" className="w-full space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-950">Device Health</h1>
@@ -278,7 +288,15 @@ export default function DeviceHealthPage() {
         </Button>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <TabsList className="h-auto max-w-full flex-wrap justify-start">
+        <TabsTrigger value="terminals">Terminals</TabsTrigger>
+        <TabsTrigger value="browsers">Browsers</TabsTrigger>
+        <TabsTrigger value="held">Held bills</TabsTrigger>
+        <TabsTrigger value="errors">Errors</TabsTrigger>
+        <TabsTrigger value="summary">Summary</TabsTrigger>
+      </TabsList>
+      <TabsContent value="summary">
+      <div className="grid grid-cols-2 gap-2 xl:grid-cols-5">
         <Card><CardContent className="flex items-center justify-between p-4"><div><p className="text-sm text-slate-500">Online</p><p className="text-2xl font-semibold text-emerald-700">{counts.online}</p></div><Activity className="h-7 w-7 text-emerald-500" /></CardContent></Card>
         <Card><CardContent className="flex items-center justify-between p-4"><div><p className="text-sm text-slate-500">Need attention</p><p className="text-2xl font-semibold text-amber-700">{counts.warning}</p></div><AlertTriangle className="h-7 w-7 text-amber-500" /></CardContent></Card>
         <Card><CardContent className="flex items-center justify-between p-4"><div><p className="text-sm text-slate-500">Offline</p><p className="text-2xl font-semibold text-slate-700">{counts.offline}</p></div><WifiOff className="h-7 w-7 text-slate-400" /></CardContent></Card>
@@ -286,6 +304,8 @@ export default function DeviceHealthPage() {
         <Card><CardContent className="flex items-center justify-between p-4"><div><p className="text-sm text-slate-500">Held bills</p><p className="text-2xl font-semibold text-violet-700">{held.length}</p></div><AlertTriangle className="h-7 w-7 text-violet-400" /></CardContent></Card>
       </div>
 
+      </TabsContent>
+      <TabsContent value="terminals">
       <Card>
         <CardHeader className="border-b bg-slate-50 py-4"><CardTitle className="flex items-center gap-2 text-base"><ShieldCheck className="h-4 w-4 text-emerald-600" />Official terminals</CardTitle></CardHeader>
         <CardContent className="p-0">
@@ -293,7 +313,7 @@ export default function DeviceHealthPage() {
             <Table>
               <TableHeader><TableRow><TableHead>Terminal</TableHead><TableHead>Status</TableHead><TableHead>Queued</TableHead><TableHead>Last seen</TableHead><TableHead>Last sync</TableHead><TableHead>Version</TableHead><TableHead>Current page</TableHead></TableRow></TableHeader>
               <TableBody>
-                {devices.map((device, index) => (
+                {devicesPage.currentData.map((device, index) => (
                   <TableRow key={device.device_id || `${device.user_id}-${index}`}>
                     <TableCell><div className="flex items-center gap-2"><Monitor className="h-4 w-4 text-slate-400" /><div><p className="font-medium text-slate-900">{device.terminal_name}</p><p className="text-xs capitalize text-slate-500">{device.account_name || device.role.replace('_', ' ')}</p></div></div></TableCell>
                     <TableCell><StatusBadge status={deviceStatus(device, clock)} /></TableCell>
@@ -310,7 +330,10 @@ export default function DeviceHealthPage() {
           </div>
         </CardContent>
       </Card>
+        <DashboardPagination page={devicesPage} />
 
+      </TabsContent>
+      <TabsContent value="browsers">
       <Card>
         <button type="button" onClick={() => setShowCandidates((value) => !value)} className="flex w-full items-center justify-between border-b bg-slate-50 px-6 py-4 text-left">
           <div><CardTitle className="text-base">Browser sessions</CardTitle><p className="mt-1 text-sm text-slate-500">Register or replace an official shop terminal. Temporary laptop profiles remain unmonitored.</p></div>
@@ -319,7 +342,7 @@ export default function DeviceHealthPage() {
         {showCandidates && <CardContent className="p-0"><div className="overflow-x-auto"><Table>
           <TableHeader><TableRow><TableHead>Account</TableHead><TableHead>Last seen</TableHead><TableHead>Version</TableHead><TableHead>Browser device</TableHead><TableHead>Platform</TableHead><TableHead className="text-right">Action</TableHead></TableRow></TableHeader>
           <TableBody>
-            {candidates.map((device) => <TableRow key={device.device_id || device.user_id}>
+            {candidatesPage.currentData.map((device) => <TableRow key={device.device_id || device.user_id}>
               <TableCell><p className="font-medium">{device.account_name || device.terminal_name}</p><p className="text-xs capitalize text-slate-500">{device.role.replace('_', ' ')}</p></TableCell>
               <TableCell className="whitespace-nowrap">{formatTime(device.last_seen)}</TableCell>
               <TableCell><DeviceVersion version={device.app_version} /></TableCell>
@@ -331,7 +354,10 @@ export default function DeviceHealthPage() {
           </TableBody>
         </Table></div></CardContent>}
       </Card>
+        <DashboardPagination page={candidatesPage} />
 
+      </TabsContent>
+      <TabsContent value="held">
       <Card>
         <CardHeader className="border-b bg-slate-50 py-4"><CardTitle className="text-base">Held transactions</CardTitle></CardHeader>
         <CardContent className="p-0">
@@ -339,7 +365,7 @@ export default function DeviceHealthPage() {
             <Table>
               <TableHeader><TableRow><TableHead>Terminal</TableHead><TableHead>Type</TableHead><TableHead>Bill time</TableHead><TableHead>Attempts</TableHead><TableHead>Reason</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Review</TableHead></TableRow></TableHeader>
               <TableBody>
-                {held.map((operation) => <TableRow key={operation.operation_id}>
+                {heldPage.currentData.map((operation) => <TableRow key={operation.operation_id}>
                   <TableCell className="font-medium">{operation.terminal_name}</TableCell>
                   <TableCell className="capitalize">{operation.kind.replace(/_/g, ' ')}</TableCell>
                   <TableCell className="whitespace-nowrap">{formatTime(operation.pos_created_at)}</TableCell>
@@ -354,12 +380,15 @@ export default function DeviceHealthPage() {
           </div>
         </CardContent>
       </Card>
+        <DashboardPagination page={heldPage} />
 
+      </TabsContent>
+      <TabsContent value="errors">
       <Card>
         <CardHeader className="border-b bg-slate-50 py-4"><CardTitle className="text-base">Recent errors</CardTitle></CardHeader>
         <CardContent className="p-0">
           <div className="divide-y">
-            {errors.map((error) => (
+            {errorsPage.currentData.map((error) => (
               <button key={error.id} type="button" onClick={() => setSelected(error)} className="flex w-full items-start gap-3 p-4 text-left transition-colors hover:bg-slate-50">
                 <span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${error.resolved_at ? 'bg-slate-300' : error.severity === 'critical' ? 'bg-red-600' : error.severity === 'warning' ? 'bg-amber-500' : 'bg-red-400'}`} />
                 <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-900">{error.terminal_name}</p>{error.is_manual && <Badge variant="outline">Problem report</Badge>}{error.resolved_at && <Badge variant="secondary">Resolved</Badge>}{error.occurrence_count > 1 && <Badge variant="outline">{error.occurrence_count} times</Badge>}</div><p className="mt-1 truncate text-sm text-slate-700">{error.message}</p><p className="mt-1 text-xs text-slate-500">{error.source} · {formatTime(error.last_occurred_at)} · {error.queue_count} queued</p></div>
@@ -369,7 +398,9 @@ export default function DeviceHealthPage() {
           </div>
         </CardContent>
       </Card>
+        <DashboardPagination page={errorsPage} />
 
+      </TabsContent>
       <Dialog open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader><DialogTitle>{selected?.is_manual ? 'Terminal problem report' : 'Client error details'}</DialogTitle><DialogDescription>{selected?.terminal_name} · {formatTime(selected?.last_occurred_at || null)}</DialogDescription></DialogHeader>
@@ -414,6 +445,6 @@ export default function DeviceHealthPage() {
           <AlertDialogFooter><AlertDialogCancel disabled={managingHeld}>Keep transaction</AlertDialogCancel><AlertDialogAction className="bg-red-600 hover:bg-red-700" onClick={(event) => { event.preventDefault(); void manageHeld('cancel'); }} disabled={managingHeld}>{managingHeld ? 'Cancelling…' : 'Cancel permanently'}</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </Tabs>
   );
 }

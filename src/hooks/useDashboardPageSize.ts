@@ -6,9 +6,9 @@ function subscribe(onChange: () => void) {
   return () => window.removeEventListener('resize', onChange);
 }
 
-export function useManagerPageSize(defaultSize: number, reservedHeight: number, rowHeight: number, mobileRowHeight = rowHeight * 1.5) {
+export function useDashboardPageSize(defaultSize: number, reservedHeight: number, rowHeight: number, mobileRowHeight = rowHeight * 1.5) {
   const { profile } = useAuth();
-  const isManager = profile?.role === 'manager';
+  const compact = profile?.role === 'manager' || profile?.role === 'admin' || profile?.role === 'super_admin';
   const capacity = useSyncExternalStore(
     subscribe,
     () => {
@@ -19,5 +19,5 @@ export function useManagerPageSize(defaultSize: number, reservedHeight: number, 
     () => defaultSize,
   );
 
-  return { isManager, pageSize: isManager ? capacity : defaultSize };
+  return { compact, pageSize: compact ? capacity : defaultSize };
 }

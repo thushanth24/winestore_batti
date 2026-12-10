@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { useManagerPageSize } from '@/hooks/useManagerPageSize';
+import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { usePagination } from '@/hooks/usePagination';
 import { PaginationControls } from '@/components/ui/PaginationControls';
 
@@ -29,7 +29,7 @@ export default function TransactionCorrectionsPage() {
   const [correctionType, setCorrectionType] = useState<'reversal' | 'correction'>('reversal');
   const [replacementId, setReplacementId] = useState('');
   const { toast } = useToast();
-  const { isManager, pageSize } = useManagerPageSize(12, 305, 85);
+  const { compact, pageSize } = useDashboardPageSize(12, 305, 85);
   const { currentData, currentPage, totalPages, goToPage, canGoNext, canGoPrevious } =
     usePagination({ data: rows, itemsPerPage: pageSize });
 
@@ -75,7 +75,7 @@ export default function TransactionCorrectionsPage() {
   };
 
   return (
-    <div className={isManager ? "space-y-3" : "space-y-6"}>
+    <div className={compact ? "space-y-3" : "space-y-6"}>
       <div>
         <h1 className="text-3xl font-bold">Transaction Corrections</h1>
         <p className="text-muted-foreground">Create traceable reversals without changing original bills</p>
@@ -86,7 +86,7 @@ export default function TransactionCorrectionsPage() {
           <Table>
             <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>ID</TableHead><TableHead>Kind</TableHead><TableHead>Payment</TableHead><TableHead>Total</TableHead><TableHead>Status</TableHead><TableHead /></TableRow></TableHeader>
             <TableBody>
-              {(isManager ? currentData : rows).map(row => (
+              {(compact ? currentData : rows).map(row => (
                 <TableRow key={row.id}>
                   <TableCell>{row.sale_date}</TableCell>
                   <TableCell className="font-mono text-xs">{row.id.slice(0, 8)}</TableCell>
@@ -99,7 +99,7 @@ export default function TransactionCorrectionsPage() {
               ))}
             </TableBody>
           </Table>
-          {isManager && (
+          {compact && (
             <div className="mt-2">
               <PaginationControls compact
                 currentPage={currentPage}
