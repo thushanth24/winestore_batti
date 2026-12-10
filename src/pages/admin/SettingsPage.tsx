@@ -7,6 +7,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/components/ui/use-toast";
 import { Lock, ShieldCheck, ShieldAlert } from "lucide-react";
 
+import { StaffPOSGridSettings } from "./StaffPOSGridSettings";
+
 export default function SettingsPage() {
   const { toast } = useToast();
 
@@ -64,9 +66,11 @@ export default function SettingsPage() {
         </div>
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Settings</h1>
-          <p className="text-sm text-slate-500">Manage app-wide security options.</p>
+          <p className="text-sm text-slate-500">Manage security and staff POS settings.</p>
         </div>
       </div>
+
+      <StaffPOSGridSettings />
 
       <Card className="max-w-xl">
         <CardHeader>

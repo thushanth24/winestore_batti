@@ -43,6 +43,19 @@ const ChartContainer = React.forwardRef<
 >(({ id, className, children, config, ...props }, ref) => {
   const uniqueId = React.useId()
   const chartId = `chart-${id || uniqueId.replace(/:/g, "")}`
+  const viewportRef = React.useRef<HTMLDivElement>(null)
+  const [hasChartSpace, setHasChartSpace] = React.useState(false)
+
+  React.useEffect(() => {
+    const viewport = viewportRef.current
+    if (!viewport) return
+
+    const update = () => setHasChartSpace(viewport.clientWidth > 0 && viewport.clientHeight > 0)
+    const observer = new ResizeObserver(update)
+    observer.observe(viewport)
+    update()
+    return () => observer.disconnect()
+  }, [])
 
   return (
     <ChartContext.Provider value={{ config }}>
@@ -56,9 +69,13 @@ const ChartContainer = React.forwardRef<
         {...props}
       >
         <ChartStyle id={chartId} config={config} />
-        <RechartsPrimitive.ResponsiveContainer>
-          {children}
-        </RechartsPrimitive.ResponsiveContainer>
+        <div ref={viewportRef} className="h-full w-full min-w-0">
+          {hasChartSpace && (
+            <RechartsPrimitive.ResponsiveContainer>
+              {children}
+            </RechartsPrimitive.ResponsiveContainer>
+          )}
+        </div>
       </div>
     </ChartContext.Provider>
   )

@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 const message = (error: unknown) => error instanceof Error ? error.message : String((error as { message?: string })?.message || error);
 
-export function CashierSessionGate({ children }: { children: React.ReactNode }) {
+export function CashierSessionGate({ children }: { children: (cashDrawerAction?: React.ReactNode) => React.ReactNode }) {
   const { profile } = useAuth();
   const drawer = useCashierSession(profile?.role === 'staff' ? profile.id : undefined);
   const [opening, setOpening] = useState('');
@@ -30,7 +30,7 @@ export function CashierSessionGate({ children }: { children: React.ReactNode }) 
   const submitting = useRef(false);
   useEffect(()=>{if(dialog&&navigator.onLine)void supabase.from('credit_customers').select('id,name,outstanding_balance').eq('is_active',true).gt('outstanding_balance',0).order('name').then(({data})=>setCustomers((data||[]) as Array<{id:string;name:string;outstanding_balance:number}>));},[dialog]);
 
-  if (profile?.role !== 'staff') return <>{children}</>;
+  if (profile?.role !== 'staff') return <>{children()}</>;
   if (drawer.loading) return <div className="grid min-h-screen place-items-center bg-slate-950 text-white">Loading Cashier session…</div>;
   if (!drawer.session) return <div className="grid min-h-screen place-items-center bg-slate-950 p-6 text-white">
     <form className="w-full max-w-sm space-y-5 rounded-2xl bg-slate-900 p-6 shadow-xl" onSubmit={async event => {
@@ -71,8 +71,12 @@ export function CashierSessionGate({ children }: { children: React.ReactNode }) 
     } catch (err) { setError(message(err)); } finally { submitting.current = false; setBusy(false); }
   };
   return <>
-    {children}
-    <Button className="fixed bottom-4 right-4 z-[70] gap-2 shadow-xl" onClick={() => setDialog(true)}><WalletCards className="h-4 w-4" />Cash Drawer</Button>
+    {children(
+      <Button type="button" variant="outline" className="h-11 gap-2" onClick={() => setDialog(true)}>
+        <WalletCards className="h-4 w-4" />
+        Cash Drawer
+      </Button>,
+    )}
     <Dialog open={dialog} onOpenChange={open => { if (!busy) setDialog(open); }}><DialogContent>
       <DialogHeader><DialogTitle>Cash Drawer</DialogTitle><DialogDescription>Record cash movements or credit payments, or count and close your drawer.</DialogDescription></DialogHeader>
       <div className="grid grid-cols-2 gap-2">{(['cash_in','cash_out','credit_payment','close'] as const).map(value => <Button key={value} variant={action===value?'default':'outline'} onClick={async () => { setAction(value); setError(null); if(value==='close') setExpected(await drawer.expectedCash()); }}>{value==='cash_in'?'Cash In':value==='cash_out'?'Cash Out':value==='credit_payment'?'Credit Payment':'Close'}</Button>)}</div>

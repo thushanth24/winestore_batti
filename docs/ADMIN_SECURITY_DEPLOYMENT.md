@@ -28,7 +28,7 @@ Hold Bill and Held Bills store unfinished bills in the current register's browse
 
 For the configured database, apply `20261123040000_stage7_transaction_corrections` if absent, then `20261205000000_require_pos_checkout_approval` and `20261205010000_finish_pos_reversals`. These files were validated together in a rolled-back transaction. The new frontend and backend should be released together. Resolve pre-existing sensitive queued bills before enabling approvals because they were created without bill-specific approvals.
 
-Staff discounts, returns, empty-bottle transactions and credit sales now require online manager approval before queueing. Ordinary sales still use the offline queue, and a cashier can park a sensitive bill pending connection. The drawer cannot close while that cashier has queued transactions for it. Cash reversals require the original drawer to be open. Credit sales with subsequent repayments require separate repayment reconciliation.
+Staff discounts, returns and empty-bottle transactions require online manager approval before queueing. Migration `20261210010000_allow_staff_credit_checkout` allows staff to complete full or partial credit sales without approval when the bill has no other approval requirement. Ordinary sales still use the offline queue, and a cashier can park a sensitive bill pending connection. The drawer cannot close while that cashier has queued transactions for it. Cash reversals require the original drawer to be open. Credit sales with subsequent repayments require separate repayment reconciliation.
 
 ### Product Management rollout
 
@@ -50,7 +50,7 @@ Purchasing administrators create orders, receive them in one or more invoices, a
 
 ### Customer & Credit rollout
 
-Deploy `20261205050000_customer_credit_workflows` with the current Feature 1 checkout migration and frontend. The manager Credit tab opens customer history. Older bills without customer links remain unattributed. Staff partial credit requires the same online manager approval as full credit. Cash Drawer collections require an online connection and an active session. The customer ledger and drawer expectation include the new payments. Store-wide daily cash reporting is covered separately under Financial, Expense & Daily Cash Management.
+Deploy `20261205050000_customer_credit_workflows` with the current Feature 1 checkout migration and frontend. The manager Credit tab opens customer history. Older bills without customer links remain unattributed. Full and partial credit sales follow the same checkout approval rules as cash and card sales. Cash Drawer collections require an online connection and an active session. The customer ledger and drawer expectation include the new payments. Store-wide daily cash reporting is covered separately under Financial, Expense & Daily Cash Management.
 
 ### Full stage deployment prerequisites
 

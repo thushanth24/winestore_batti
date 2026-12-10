@@ -11,7 +11,7 @@ import { AppUpdateButton } from '@/components/AppUpdateButton';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
-import { Search, Plus, Minus, Trash2, ShoppingCart, LogOut, Banknote, UserRound, Recycle, ArrowLeft, Image as ImageIcon, Type, Undo2, X, CloudOff, RefreshCw, BadgePercent, TriangleAlert } from 'lucide-react';
+import { Search, Plus, Minus, Trash2, ShoppingCart, LogOut, UserRound, Recycle, ArrowLeft, Image as ImageIcon, Type, Undo2, X, CloudOff, RefreshCw, BadgePercent, TriangleAlert } from 'lucide-react';
 import {
   POS_QUEUE_CHANGED_EVENT,
   POS_HELD_COMMAND_APPLIED_EVENT,
@@ -27,6 +27,7 @@ import {
   type OfflinePOSBottle,
   type OfflinePOSItem,
 } from '@/lib/offlinePos';
+import { loadStaffPOSGrid, type StaffPOSGrid } from '@/lib/staffPOSGrid';
 import { WINESTORE_RELEASE } from '@/lib/appRelease';
 import { addDiagnosticBreadcrumb, recordDiagnosticError } from '@/lib/deviceMonitoring';
 import { getDeviceId } from '@/lib/deviceMonitoring';
@@ -72,8 +73,7 @@ interface ParkedBill {
   discount: string;
   creditCustomerId: string;
   saleType: 'cash' | 'credit';
-  paymentMethod: 'cash' | 'seylan' | 'dfcc' | 'split';
-  splitCardMethod: 'seylan' | 'dfcc';
+  paymentMethod: 'cash' | 'card' | 'seylan' | 'dfcc' | 'split';
   creditRemainderMethod?: 'cash' | 'seylan' | 'dfcc';
   creditMode?: 'full' | 'partial';
 }
@@ -96,8 +96,6 @@ interface LastSubmittedBill {
   bottleCredit: number;
   discountAmount: number;
   total: number;
-  cashReceived: number | null;
-  changeDue: number | null;
   customerName: string | null;
 }
 
@@ -193,7 +191,7 @@ function CartLineRow({
   );
 }
 
-export default function POSPage() {
+export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React.ReactNode }) {
   const { profile, signOut } = useAuth();
   const { toast } = useToast();
 
@@ -203,6 +201,8 @@ export default function POSPage() {
   const [bottleQuantities, setBottleQuantities] = useState<Record<string, number>>({});
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   // null = the two entry cards are showing; otherwise the grid for that group.
+  const [productGrid, setProductGrid] = useState<StaffPOSGrid | null>(null);
+  const [productPage, setProductPage] = useState(1);
   const [imageGroup, setImageGroup] = useState<'with' | 'without' | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -212,23 +212,19 @@ export default function POSPage() {
   const [lastSubmittedBill, setLastSubmittedBill] = useState<LastSubmittedBill | null>(null);
   const [loading, setLoading] = useState(true);
   const [charging, setCharging] = useState(false);
-  const [cashReceived, setCashReceived] = useState('');
   const [saleType, setSaleType] = useState<'cash' | 'credit'>('cash');
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'seylan' | 'dfcc' | 'split'>('cash');
-  const [splitCash, setSplitCash] = useState('');
-  const [splitCardMethod, setSplitCardMethod] = useState<'seylan' | 'dfcc'>('seylan');
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card'>('cash');
   const [creditCustomers, setCreditCustomers] = useState<CreditCustomerOption[]>([]);
   const [creditCustomerId, setCreditCustomerId] = useState('');
   const [creditMode, setCreditMode] = useState<'full' | 'partial'>('full');
   const [creditPortion, setCreditPortion] = useState('');
   const [creditRemainderMethod, setCreditRemainderMethod] = useState<'cash' | 'seylan' | 'dfcc'>('cash');
-  const [attachCustomer, setAttachCustomer] = useState(false);
   const [bottleDialogOpen, setBottleDialogOpen] = useState(false);
   const [bottlePadTarget, setBottlePadTarget] = useState<BottlePrice | null>(null);
-  const [padOpen, setPadOpen] = useState(false);
+  const [checkoutDetailsOpen, setCheckoutDetailsOpen] = useState(false);
+  const [selectedCardTerminal, setSelectedCardTerminal] = useState<'seylan' | 'dfcc' | null>(null);
   const [discountPadOpen, setDiscountPadOpen] = useState(false);
   const [discount, setDiscount] = useState('');
-  const [now, setNow] = useState(new Date());
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [queuedCount, setQueuedCount] = useState(0);
   const [heldCount, setHeldCount] = useState(0);
@@ -330,11 +326,6 @@ export default function POSPage() {
     return () => {
       disposed = true;
     };
-  }, []);
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000 * 30);
-    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -534,6 +525,33 @@ export default function POSPage() {
     return result;
   }, [groupProducts, selectedCategory, searchTerm]);
 
+  useEffect(() => {
+    let active = true;
+    const cacheKey = 'staff-pos-grid';
+    const load = async () => {
+      try {
+        const grid = await loadStaffPOSGrid();
+        if (active) setProductGrid(grid);
+        await setPOSCache(cacheKey, grid).catch(() => undefined);
+      } catch {
+        const cachedGrid = await getPOSCache<StaffPOSGrid>(cacheKey).catch(() => null);
+        if (active) setProductGrid(cachedGrid);
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    setProductPage(1);
+  }, [imageGroup, productGrid, searchTerm, selectedCategory]);
+
+  const pageSize = productGrid ? productGrid.columns * productGrid.rows : Math.max(1, filteredProducts.length);
+  const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const visiblePage = Math.min(productPage, pageCount);
+  const pageStart = (visiblePage - 1) * pageSize;
+  const pageProducts = filteredProducts.slice(pageStart, pageStart + pageSize);
+
   // A refetch can drop the category the cashier is standing on (last item of
   // that category sold out of the group) — fall back to All rather than
   // leaving an empty grid with no chip highlighted.
@@ -713,13 +731,11 @@ export default function POSPage() {
     setReturnCart([]);
     setDamageCart([]);
     setEntryMode('sale');
-    setCashReceived('');
     setDiscount('');
     setSaleType('cash');
     setCreditMode('full');
     setCreditPortion('');
     setCreditCustomerId('');
-    setAttachCustomer(false);
     setBottleQuantities({});
   };
 
@@ -784,22 +800,19 @@ export default function POSPage() {
         setBottleQuantities(bill.bottleQuantities);
         setDiscount(bill.discount);
         setSaleType(bill.saleType);
-        setPaymentMethod(bill.paymentMethod);
-        setSplitCardMethod(bill.splitCardMethod);
+        setPaymentMethod(bill.paymentMethod === 'cash' ? 'cash' : 'card');
         setCreditCustomerId(bill.creditCustomerId);
         setCreditMode(bill.creditMode ?? 'full');
         setCreditRemainderMethod(bill.creditRemainderMethod ?? 'cash');
-        setAttachCustomer(Boolean(bill.creditCustomerId));
         setParkedOpen(false);
       } else {
-        const draft: ParkedBill = { id: crypto.randomUUID(), savedAt: new Date().toISOString(), cart, returnCart, bottleQuantities, discount, creditCustomerId, saleType, paymentMethod, splitCardMethod, creditMode, creditRemainderMethod };
+        const draft: ParkedBill = { id: crypto.randomUUID(), savedAt: new Date().toISOString(), cart, returnCart, bottleQuantities, discount, creditCustomerId, saleType, paymentMethod, creditMode, creditRemainderMethod };
         await updateParkedBills(bills => [draft, ...bills]);
         clearCart();
         setPaymentMethod('cash');
         setCreditCustomerId('');
         toast({ title: 'Bill held', description: 'Open Held Bills on this register to resume it.' });
       }
-      setSplitCash('');
     } catch (error) {
       toast({ title: bill ? 'Could not resume bill' : 'Could not hold bill', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
     } finally {
@@ -813,7 +826,6 @@ export default function POSPage() {
   useEffect(() => {
     if (Math.abs(requestedDiscount - discountAmount) < 0.005) return;
     setDiscount(discountAmount > 0 ? discountAmount.toFixed(2) : '');
-    setCashReceived('');
   }, [requestedDiscount, discountAmount]);
 
   const isEvenBottleExchange =
@@ -824,8 +836,6 @@ export default function POSPage() {
   const refundDue = cartTotal < 0;
   const cartItemCount = [...cart, ...returnCart, ...damageCart].reduce((sum, l) => sum + l.quantity, 0);
   const damageTotal = damageCart.reduce((sum, line) => sum + line.quantity * Number(line.product.price), 0);
-  const cashAmount = parseFloat(cashReceived) || 0;
-  const changeDue = cashAmount - cartTotal;
   const creditPart = Number(creditPortion);
   const validCreditPart = creditPart > 0 && creditPart < cartTotal && Number(creditPart.toFixed(2)) === creditPart;
   const creditRemainder = validCreditPart ? Number((cartTotal - creditPart).toFixed(2)) : null;
@@ -835,7 +845,6 @@ export default function POSPage() {
 
   const rememberSubmittedBill = (
     payments: LastSubmittedBill['payments'],
-    received: number | null,
     customerId: string | null,
   ) => {
     setLastSubmittedBill({
@@ -856,8 +865,6 @@ export default function POSPage() {
       bottleCredit,
       discountAmount,
       total: cartTotal,
-      cashReceived: received,
-      changeDue: received == null ? null : received - cartTotal,
       customerName: creditCustomers.find(customer => customer.id === customerId)?.name ?? null,
     });
   };
@@ -907,8 +914,8 @@ export default function POSPage() {
       items,
       returnItems,
       bottles,
-      discountAmount: appliedDiscount,
       cashReceived: received,
+      discountAmount: appliedDiscount,
       payments,
       creditCustomerId: selectedCreditCustomerId,
       terminalId: getDeviceId(),
@@ -920,7 +927,6 @@ export default function POSPage() {
         appliedDiscount > 0 && 'bill discount',
         (kind === 'return' || returnItems.length > 0) && 'returned items',
         bottles.length > 0 && 'empty bottles',
-        payments.some(payment => payment.method === 'credit') && 'credit payment',
       ].filter((reason): reason is string => Boolean(reason));
       if (reasons.length) {
         if (!navigator.onLine) throw new Error('This bill needs an online manager approval. Hold the bill and resume it when connected.');
@@ -979,15 +985,22 @@ export default function POSPage() {
     };
   };
 
-  const handleCompleteSale = async (cashOverride?: string) => {
+  const handleCompleteSale = async ({
+    cardTerminal,
+    cashTendered,
+  }: { cardTerminal?: 'seylan' | 'dfcc'; cashTendered?: number } = {}) => {
     if (charging || (cart.length === 0 && returnCart.length === 0)) return;
     const inactive = cart.find(line => products.find(product => product.id === line.product.id)?.is_active === false);
     if (inactive) {
       toast({ title: 'Product unavailable', description: `Remove ${inactive.product.name} from the bill before completing the sale.`, variant: 'destructive' });
       return;
     }
-    const effectiveCashAmount = cartTotal <= 0 || saleType === 'credit' || paymentMethod !== 'cash'
-      ? null : cashOverride !== undefined ? parseFloat(cashOverride) || 0 : cashAmount;
+    const isCashPayment = cartTotal > 0 && saleType === 'cash' && paymentMethod === 'cash';
+    const effectiveCashAmount = isCashPayment ? cashTendered ?? null : null;
+    if (isCashPayment && (effectiveCashAmount === null || !Number.isFinite(effectiveCashAmount) || effectiveCashAmount < Number(cartTotal.toFixed(2)))) {
+      toast({ title: 'Enter enough cash to cover the total', variant: 'destructive' });
+      return;
+    }
     setCharging(true);
     try {
       const items: OfflinePOSItem[] = cart.map((l) => ({
@@ -1001,7 +1014,6 @@ export default function POSPage() {
         unit_price: l.product.price,
       }));
 
-      const splitCashAmount = Number(splitCash || 0);
       if (cartTotal > 0 && saleType === 'credit') {
         if (!creditCustomerId) throw new Error('Select a credit customer.');
         if (creditMode === 'partial' && creditRemainder === null) throw new Error('Enter a credit portion below the bill total.');
@@ -1012,14 +1024,11 @@ export default function POSPage() {
         ? creditMode === 'partial' && creditRemainder !== null
           ? [{ method: 'credit' as const, amount: creditPart }, { method: creditRemainderMethod, amount: creditRemainder }]
           : [{ method: 'credit' as const, amount: Number(cartTotal.toFixed(2)) }]
-        : paymentMethod === 'split'
-          ? [
-              { method: 'cash' as const, amount: Number(splitCashAmount.toFixed(2)) },
-              { method: splitCardMethod, amount: Number((cartTotal - splitCashAmount).toFixed(2)) },
-            ]
-          : [{ method: paymentMethod, amount: Number(cartTotal.toFixed(2)) }];
-      if (cartTotal > 0 && saleType === 'cash' && paymentMethod === 'split' && (splitCashAmount <= 0 || splitCashAmount >= cartTotal)) throw new Error('Enter a valid cash portion for the split payment.');
-      const selectedCustomerId = cartTotal > 0 && (saleType === 'credit' || attachCustomer) ? creditCustomerId || null : null;
+        : [{ method: cardTerminal ?? 'cash' as const, amount: Number(cartTotal.toFixed(2)) }];
+      if (cartTotal > 0 && saleType === 'cash' && paymentMethod === 'card' && !cardTerminal) {
+        throw new Error('Select the card terminal used for this payment.');
+      }
+      const selectedCustomerId = cartTotal > 0 && saleType === 'credit' ? creditCustomerId : null;
       const result = await saveCashOperation(
           returnItems.length > 0 ? 'exchange' : 'sale',
           items,
@@ -1045,19 +1054,16 @@ export default function POSPage() {
               : `Rs${formatMoney(cartTotal)} saved for automatic posting. ${result.remaining} queued.`,
           duration: 1200,
         });
-        rememberSubmittedBill(settlement, effectiveCashAmount, selectedCustomerId);
+        rememberSubmittedBill(settlement, selectedCustomerId);
         setCart([]);
         setReturnCart([]);
         setEntryMode('sale');
-        setCashReceived('');
         setDiscount('');
         setSaleType('cash');
         setPaymentMethod('cash');
-        setSplitCash('');
         setCreditCustomerId('');
         setCreditMode('full');
         setCreditPortion('');
-        setAttachCustomer(false);
         setBottleQuantities({});
         return;
     } catch (error: unknown) {
@@ -1139,7 +1145,7 @@ export default function POSPage() {
 
   return (
     <div
-      className="h-screen w-screen flex flex-col bg-slate-100 overflow-hidden"
+      className="h-dvh w-full flex flex-col bg-slate-100 overflow-hidden"
       onPointerDownCapture={() => {
         if (lastSubmittedBill) setLastSubmittedBill(null);
       }}
@@ -1149,7 +1155,7 @@ export default function POSPage() {
         <div className="flex shrink-0 items-center gap-3">
           <ShoppingCart className="h-6 w-6 text-emerald-400" />
           <span className="text-lg font-bold tracking-tight">
-            WineStore POS <span className="text-sm font-semibold text-emerald-400">-{WINESTORE_RELEASE}</span>
+            POS <span className="text-sm font-semibold text-emerald-400">- {WINESTORE_RELEASE}</span>
           </span>
           <AlertDialog>
             <AlertDialogTrigger asChild>
@@ -1286,15 +1292,6 @@ export default function POSPage() {
               </span>
             </button>
           )}
-          <div className="flex flex-col items-end leading-tight text-right">
-            <span className="font-semibold text-white">
-              {now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
-            </span>
-            <span className="text-xs text-slate-400">
-              {now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
-            </span>
-          </div>
-          <div className="h-8 w-px bg-slate-700" />
           <div className="flex items-center gap-2 rounded-full bg-slate-800 py-1 pl-1 pr-3">
             <div className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
               <UserRound className="h-4 w-4" />
@@ -1372,14 +1369,17 @@ export default function POSPage() {
             ))}
           </div>
 
-          <ScrollArea className="flex-1 -mx-1 px-1">
+          <ScrollArea key={visiblePage} className="min-h-0 flex-1 -mx-1 px-1">
             {loading ? (
               <div className="text-center text-slate-400 py-12">Loading products...</div>
             ) : filteredProducts.length === 0 ? (
               <div className="text-center text-slate-400 py-12">No manual products found</div>
             ) : (
-              <div className="grid grid-cols-3 gap-3 pb-4 2xl:grid-cols-4">
-                {filteredProducts.map((product) => {
+              <div
+                className={`grid gap-3 pb-4 ${productGrid ? '' : 'grid-cols-3 2xl:grid-cols-4'}`}
+                style={productGrid ? { gridTemplateColumns: `repeat(${productGrid.columns}, minmax(0, 1fr))` } : undefined}
+              >
+                {pageProducts.map((product) => {
                   const inCart = cartQuantityFor(product.id);
                   const outOfStock = product.current_stock <= 0;
                   return (
@@ -1423,13 +1423,24 @@ export default function POSPage() {
               </div>
             )}
           </ScrollArea>
+          {pageCount > 1 && (
+            <nav className="flex shrink-0 items-center justify-between gap-2" aria-label="Product pages">
+              <Button type="button" variant="outline" size="sm" disabled={visiblePage <= 1} onClick={() => setProductPage(visiblePage - 1)}>
+                Previous
+              </Button>
+              <span className="text-sm tabular-nums" aria-live="polite">Page {visiblePage} of {pageCount}</span>
+              <Button type="button" variant="outline" size="sm" disabled={visiblePage >= pageCount} onClick={() => setProductPage(visiblePage + 1)}>
+                Next
+              </Button>
+            </nav>
+          )}
           </>
           )}
         </div>
 
         {/* Cart panel */}
-        <div className="w-[clamp(560px,44vw,680px)] shrink-0 bg-slate-50 border-l border-slate-200 flex flex-col">
-          <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between shrink-0 bg-white">
+        <div className="w-2/5 min-w-0 shrink-0 bg-slate-50 border-l border-slate-200 flex flex-col">
+          <div className="px-4 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-white">
             <div className="flex items-center gap-2">
               <ShoppingCart className="h-4.5 w-4.5 text-slate-400" />
               <h2 className="font-semibold text-slate-900">
@@ -1443,13 +1454,14 @@ export default function POSPage() {
                 </Badge>
               )}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" className="h-11" disabled={!hasBill || entryMode === 'damage' || charging || changingParkedBill} onClick={() => void changeParkedBill()}>Hold Bill</Button>
               <Button type="button" variant="outline" className="h-11" onClick={() => setParkedOpen(true)}>Held Bills ({parkedBills.length})</Button>
+              {cashDrawerAction}
             </div>
           </div>
 
-          <ScrollArea className="flex-1">
+          <ScrollArea className="min-h-0 flex-1" type="always" role="region" aria-label="Cart items">
             {lastSubmittedBill ? (
               <div className="space-y-2 p-3">
                 <div className="mb-3 rounded-xl border-2 border-emerald-300 bg-emerald-50 px-4 py-3 text-center">
@@ -1552,313 +1564,221 @@ export default function POSPage() {
             )}
           </ScrollArea>
 
-          <div className="border-t border-slate-200 p-4 space-y-3 shrink-0 bg-white">
-            {lastSubmittedBill ? (
-              <div className="space-y-3">
-                {lastSubmittedBill.bottleCredit > 0 && (
-                  <div className="flex justify-between text-sm font-semibold text-blue-700">
-                    <span>Empty bottles ({lastSubmittedBill.bottleCount})</span>
-                    <span>− Rs{formatMoney(lastSubmittedBill.bottleCredit)}</span>
+          <div className="flex max-h-[55%] shrink-0 flex-col border-t border-slate-200 bg-white">
+            <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain px-3 py-2" role="region" aria-label="Bill summary" tabIndex={0}>
+              {lastSubmittedBill ? (
+                <div className="space-y-3">
+                  {lastSubmittedBill.bottleCredit > 0 && (
+                    <div className="flex justify-between text-sm font-semibold text-blue-700">
+                      <span>Empty bottles ({lastSubmittedBill.bottleCount})</span>
+                      <span>− Rs{formatMoney(lastSubmittedBill.bottleCredit)}</span>
+                    </div>
+                  )}
+                  {lastSubmittedBill.discountAmount > 0 && (
+                    <div className="flex justify-between text-sm font-semibold text-violet-700">
+                      <span>Discount</span>
+                      <span>− Rs{formatMoney(lastSubmittedBill.discountAmount)}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between rounded-lg bg-slate-900 px-4 py-3 text-white">
+                    <span className="font-semibold">{lastSubmittedBill.total < 0 ? 'Refund Owed' : lastSubmittedBill.total === 0 ? 'Balanced' : 'Bill Total'}</span>
+                    <span className="text-2xl font-bold">Rs{formatMoney(Math.abs(lastSubmittedBill.total))}</span>
                   </div>
-                )}
-                {lastSubmittedBill.discountAmount > 0 && (
-                  <div className="flex justify-between text-sm font-semibold text-violet-700">
-                    <span>Discount</span>
-                    <span>− Rs{formatMoney(lastSubmittedBill.discountAmount)}</span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between rounded-lg bg-slate-900 px-4 py-3 text-white">
-                  <span className="font-semibold">{lastSubmittedBill.total < 0 ? 'Refund Owed' : lastSubmittedBill.total === 0 ? 'Balanced' : 'Bill Total'}</span>
-                  <span className="text-2xl font-bold">Rs{formatMoney(Math.abs(lastSubmittedBill.total))}</span>
-                </div>
 
-                {lastSubmittedBill.total <= 0 ? (
-                  <div className="rounded-lg border-2 border-orange-200 bg-orange-50 px-4 py-3 text-center">
-                    <div className="text-sm font-semibold text-orange-800">
-                      {lastSubmittedBill.total < 0 ? 'Refund recorded' : 'No payment required'}
-                    </div>
-                  </div>
-                ) : lastSubmittedBill.cashReceived !== null ? (
-                  <>
-                    <div className="flex justify-between text-base text-slate-700">
-                      <span>Cash Received</span>
-                      <span className="font-bold">Rs{formatMoney(lastSubmittedBill.cashReceived || 0)}</span>
-                    </div>
-                    <div className="rounded-lg border-2 border-emerald-300 bg-emerald-50 px-4 py-3 text-center">
-                      <div className="text-sm font-semibold text-slate-600">Change to Give Back</div>
-                      <div className="text-3xl font-bold text-emerald-700">
-                        Rs{formatMoney(lastSubmittedBill.changeDue || 0)}
+                  {lastSubmittedBill.total <= 0 ? (
+                    <div className="rounded-lg border-2 border-orange-200 bg-orange-50 px-4 py-3 text-center">
+                      <div className="text-sm font-semibold text-orange-800">
+                        {lastSubmittedBill.total < 0 ? 'Refund recorded' : 'No payment required'}
                       </div>
                     </div>
-                  </>
-                ) : (
-                  <div className="space-y-1 rounded-lg border bg-white px-4 py-3">
-                    {lastSubmittedBill.payments.map(payment => <div key={payment.method} className="flex justify-between gap-3">
-                      <span>{payment.method.toUpperCase()}</span><strong>Rs{formatMoney(payment.amount)}</strong>
-                    </div>)}
-                  </div>
-                )}
-                {lastSubmittedBill.customerName && <p className="text-center text-sm">Customer: {lastSubmittedBill.customerName}</p>}
+                  ) : (
+                    <div className="space-y-1 rounded-lg border bg-white px-4 py-3">
+                      {lastSubmittedBill.payments.map(payment => <div key={payment.method} className="flex justify-between gap-3">
+                        <span>{payment.method.toUpperCase()}</span><strong>Rs{formatMoney(payment.amount)}</strong>
+                      </div>)}
+                    </div>
+                  )}
+                  {lastSubmittedBill.customerName && <p className="text-center text-sm">Customer: {lastSubmittedBill.customerName}</p>}
 
-                <p className="text-center text-xs font-medium text-slate-500">
-                  The next scan, tap, or POS action will clear this bill.
-                </p>
-              </div>
-            ) : entryMode === 'damage' ? (
-              <div className="space-y-3">
-                <div className="rounded-xl border-2 border-red-200 bg-red-50 p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-bold text-red-900">Damage value</span>
-                    <span className="text-2xl font-extrabold text-red-700">Rs{formatMoney(damageTotal)}</span>
-                  </div>
-                  <p className="mt-2 text-sm text-red-800">
-                    Office records will show this value in Sales and subtract the same value under Damage. Stock reduces once.
+                  <p className="text-center text-xs font-medium text-slate-500">
+                    The next scan, tap, or POS action will clear this bill.
                   </p>
                 </div>
-                <Button
-                  onClick={handleRecordDamage}
-                  disabled={charging || damageCart.length === 0}
-                  size="lg"
-                  className="h-16 w-full bg-red-600 text-xl font-bold hover:bg-red-700"
-                >
-                  <TriangleAlert className="mr-2 h-6 w-6" />
-                  {charging ? 'Recording...' : 'Confirm Damage'}
-                </Button>
-              </div>
-            ) : payoutOnly ? (
-              <>
-                <div className="space-y-1 rounded-lg border-2 border-blue-200 bg-blue-50 px-3 py-2 text-sm">
-                  <div className="font-semibold text-blue-900">Empty bottles collected</div>
-                  {selectedBottles.map((bottle) => (
-                    <div key={bottleKey(bottle)} className="flex justify-between text-blue-800">
-                      <span>{bottle.quantity} × {bottle.type} {bottle.unit}</span>
-                      <span>Rs{formatMoney(bottle.quantity * Number(bottle.price))}</span>
+              ) : entryMode === 'damage' ? (
+                <div className="space-y-3">
+                  <div className="rounded-xl border-2 border-red-200 bg-red-50 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-bold text-red-900">Damage value</span>
+                      <span className="text-2xl font-extrabold text-red-700">Rs{formatMoney(damageTotal)}</span>
                     </div>
-                  ))}
-                </div>
-
-                <div className="flex items-center justify-between rounded-lg bg-blue-50 px-3 py-1.5">
-                  <span className="text-sm font-semibold text-slate-700">Cash to Give Customer</span>
-                  <span className="text-xl font-bold text-blue-700">Rs{formatMoney(bottleCredit)}</span>
-                </div>
-
-                <p className="text-sm text-slate-500">
-                  No products are being sold. This payout is recorded directly against the active cashier session.
-                </p>
-
-                <Button
-                  onClick={handleSubmitBottlePayout}
-                  disabled={charging}
-                  size="lg"
-                  className="h-16 w-full bg-blue-600 text-xl font-semibold hover:bg-blue-700"
-                >
-                  {charging ? 'Recording...' : 'Record Cash Payout'}
-                </Button>
-              </>
-            ) : (
-            <>
-            {(returnSubtotal > 0 || bottleCredit > 0 || discountAmount > 0) && (
-              <div className="space-y-1 text-sm">
-                <div className="flex justify-between text-slate-600">
-                  <span>Product subtotal</span>
-                  <span>Rs{formatMoney(cartSubtotal)}</span>
-                </div>
-                {returnSubtotal > 0 && (
-                  <div className="flex justify-between rounded-md bg-orange-100 px-2 py-1 font-bold text-orange-900">
-                    <span>Returned products</span>
-                    <span>− Rs{formatMoney(returnSubtotal)}</span>
+                    <p className="mt-2 text-sm text-red-800">
+                      Office records will show this value in Sales and subtract the same value under Damage. Stock reduces once.
+                    </p>
                   </div>
-                )}
-                <div className="flex justify-between font-semibold text-blue-700">
-                  <span>Empty bottles ({returnedBottleCount})</span>
-                  <span>− Rs{formatMoney(bottleCredit)}</span>
                 </div>
-                {discountAmount > 0 && (
-                  <div className="flex justify-between rounded-md bg-violet-100 px-2 py-1 font-bold text-violet-900">
-                    <span>Discount</span>
-                    <span>− Rs{formatMoney(discountAmount)}</span>
+              ) : payoutOnly ? (
+                <>
+                  <div className="space-y-1 rounded-lg border-2 border-blue-200 bg-blue-50 px-3 py-2 text-sm">
+                    <div className="font-semibold text-blue-900">Empty bottles collected</div>
+                    {selectedBottles.map((bottle) => (
+                      <div key={bottleKey(bottle)} className="flex justify-between text-blue-800">
+                        <span>{bottle.quantity} × {bottle.type} {bottle.unit}</span>
+                        <span>Rs{formatMoney(bottle.quantity * Number(bottle.price))}</span>
+                      </div>
+                    ))}
                   </div>
-                )}
-              </div>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              className={`h-12 w-full gap-2 font-semibold ${discountAmount > 0 ? 'border-violet-400 bg-violet-50 text-violet-800' : 'text-violet-700'}`}
-              onClick={() => setDiscountPadOpen(true)}
-              disabled={totalBeforeDiscount <= 0.01}
-            >
-              <BadgePercent className="h-5 w-5" />
-              {discountAmount > 0 ? `Discount: Rs${formatMoney(discountAmount)}` : 'Add Discount'}
-            </Button>
-            <div className={`flex items-center justify-between rounded-lg border-2 px-4 py-3 ${
-              refundDue
-                ? 'border-orange-700 bg-orange-600 text-white shadow-md'
-                : 'border-emerald-200 bg-emerald-50'
-            }`}>
-              <span className={`font-bold ${refundDue ? 'text-base uppercase tracking-wide text-white' : 'text-sm text-slate-700'}`}>
-                {refundDue ? 'Refund Owed' : isEvenBottleExchange ? 'Balanced' : 'Total Payable'}
-              </span>
-              <span className={`font-extrabold ${refundDue ? 'text-3xl text-white' : 'text-xl text-emerald-700'}`}>
-                Rs{formatMoney(Math.abs(cartTotal))}
-              </span>
-            </div>
 
-            {isEvenBottleExchange && (
-              <div className="rounded-lg border-2 border-emerald-300 bg-emerald-50 px-3 py-2 text-center">
-                <div className="font-bold text-emerald-800">Even Exchange</div>
-                <div className="text-sm font-medium text-emerald-700">No cash, card, or credit payment is required.</div>
-              </div>
-            )}
+                  <div className="flex items-center justify-between rounded-lg bg-blue-50 px-3 py-1.5">
+                    <span className="text-sm font-semibold text-slate-700">Cash to Give Customer</span>
+                    <span className="text-xl font-bold text-blue-700">Rs{formatMoney(bottleCredit)}</span>
+                  </div>
 
-            {cartTotal > 0 && <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1">
+                  <p className="text-sm text-slate-500">
+                    No products are being sold. This payout is recorded directly against the active cashier session.
+                  </p>
+
+                </>
+              ) : (
+              <>
+              {(returnSubtotal > 0 || bottleCredit > 0 || discountAmount > 0) && (
+                <div className="space-y-1 text-sm">
+                  <div className="flex justify-between text-slate-600">
+                    <span>Product subtotal</span>
+                    <span>Rs{formatMoney(cartSubtotal)}</span>
+                  </div>
+                  {returnSubtotal > 0 && (
+                    <div className="flex justify-between rounded-md bg-orange-100 px-2 py-1 font-bold text-orange-900">
+                      <span>Returned products</span>
+                      <span>− Rs{formatMoney(returnSubtotal)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between font-semibold text-blue-700">
+                    <span>Empty bottles ({returnedBottleCount})</span>
+                    <span>− Rs{formatMoney(bottleCredit)}</span>
+                  </div>
+                  {discountAmount > 0 && (
+                    <div className="flex justify-between rounded-md bg-violet-100 px-2 py-1 font-bold text-violet-900">
+                      <span>Discount</span>
+                      <span>− Rs{formatMoney(discountAmount)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
               <Button
                 type="button"
-                variant={saleType === 'cash' ? 'default' : 'ghost'}
-                className={`h-12 gap-2 ${saleType === 'cash' ? 'bg-emerald-600 hover:bg-emerald-700' : ''}`}
-                onClick={() => setSaleType('cash')}
+                variant="outline"
+                className={`h-12 w-full gap-2 font-semibold ${discountAmount > 0 ? 'border-violet-400 bg-violet-50 text-violet-800' : 'text-violet-700'}`}
+                onClick={() => setDiscountPadOpen(true)}
+                disabled={totalBeforeDiscount <= 0.01}
               >
-                <Banknote className="h-5 w-5" />
-                Cash / Card
+                <BadgePercent className="h-5 w-5" />
+                {discountAmount > 0 ? `Discount: Rs${formatMoney(discountAmount)}` : 'Add Discount'}
               </Button>
-              <Button
-                type="button"
-                variant={saleType === 'credit' ? 'default' : 'ghost'}
-                className={`h-12 gap-2 ${saleType === 'credit' ? 'bg-amber-600 hover:bg-amber-700' : ''}`}
-                onClick={() => {
-                  setSaleType('credit');
-                  setCashReceived('');
-                }}
-              >
-                <UserRound className="h-5 w-5" />
-                Credit Sale
-              </Button>
-            </div>}
-
-            {cartTotal <= 0 ? (
-              refundDue ? (
-                <div className="rounded-lg border-2 border-orange-500 bg-orange-50 px-3 py-3 text-center">
-                  <div className="text-sm font-bold text-orange-900">Refund will be recorded as cash</div>
-                </div>
-              ) : null
-            ) : saleType === 'credit' ? (
-              <div className="space-y-3 rounded-lg border-2 border-amber-200 bg-amber-50 p-4">
-                <div className="font-bold text-amber-900">Credit sale</div>
-                <Select value={creditCustomerId} onValueChange={setCreditCustomerId}>
-                  <SelectTrigger className="mt-3 bg-white"><SelectValue placeholder="Select customer" /></SelectTrigger>
-                  <SelectContent>{creditCustomers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name} · Rs{Number(customer.outstanding_balance).toFixed(2)} due</SelectItem>)}</SelectContent>
-                </Select>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button type="button" variant={creditMode === 'full' ? 'default' : 'outline'} onClick={() => setCreditMode('full')}>Full credit</Button>
-                  <Button type="button" variant={creditMode === 'partial' ? 'default' : 'outline'} onClick={() => setCreditMode('partial')}>Part credit</Button>
-                </div>
-                {creditMode === 'partial' && <div className="grid grid-cols-2 gap-2">
-                  <Label>Credit portion<Input type="number" min="0.01" max={Math.max(0, cartTotal - 0.01)} step="0.01" value={creditPortion} onChange={event => setCreditPortion(event.target.value)} /></Label>
-                  <Label>Pay remainder by<Select value={creditRemainderMethod} onValueChange={(method: typeof creditRemainderMethod) => setCreditRemainderMethod(method)}>
-                    <SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="seylan">Seylan</SelectItem><SelectItem value="dfcc">DFCC</SelectItem></SelectContent>
-                  </Select></Label>
-                  {creditRemainder !== null && <p className="col-span-2 text-sm font-medium">Collect Rs{formatMoney(creditRemainder)} by {creditRemainderMethod.toUpperCase()}.</p>}
-                </div>}
-              </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-4 gap-2">
-                  {(['cash','seylan','dfcc','split'] as const).map(method => <Button key={method} type="button" variant={paymentMethod===method?'default':'outline'} onClick={()=>{setPaymentMethod(method);if(method!=='cash')setCashReceived('');}}>{method==='split'?'Split':method.toUpperCase()}</Button>)}
-                </div>
-                {paymentMethod === 'cash' && <>
-                <div className="flex items-center gap-2">
-                  <span className="text-base font-medium text-slate-600 shrink-0">Cash Received</span>
-                  <button
-                    type="button"
-                    onClick={() => setPadOpen(true)}
-                    className="flex-1 h-16 flex items-center justify-end gap-1 rounded-md border border-input bg-background px-4 text-right hover:bg-slate-50 active:bg-slate-100 transition-colors"
-                  >
-                    <span className="text-base font-medium text-slate-400">Rs</span>
-                    <span className={`text-3xl font-bold ${cashReceived ? 'text-slate-900' : 'text-slate-400'}`}>
-                      {cashReceived || '0.00'}
-                    </span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-5 gap-2">
-                  <Button
-                    variant="secondary"
-                    className="h-20 text-lg font-bold px-1"
-                    disabled={cart.length === 0}
-                    onClick={() => setCashReceived(cartTotal.toFixed(2))}
-                  >
-                    Exact
-                  </Button>
-                  {[500, 1000, 2000, 5000].map((note) => (
-                    <Button
-                      key={note}
-                      variant="outline"
-                      className="h-20 text-lg font-bold px-1"
-                      disabled={cart.length === 0}
-                      onClick={() => setCashReceived(String(note))}
-                    >
-                      {note}
-                    </Button>
-                  ))}
-                </div>
-
-                {cashReceived && cart.length > 0 && (
-                  changeDue >= 0 ? (
-                    <div className="rounded-lg bg-emerald-50 border-2 border-emerald-200 px-3 py-2 text-center">
-                      <div className="text-xs font-medium text-slate-600">Change to Give Back</div>
-                      <div className="text-2xl font-bold text-emerald-700">Rs{formatMoney(changeDue)}</div>
-                    </div>
-                  ) : (
-                    <div className="rounded-lg bg-red-50 border-2 border-red-200 px-3 py-2 text-center">
-                      <div className="text-xs font-medium text-slate-600">Still Needed from Customer</div>
-                      <div className="text-2xl font-bold text-red-600">Rs{formatMoney(Math.abs(changeDue))}</div>
-                    </div>
-                  )
-                )}
-                </>}
-                {paymentMethod === 'split' && <div className="space-y-3 rounded-lg border p-3">
-                  <div className="space-y-1"><Label>Cash portion</Label><Input type="number" min="0.01" max={cartTotal-0.01} step="0.01" value={splitCash} onChange={e=>setSplitCash(e.target.value)} /></div>
-                  <div className="grid grid-cols-2 gap-2"><Button type="button" variant={splitCardMethod==='seylan'?'default':'outline'} onClick={()=>setSplitCardMethod('seylan')}>Seylan card</Button><Button type="button" variant={splitCardMethod==='dfcc'?'default':'outline'} onClick={()=>setSplitCardMethod('dfcc')}>DFCC card</Button></div>
-                  <p className="text-sm text-slate-600">Card portion: Rs{formatMoney(Math.max(0,cartTotal-Number(splitCash||0)))}</p>
-                </div>}
-                {(paymentMethod==='seylan'||paymentMethod==='dfcc') && <div className="rounded-lg bg-blue-50 p-3 text-center font-medium text-blue-900">Confirm the full Rs{formatMoney(cartTotal)} on the {paymentMethod.toUpperCase()} terminal.</div>}
-                <Button type="button" size="sm" variant="ghost" onClick={() => { setAttachCustomer(!attachCustomer); setCreditCustomerId(''); }}>
-                  {attachCustomer ? 'Remove customer' : 'Attach customer (optional)'}
-                </Button>
-                {attachCustomer && <Select value={creditCustomerId} onValueChange={setCreditCustomerId}>
-                  <SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger>
-                  <SelectContent>{creditCustomers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>)}</SelectContent>
-                </Select>}
-              </>
-            )}
-
-            <Button
-              onClick={() => handleCompleteSale()}
-              disabled={
-                (cart.length === 0 && returnCart.length === 0) ||
-                charging ||
-                (cartTotal > 0 && saleType === 'cash' && paymentMethod === 'cash' && (!cashReceived || changeDue < 0)) ||
-                (cartTotal > 0 && saleType === 'cash' && paymentMethod === 'split' && (Number(splitCash)<=0 || Number(splitCash)>=cartTotal)) ||
-                (cartTotal > 0 && saleType === 'credit' && (!creditCustomerId || (creditMode === 'partial' && !validCreditPart)))
-              }
-              size="lg"
-              className={`w-full h-16 text-xl font-semibold ${
+              <div className={`flex items-center justify-between rounded-lg border-2 px-4 py-3 ${
                 refundDue
-                  ? 'bg-red-600 hover:bg-red-700 ring-2 ring-red-200'
-                  : saleType === 'credit' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'
-              }`}
-            >
-              {charging
-                ? 'Submitting...'
-                : isEvenBottleExchange
-                  ? 'Complete Even Exchange'
-                  : refundDue
-                    ? `Submit Rs${formatMoney(Math.abs(cartTotal))} Refund`
-                  : saleType === 'credit'
-                    ? 'Complete Credit Sale'
-                    : 'Complete Sale'}
-            </Button>
-            </>
+                  ? 'border-orange-700 bg-orange-600 text-white shadow-md'
+                  : 'border-emerald-200 bg-emerald-50'
+              }`}>
+                <span className={`font-bold ${refundDue ? 'text-base uppercase tracking-wide text-white' : 'text-sm text-slate-700'}`}>
+                  {refundDue ? 'Refund Owed' : isEvenBottleExchange ? 'Balanced' : 'Total Payable'}
+                </span>
+                <span className={`font-extrabold ${refundDue ? 'text-3xl text-white' : 'text-xl text-emerald-700'}`}>
+                  Rs{formatMoney(Math.abs(cartTotal))}
+                </span>
+              </div>
+
+              {isEvenBottleExchange && (
+                <div className="rounded-lg border-2 border-emerald-300 bg-emerald-50 px-3 py-2 text-center">
+                  <div className="font-bold text-emerald-800">Even Exchange</div>
+                  <div className="text-sm font-medium text-emerald-700">No cash, card, or credit payment is required.</div>
+                </div>
+              )}
+
+              {refundDue && (
+                  <div className="rounded-lg border-2 border-orange-500 bg-orange-50 px-3 py-3 text-center">
+                    <div className="text-sm font-bold text-orange-900">Refund will be recorded as cash</div>
+                  </div>
+              )}
+
+              {cartTotal > 0 && (
+                <div className="grid grid-cols-3 gap-2" role="group" aria-label="Payment method">
+                  {(['cash', 'card', 'credit'] as const).map((method) => {
+                    const selected = method === 'credit' ? saleType === 'credit' : saleType === 'cash' && paymentMethod === method;
+                    return (
+                      <Button
+                        key={method}
+                        type="button"
+                        variant={selected ? 'default' : 'outline'}
+                        aria-pressed={selected}
+                        aria-haspopup="dialog"
+                        disabled={charging}
+                        className="h-14 px-2 text-base font-semibold capitalize sm:text-lg"
+                        onClick={() => {
+                          setSaleType(method === 'credit' ? 'credit' : 'cash');
+                          if (method !== 'credit') setPaymentMethod(method);
+                          setCheckoutDetailsOpen(true);
+                        }}
+                      >
+                        {method}
+                      </Button>
+                    );
+                  })}
+                </div>
+              )}
+
+              </>
+              )}
+            </div>
+            {!lastSubmittedBill && (
+              <div className="shrink-0 border-t border-slate-200 px-3 py-2">
+                {entryMode === 'damage' ? (
+                  <Button
+                    onClick={handleRecordDamage}
+                    disabled={charging || damageCart.length === 0}
+                    size="lg"
+                    className="h-12 w-full bg-red-600 text-base font-bold hover:bg-red-700"
+                  >
+                    <TriangleAlert className="mr-2 h-6 w-6" />
+                    {charging ? 'Recording...' : 'Confirm Damage'}
+                  </Button>
+                ) : payoutOnly ? (
+                  <Button
+                    onClick={handleSubmitBottlePayout}
+                    disabled={charging}
+                    size="lg"
+                    className="h-12 w-full bg-blue-600 text-base font-semibold hover:bg-blue-700"
+                  >
+                    {charging ? 'Recording...' : 'Record Cash Payout'}
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={() => {
+                      if (cartTotal > 0) {
+                        setCheckoutDetailsOpen(true);
+                      } else {
+                        void handleCompleteSale();
+                      }
+                    }}
+                    disabled={charging || (cart.length === 0 && returnCart.length === 0)}
+                    size="lg"
+                    className={`w-full h-12 text-base font-semibold ${
+                      refundDue
+                        ? 'bg-red-600 hover:bg-red-700 ring-2 ring-red-200'
+                        : saleType === 'credit' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'
+                    }`}
+                  >
+                    {charging
+                      ? 'Submitting...'
+                      : isEvenBottleExchange
+                        ? 'Complete Even Exchange'
+                        : refundDue
+                          ? `Submit Rs${formatMoney(Math.abs(cartTotal))} Refund`
+                        : saleType === 'credit'
+                          ? 'Complete Credit Sale'
+                          : 'Complete Sale'}
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -2023,7 +1943,6 @@ export default function POSPage() {
           const maximum = Math.max(0, Math.round((totalBeforeDiscount - 0.01) * 100) / 100);
           const applied = Math.min(entered, maximum);
           setDiscount(applied > 0 ? applied.toFixed(2) : '');
-          setCashReceived('');
           if (entered > maximum) {
             toast({
               title: 'Discount adjusted',
@@ -2037,25 +1956,111 @@ export default function POSPage() {
       />
 
       <NumberPadDialog
-        open={padOpen && paymentMethod === 'cash' && saleType === 'cash' && cartTotal > 0}
-        onOpenChange={setPadOpen}
+        open={checkoutDetailsOpen && saleType === 'cash' && paymentMethod === 'cash'}
+        onOpenChange={setCheckoutDetailsOpen}
         onCloseAutoFocus={focusSearchOnDialogClose}
-        initialValue={cashReceived}
-        onConfirm={setCashReceived}
-        onSubmit={(value) => handleCompleteSale(value)}
+        initialValue=""
+        onSubmit={(value) => void handleCompleteSale({ cashTendered: Number(value) })}
         confirmLabel="Complete Sale"
         title="Cash Received"
-        total={cartTotal}
+        total={Number(cartTotal.toFixed(2))}
         quickAmounts={[500, 1000, 2000, 5000]}
         formatMoney={formatMoney}
-        items={cart.map((l) => ({
-          id: l.product.id,
-          name: l.product.name,
-          quantity: l.quantity,
-          lineTotal: l.quantity * l.product.price,
-          image_url: l.product.image_url,
+        items={cart.map(({ product, quantity }) => ({
+          id: product.id,
+          name: product.name,
+          quantity,
+          lineTotal: quantity * Number(product.price),
+          image_url: product.image_url,
         }))}
       />
+
+      <Dialog
+        open={checkoutDetailsOpen && (saleType === 'credit' || paymentMethod === 'card')}
+        onOpenChange={(open) => {
+          setCheckoutDetailsOpen(open);
+          if (!open) setSelectedCardTerminal(null);
+        }}
+      >
+        <DialogContent
+          className="max-h-[95dvh] w-[calc(100%-2rem)] max-w-2xl gap-5 overflow-y-auto rounded-lg p-5 sm:p-8"
+          onCloseAutoFocus={focusSearchOnDialogClose}
+        >
+          <DialogHeader>
+            <DialogTitle className="text-2xl">{saleType === 'credit' ? 'Complete credit sale' : 'Confirm card payment'}</DialogTitle>
+            <DialogDescription className="text-base">
+              {saleType === 'credit'
+                ? 'Select the account for this credit sale.'
+                : `Charge Rs${formatMoney(cartTotal)} on the terminal, then select it below.`}
+            </DialogDescription>
+          </DialogHeader>
+          {saleType === 'credit' ? (
+            <>
+              <div className="space-y-4 rounded-lg border border-amber-200 bg-amber-50 p-3 sm:p-4">
+                <Select value={creditCustomerId} onValueChange={setCreditCustomerId}>
+                  <SelectTrigger className="h-14 bg-white text-lg"><SelectValue placeholder="Select customer" /></SelectTrigger>
+                  <SelectContent>{creditCustomers.map(customer => <SelectItem className="min-h-12 text-base" key={customer.id} value={customer.id}>{customer.name} · Rs{Number(customer.outstanding_balance).toFixed(2)} due</SelectItem>)}</SelectContent>
+                </Select>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button type="button" className="h-20 text-lg font-bold sm:h-28 sm:text-2xl" aria-pressed={creditMode === 'full'} variant={creditMode === 'full' ? 'default' : 'outline'} onClick={() => setCreditMode('full')}>Full credit</Button>
+                  <Button type="button" className="h-20 text-lg font-bold sm:h-28 sm:text-2xl" aria-pressed={creditMode === 'partial'} variant={creditMode === 'partial' ? 'default' : 'outline'} onClick={() => setCreditMode('partial')}>Part credit</Button>
+                </div>
+                {creditMode === 'partial' && <div className="grid grid-cols-2 gap-2">
+                  <Label className="space-y-2 text-base">Credit portion<Input className="h-14 text-lg" type="number" min="0.01" max={Math.max(0, cartTotal - 0.01)} step="0.01" value={creditPortion} onChange={event => setCreditPortion(event.target.value)} /></Label>
+                  <Label className="space-y-2 text-base">Pay remainder by<Select value={creditRemainderMethod} onValueChange={(method: typeof creditRemainderMethod) => setCreditRemainderMethod(method)}>
+                    <SelectTrigger className="h-14 text-lg"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="seylan">Seylan</SelectItem><SelectItem value="dfcc">DFCC</SelectItem></SelectContent>
+                  </Select></Label>
+                  {creditRemainder !== null && <p className="col-span-2 text-sm font-medium">Collect Rs{formatMoney(creditRemainder)} by {creditRemainderMethod.toUpperCase()}.</p>}
+                </div>}
+              </div>
+              <Button
+                className="h-16 w-full text-xl font-bold sm:h-20 sm:text-2xl"
+                disabled={charging || !creditCustomerId || (creditMode === 'partial' && !validCreditPart)}
+                onClick={() => {
+                  setCheckoutDetailsOpen(false);
+                  void handleCompleteSale();
+                }}
+              >
+                Confirm Credit Sale
+              </Button>
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3" role="group" aria-label="Card terminal">
+                {(['seylan', 'dfcc'] as const).map((terminal) => {
+                  const selected = selectedCardTerminal === terminal;
+                  return (
+                    <Button
+                      key={terminal}
+                      type="button"
+                      variant={selected ? 'default' : 'outline'}
+                      aria-pressed={selected}
+                      className="h-28 text-2xl font-bold sm:h-36 sm:text-3xl"
+                      disabled={charging}
+                      onClick={() => setSelectedCardTerminal(terminal)}
+                    >
+                      {terminal === 'seylan' ? 'Seylan' : 'DFCC'}
+                    </Button>
+                  );
+                })}
+              </div>
+              <Button
+                type="button"
+                className="h-16 w-full text-xl font-bold sm:h-20 sm:text-2xl"
+                disabled={charging || !selectedCardTerminal}
+                onClick={() => {
+                  if (!selectedCardTerminal) return;
+                  setCheckoutDetailsOpen(false);
+                  setSelectedCardTerminal(null);
+                  void handleCompleteSale({ cardTerminal: selectedCardTerminal });
+                }}
+              >
+                Complete Sale
+              </Button>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

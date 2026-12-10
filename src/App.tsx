@@ -100,7 +100,7 @@ const router = createBrowserRouter([
   },
   {
     path: "/pos",
-    element: <ProtectedRoute allowedRoles={['staff', 'admin', 'super_admin']}><CashierSessionGate><POSPage /></CashierSessionGate></ProtectedRoute>,
+    element: <ProtectedRoute allowedRoles={['staff', 'admin', 'super_admin']}><CashierSessionGate>{(cashDrawerAction) => <POSPage cashDrawerAction={cashDrawerAction} />}</CashierSessionGate></ProtectedRoute>,
   },
   {
     path: "/manager",

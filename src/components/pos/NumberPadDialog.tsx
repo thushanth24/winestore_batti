@@ -17,7 +17,7 @@ interface NumberPadDialogProps {
   /** Current value (as a string) to seed the pad with when it opens. */
   initialValue: string;
   /** Called with the entered value when the user presses Enter. */
-  onConfirm: (value: string) => void;
+  onConfirm?: (value: string) => void;
   /**
    * When provided, the confirm button submits the sale directly (saving a click):
    * the pad calls onConfirm then onSubmit with the entered value and closes.
@@ -96,7 +96,7 @@ export function NumberPadDialog({
   const clear = () => setDraft('');
 
   const confirm = () => {
-    onConfirm(draft);
+    onConfirm?.(draft);
     onSubmit?.(draft);
     onOpenChange(false);
   };
@@ -104,7 +104,7 @@ export function NumberPadDialog({
   const amount = integerOnly ? parseInt(draft, 10) || 0 : parseFloat(draft) || 0;
   const changeDue = total !== undefined ? amount - total : undefined;
   // When the button submits the sale, block it on insufficient cash.
-  const canConfirm = !onSubmit || draft === '' || total === undefined || amount >= total;
+  const canConfirm = !onSubmit || total === undefined || amount >= total;
 
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 

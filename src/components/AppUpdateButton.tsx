@@ -53,7 +53,7 @@ export function AppUpdateButton({ hasUnsavedWork = false, className }: AppUpdate
         ? 'Up to date'
         : state === 'error'
           ? 'Try update again'
-          : 'Update App';
+          : 'Update';
 
   return (
     <Button
