@@ -48,7 +48,7 @@ interface NavigationItem {
 
 const navigationGroups: { label: string; items: string[] }[] = [
   { label: 'Products & Stock', items: ['/dashboard/products', '/dashboard/categories', '/dashboard/stock-update', '/dashboard/stock-overview', '/dashboard/damages', '/dashboard/price-import'] },
-  { label: 'Finance & Reports', items: ['/dashboard/payroll', '/dashboard/day-closing', '/dashboard/reports', '/dashboard/other-income', '/dashboard/other-expenses', '/dashboard/damage-reports', '/dashboard/cashier-sessions', '/dashboard/transaction-corrections'] },
+  { label: 'Finance & Reports', items: ['/dashboard/tax', '/dashboard/payroll', '/dashboard/day-closing', '/dashboard/reports', '/dashboard/other-income', '/dashboard/other-expenses', '/dashboard/damage-reports', '/dashboard/cashier-sessions', '/dashboard/transaction-corrections'] },
   { label: 'Administration', items: ['/dashboard/staff-attendance', '/dashboard/device-health', '/dashboard/settings', '/dashboard/users', '/dashboard/audit-logs'] },
 ];
 
@@ -69,6 +69,7 @@ const navigationItems: NavigationItem[] = [
   { icon: Activity, label: 'Device Health', href: '/dashboard/device-health' },
   { icon: Users, label: 'Customers & Credit', href: '/dashboard/customers-credit', roles: ['manager'] },
   { icon: CalendarClock, label: 'Staff Attendance', href: '/dashboard/staff-attendance', roles: ['manager', 'admin', 'super_admin'] },
+  { icon: FileSpreadsheet, label: 'VAT & SSCL', href: '/dashboard/tax' },
   { icon: Receipt, label: 'Payroll', href: '/dashboard/payroll', roles: ['manager', 'admin', 'super_admin'] },
   { icon: FileSpreadsheet, label: 'Day Closing', href: '/dashboard/day-closing', roles: ['manager', 'admin', 'super_admin'] },
   { icon: Wallet, label: 'Cashier Sessions', href: '/dashboard/cashier-sessions', roles: ['manager','admin','super_admin'] },

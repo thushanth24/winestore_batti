@@ -58,6 +58,7 @@ export function MoreOptionsSheet({ isOpen, onClose }: MoreOptionsSheetProps) {
   ];
 
   const adminItems = [
+    { icon: BarChart3, label: 'VAT & SSCL', href: '/dashboard/tax' },
     { icon: Receipt, label: 'Payroll', href: '/dashboard/payroll' },
     { icon: BarChart3, label: 'Day Closing', href: '/dashboard/day-closing' },
     { icon: CalendarClock, label: 'Staff Attendance', href: '/dashboard/staff-attendance' },
