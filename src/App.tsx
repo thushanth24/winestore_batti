@@ -38,6 +38,7 @@ const PriceImportPage = lazy(() => import("@/pages/admin/PriceImportPage"));
 const BottlesPage = lazy(() => import("@/pages/BottlesPage"));
 const DeviceHealthPage = lazy(() => import("@/pages/admin/DeviceHealthPage"));
 const CustomersCreditPage = lazy(() => import("@/pages/management/CustomersCreditPage"));
+const PayrollPage = lazy(() => import("@/pages/management/PayrollPage"));
 const DayClosingPage = lazy(() => import("@/pages/management/DayClosingPage"));
 const StaffAttendancePage = lazy(() => import("@/pages/management/StaffAttendancePage"));
 const CashierSessionsPage = lazy(() => import("@/pages/management/CashierSessionsPage"));
@@ -162,6 +163,10 @@ const router = createBrowserRouter([
   {
     path: "/dashboard/customers-credit",
     element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><CustomersCreditPage /></DashboardLayoutWrapper></ProtectedRoute>,
+  },
+  {
+    path: "/dashboard/payroll",
+    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><PayrollPage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/day-closing",
