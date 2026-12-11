@@ -4,6 +4,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { DailyCashWorksheet } from '@/components/manager/DailyCashWorksheet';
+import { cashDenominations as denominations, cashWorksheetRows } from '@/lib/dailyCashWorksheet';
+import { ManagerCashLedger } from '@/components/manager/ManagerCashLedger';
 import { supabase } from '@/integrations/supabase/client';
 
 type Drawer = {
@@ -35,6 +38,7 @@ type Report = {
   next_day_pay_in: number | null;
   counters: { counter: string; cash: number; card: number }[];
   drawers: Drawer[];
+  drawer_pay_ins?: Record<string, { coins: number; notes: number; total: number }> | null;
 };
 
 const timeZone = 'Asia/Colombo';
@@ -46,7 +50,6 @@ const time = (value: string) => new Intl.DateTimeFormat('en-LK', {
 }).format(new Date(value));
 const cash = (value: number | null | undefined) => value == null
   ? 'Unrecorded' : 'Rs ' + value.toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const denominations = ['5000', '2000', '1000', '500', '100', '50', '20', '10', '5', '2', '1', '0.50', '0.25', '0.10', '0.05', '0.02', '0.01'];
 const paymentLabels: Record<string, string> = { cash: 'Cash', seylan: 'Seylan card', dfcc: 'DFCC card', credit: 'Credit sales (net)' };
 
 function totalsFor(report: Report): [string, number | null][] {
@@ -185,6 +188,31 @@ export default function DayClosingPage() {
     });
   }
 
+  function downloadCashExcel(current: Report) {
+    void run(async () => {
+      const xlsx = await import('xlsx');
+      const sheet = cashWorksheetRows(current.drawers);
+      const rows = [
+        ['Daily cash', current.date],
+        ['Denomination', ...current.drawers.map(drawer => drawer.counter + ' · ' + drawer.cashier), 'Total count', 'Amount'],
+        ...sheet.denominations.map(row => [row.value, ...row.quantities, sheet.total === null ? null : row.quantity, sheet.total === null ? null : row.amount]),
+        [],
+        ...totalsFor(current),
+        ['Total coins', sheet.coins], [sheet.complete ? 'Total counted' : 'Counted so far', sheet.total],
+        ['Should be', sheet.expected], ['Excess / short', sheet.difference],
+        ...current.drawers.flatMap(drawer => {
+          const payIn = current.drawer_pay_ins?.[drawer.id];
+          return payIn ? [[drawer.counter + ' · ' + drawer.cashier + ' pay-in', payIn.total]] : [];
+        }),
+      ];
+      const workbook = xlsx.utils.book_new();
+      const worksheet = xlsx.utils.aoa_to_sheet(rows);
+      worksheet['!cols'] = [{ wch: 27 }, ...Array.from({ length: current.drawers.length + 2 }, () => ({ wch: 23 }))];
+      xlsx.utils.book_append_sheet(workbook, worksheet, 'CASH DAILY');
+      xlsx.writeFile(workbook, 'daily-cash-' + current.date + '.xlsx');
+    });
+  }
+
   const countTotal = Object.entries(counts).reduce((total, [value, count]) => total + Number(value) * Number(count), 0);
   const visible = !loading && !error && report?.date === date ? report : null;
 
@@ -207,6 +235,7 @@ export default function DayClosingPage() {
                 setDate(event.target.value);
               }} />
           </Label>
+          <Button variant="outline" onClick={() => visible && downloadCashExcel(visible)} disabled={!visible || busy}>Download cash Excel</Button>
           <Button variant="outline" onClick={downloadReport} disabled={!visible || busy}>Download PDF</Button>
           {visible && !visible.closed_at && <Button disabled={busy} onClick={() => {
             setActionError('');
@@ -289,6 +318,15 @@ export default function DayClosingPage() {
               </ul> : <p className="text-sm text-muted-foreground">No drawer sessions for this date.</p>}
             </CardContent>
           </Card>
+          <DailyCashWorksheet key={visible.date + JSON.stringify(visible.drawer_pay_ins)} drawers={visible.drawers}
+            payIns={visible.drawer_pay_ins} closed={!!visible.closed_at} busy={busy} onSave={amounts => {
+              void run(async () => {
+                const { error: failure } = await supabase.rpc('save_counted_day_cash', { p_date: date, p_notes: amounts });
+                if (failure) throw failure;
+                setReload(value => value + 1);
+              });
+            }} />
+          <ManagerCashLedger key={visible.date} today={today()} businessDate={visible.date} />
         </>
       )}
       <Dialog open={!!drawer} onOpenChange={open => { if (!open && !busy) { setDrawer(null); setActionError(''); } }}>
