@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { usePagination } from '@/hooks/usePagination';
 import { PaginationControls } from '@/components/ui/PaginationControls';
 import { generateCategoryStockPDF, downloadPDF, exportToExcel } from '@/lib/categoryPdfUtils';
+import { ItemMovementReport } from '@/components/manager/ItemMovementReport';
 import { InventoryMovementHistory } from '@/components/manager/InventoryMovementHistory';
 
 interface Category {
@@ -418,6 +419,7 @@ export default function StockOverviewPage() {
           <TabsTrigger value="stock">Stock</TabsTrigger>
           <TabsTrigger value="summary">Summary</TabsTrigger>
           <TabsTrigger value="movements">Movements</TabsTrigger>
+          <TabsTrigger value="movement-report">Movement report</TabsTrigger>
           <TabsTrigger value="updates">Recent updates</TabsTrigger>
         </TabsList>
       )}
@@ -561,6 +563,9 @@ export default function StockOverviewPage() {
           </CardContent>
         </Card>
 
+        </DashboardTabPanel>
+        <DashboardTabPanel compact={compact} value="movement-report">
+          <ItemMovementReport />
         </DashboardTabPanel>
         <DashboardTabPanel compact={compact} value="movements">
           <InventoryMovementHistory pageSize={compact ? historyPageSize : undefined} />
