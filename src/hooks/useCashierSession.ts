@@ -9,6 +9,7 @@ export interface CashierSession {
   status: 'active' | 'closed' | 'pending_reconciliation';
   opening_cash: number;
   opened_at: string;
+  business_date: string;
   expected_cash: number | null;
   actual_cash: number | null;
   cash_difference: number | null;
@@ -38,17 +39,23 @@ export function useCashierSession(userId?: string) {
     else localStorage.removeItem(cacheKey(userId));
   }, [userId]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (showLoading = true) => {
     if (!userId) { setLoading(false); return; }
     if (!navigator.onLine) { setLoading(false); return; }
-    setLoading(true); setError(null);
+    if (showLoading) setLoading(true);
+    setError(null);
     const { data, error: requestError } = await supabase.rpc('get_active_cashier_session', { p_terminal_id: terminalId });
     if (requestError) setError(requestError.message);
     else save((Array.isArray(data) ? data[0] : data) as CashierSession || null);
     setLoading(false);
   }, [save, terminalId, userId]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    const reconnect = () => { void refresh(false); };
+    window.addEventListener('online', reconnect);
+    return () => window.removeEventListener('online', reconnect);
+  }, [refresh]);
 
   const open = async (openingCash: number) => {
     const { data, error: requestError } = await supabase.rpc('open_cashier_session', {

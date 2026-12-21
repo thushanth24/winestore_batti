@@ -7,14 +7,14 @@ import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { WalletCards } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { listPOSOperations } from '@/lib/offlinePos';
+import { listPOSOperations, withPOSQueueLock } from '@/lib/offlinePos';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 const message = (error: unknown) => error instanceof Error ? error.message : String((error as { message?: string })?.message || error);
 
-export function CashierSessionGate({ children }: { children: (cashDrawerAction?: React.ReactNode) => React.ReactNode }) {
+export function CashierSessionGate({ children }: { children: (cashDrawerAction: (disabled: boolean) => React.ReactNode) => React.ReactNode }) {
   const { profile, signOut } = useAuth();
-  const drawer = useCashierSession(profile?.role === 'staff' ? profile.id : undefined);
+  const drawer = useCashierSession(profile?.id);
   const [opening, setOpening] = useState('');
   const [dialog, setDialog] = useState(false);
   const [action, setAction] = useState<'cash_in' | 'cash_out' | 'credit_payment' | 'close'>('cash_in');
@@ -30,7 +30,6 @@ export function CashierSessionGate({ children }: { children: (cashDrawerAction?:
   const submitting = useRef(false);
   useEffect(()=>{if(dialog&&navigator.onLine)void supabase.from('credit_customers').select('id,name,outstanding_balance').eq('is_active',true).gt('outstanding_balance',0).order('name').then(({data})=>setCustomers((data||[]) as Array<{id:string;name:string;outstanding_balance:number}>));},[dialog]);
 
-  if (profile?.role !== 'staff') return <>{children()}</>;
   if (drawer.loading) return <div className="grid min-h-screen place-items-center bg-slate-950 text-white">Loading Cashier session…</div>;
   if (!drawer.session) return <div className="grid min-h-screen place-items-center bg-slate-950 p-6 text-white">
     <form className="w-full max-w-sm space-y-5 rounded-2xl bg-slate-900 p-6 shadow-xl" onSubmit={async event => {
@@ -64,12 +63,14 @@ export function CashierSessionGate({ children }: { children: (cashDrawerAction?:
     setBusy(true); setError(null);
     try {
       if (action === 'close') {
-        const pending = await listPOSOperations();
-        if (pending.some(operation => operation.cashierId === profile.id &&
-          (!operation.cashierSessionId || operation.cashierSessionId === drawer.session?.id))) {
-          throw new Error('Resolve the transactions waiting to sync before closing this drawer.');
-        }
-        await drawer.close(Number(amount));
+        await withPOSQueueLock(async () => {
+          const pending = await listPOSOperations();
+          if (pending.some(operation => operation.cashierId === profile?.id &&
+            (!operation.cashierSessionId || operation.cashierSessionId === drawer.session?.id))) {
+            throw new Error('Resolve the transactions waiting to sync before closing this drawer.');
+          }
+          await drawer.close(Number(amount));
+        });
       }
       else if (action === 'credit_payment') {
         if (!navigator.onLine) throw new Error('Reconnect to record a credit payment.');
@@ -84,7 +85,7 @@ export function CashierSessionGate({ children }: { children: (cashDrawerAction?:
     } catch (err) { setError(message(err)); } finally { submitting.current = false; setBusy(false); }
   };
   return <>
-    {children(
+    {children(disabled => (
       <>
         <Button type="button" variant="outline" className="h-11 gap-2" onClick={() => {
           if (action === 'close') {
@@ -96,17 +97,20 @@ export function CashierSessionGate({ children }: { children: (cashDrawerAction?:
           <WalletCards className="h-4 w-4" />
           Cash Drawer
         </Button>
-        <Button type="button" variant="outline" className="h-11" onClick={() => {
+        <Button type="button" variant="outline" className="h-11" disabled={disabled}
+          title={disabled ? 'Complete, hold, or clear the current bill before closing.' : undefined} onClick={() => {
           setDialog(true);
           selectAction('close');
         }}>
           Close Drawer
         </Button>
-      </>,
-    )}
+      </>
+    ))}
     <Dialog open={dialog} onOpenChange={open => { if (!busy) setDialog(open); }}><DialogContent>
-      <DialogHeader><DialogTitle>Cash Drawer</DialogTitle><DialogDescription>Record cash movements or credit payments, or count and close your drawer.</DialogDescription></DialogHeader>
-      <div className="grid grid-cols-2 gap-2">{(['cash_in','cash_out','credit_payment','close'] as const).map(value => <Button key={value} variant={action===value?'default':'outline'} disabled={busy} onClick={() => selectAction(value)}>{value==='cash_in'?'Cash In':value==='cash_out'?'Cash Out':value==='credit_payment'?'Credit Payment':'Close'}</Button>)}</div>
+      <DialogHeader><DialogTitle>Cash Drawer</DialogTitle><DialogDescription>{drawer.session.business_date && <>Business date {drawer.session.business_date}. </>}Record cash movements or credit payments, or count and close your drawer.</DialogDescription></DialogHeader>
+      {action !== 'close' && <div className="grid grid-cols-2 gap-2">
+        {(['cash_in','cash_out','credit_payment'] as const).map(value => <Button key={value} variant={action===value?'default':'outline'} disabled={busy} onClick={() => selectAction(value)}>{value==='cash_in'?'Cash In':value==='cash_out'?'Cash Out':'Credit Payment'}</Button>)}
+      </div>}
       {action==='close' && expected!==null && <div className="rounded-lg bg-slate-100 p-3 text-sm">Expected drawer cash: <strong>Rs {expected.toFixed(2)}</strong></div>}
       <div className="space-y-2"><Label htmlFor="cash-drawer-amount">{action==='close'?'Actual counted cash':'Amount'}</Label><Input id="cash-drawer-amount" type="number" min="0" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} /></div>
       {action==='credit_payment'&&<div className="space-y-2"><Label>Customer</Label><Select value={customerId} onValueChange={setCustomerId}><SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger><SelectContent>{customers.map(customer=><SelectItem key={customer.id} value={customer.id}>{customer.name} · Rs {Number(customer.outstanding_balance).toFixed(2)}</SelectItem>)}</SelectContent></Select></div>}

@@ -16,7 +16,7 @@ import {
   POS_QUEUE_CHANGED_EVENT,
   POS_HELD_COMMAND_APPLIED_EVENT,
   createOfflineOperation,
-  enqueuePOSOperation,
+  submitPOSOperation,
   getPOSCache,
   getPOSQueueStatus,
   getQueuedStockDeltas,
@@ -191,7 +191,7 @@ function CartLineRow({
   );
 }
 
-export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React.ReactNode }) {
+export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disabled: boolean) => React.ReactNode }) {
   const { profile, signOut } = useAuth();
   const { toast } = useToast();
 
@@ -368,7 +368,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
     };
   }, []);
 
-  const fetchProducts = async () => {
+  const fetchProducts = async (refreshDraft = false) => {
     try {
       const products: Product[] = [];
       const baseFields = 'id, name, sku, barcode, image_url, price, current_stock, category_id, categories(name)';
@@ -396,6 +396,14 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
         current_stock: product.current_stock + (queuedStockDeltas.get(product.id) || 0),
       }));
       setProducts(nextProducts);
+      if (refreshDraft) {
+        const productsById = new Map(nextProducts.map(product => [product.id, product]));
+        const refreshLines = (lines: typeof cart) => lines.map(line => ({
+          ...line, product: productsById.get(line.product.id) ?? line.product,
+        }));
+        setCart(refreshLines);
+        setReturnCart(refreshLines);
+      }
       setPOSCache('products', nextProducts).catch(console.error);
     } catch (error) {
       console.error('Error fetching products:', error);
@@ -888,7 +896,8 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
     selectedCreditCustomerId: string | null = null,
   ) => {
     if (!profile?.id) throw new Error('The cashier session is not available.');
-    const activeSession = profile.role === 'staff' ? getCachedCashierSession(profile.id) : null;
+    const activeSession = getCachedCashierSession(profile.id);
+    if (!activeSession) throw new Error('Open a cash drawer before completing a transaction.');
     const operation = createOfflineOperation({
       cashierId: profile.id,
       kind,
@@ -900,22 +909,20 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
       payments,
       creditCustomerId: selectedCreditCustomerId,
       terminalId: getDeviceId(),
-      cashierSessionId: activeSession?.id || null,
+      cashierSessionId: activeSession.id,
     });
 
-    // Queue first even while online. If the response is lost after the server
-    // commits, the UUID makes the retry harmless instead of duplicating cash.
-    await enqueuePOSOperation(operation);
+    const synced = await submitPOSOperation(operation);
     applyLocalStockMovement(kind, items, returnItems);
-    const queueStatus = await getPOSQueueStatus();
-    const remaining = queueStatus.total;
-    setQueuedCount(remaining);
-    setHeldCount(queueStatus.held);
+    const queueStatus = await getPOSQueueStatus().catch(() => null);
+    const remaining = queueStatus?.total ?? queuedCount + (synced ? 0 : 1);
+    if (queueStatus) {
+      setQueuedCount(remaining);
+      setHeldCount(queueStatus.held);
+    }
 
-    // Checkout is complete once IndexedDB has the operation. Never make the
-    // cashier wait for Supabase: navigator.onLine can be true on Wi-Fi with no
-    // actual internet, which otherwise turns a local sale into a long timeout.
-    if (navigator.onLine) {
+    if (synced) void fetchProducts();
+    if (!synced && navigator.onLine) {
       setSyncingQueue(true);
       void syncPOSOperations()
         .then(async (firstResult) => {
@@ -943,11 +950,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
         .finally(() => setSyncingQueue(false));
     }
 
-    return {
-      synced: false,
-      remaining,
-      error: null,
-    };
+    return { synced, remaining };
   };
 
   const handleCompleteSale = async ({
@@ -1011,12 +1014,12 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
         );
 
         toast({
-          title: isEvenBottleExchange ? 'Even exchange saved' : refundDue ? 'Refund request saved' : 'Sale saved on this POS',
-          description: isEvenBottleExchange
-            ? `No payment is due. The exchange will sync automatically. ${result.remaining} queued.`
-            : refundDue
-              ? `Rs${formatMoney(Math.abs(cartTotal))} refund saved. ${result.remaining} queued.`
-              : `Rs${formatMoney(cartTotal)} saved for automatic posting. ${result.remaining} queued.`,
+          title: result.synced
+            ? isEvenBottleExchange ? 'Exchange completed' : refundDue ? 'Refund recorded' : 'Sale completed'
+            : 'Bill awaiting sync',
+          description: result.synced
+            ? `Rs${formatMoney(Math.abs(cartTotal))}`
+            : `Saved on this register. ${result.remaining} queued.`,
           duration: 1200,
         });
         rememberSubmittedBill(settlement, selectedCustomerId);
@@ -1034,7 +1037,9 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
         return;
     } catch (error: unknown) {
       void recordDiagnosticError(error, { source: 'pos-credit-sale', queueCount: queuedCount }).catch(() => undefined);
-      toast({ title: 'Sale failed', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
+      const message = error instanceof Error ? error.message : String(error);
+      toast({ title: 'Sale failed', description: message, variant: 'destructive' });
+      if (navigator.onLine) void fetchProducts(message.includes('item price has changed'));
     } finally {
       setCharging(false);
     }
@@ -1109,7 +1114,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
       }}
     >
       {/* Header */}
-      <header className="flex items-center justify-between px-6 h-16 bg-slate-900 text-white shrink-0">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-slate-900 px-3 py-2 text-white sm:px-4">
         <div className="flex shrink-0 items-center gap-3">
           <ShoppingCart className="h-6 w-6 text-emerald-400" />
           <span className="text-lg font-bold tracking-tight">
@@ -1117,7 +1122,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
           </span>
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button type="button" variant="outline" className="ml-3 h-10 shrink-0 gap-2 border-white/25 bg-white/10 px-3 text-white hover:bg-white/20 hover:text-white" aria-label="Log out of POS">
+              <Button type="button" variant="outline" className="h-10 shrink-0 gap-2 border-white/25 bg-white/10 px-3 text-white hover:bg-white/20 hover:text-white" aria-label="Log out of POS">
                 <LogOut className="h-4 w-4" />
                 Log out
               </Button>
@@ -1138,38 +1143,38 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
             </AlertDialogContent>
           </AlertDialog>
         </div>
-        <div className="mx-6 flex items-center gap-16">
-          <div className="relative w-80">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-            <Input
-              ref={searchInputRef}
-              autoFocus
-              placeholder="Scan product barcode..."
-              value={searchTerm}
-              onChange={handleSearchChange}
-              onKeyDown={handleSearchKeyDown}
-              onBlur={refocusSearch}
-              className="pl-9 pr-11 h-10 bg-white text-base text-slate-900"
-            />
-            {searchTerm && (
-              <button
-                type="button"
-                title="Clear"
-                aria-label="Clear the scanned code"
-                // preventDefault keeps the input focused through the tap, so the
-                // next scan lands in it without waiting on refocusSearch.
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={clearSearch}
-                className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 active:bg-slate-200"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            )}
-          </div>
+        <div className="relative order-3 w-full min-w-0 sm:order-none sm:w-auto sm:flex-1 sm:basis-40 xl:max-w-80">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+          <Input
+            ref={searchInputRef}
+            autoFocus
+            placeholder="Scan product barcode..."
+            value={searchTerm}
+            onChange={handleSearchChange}
+            onKeyDown={handleSearchKeyDown}
+            onBlur={refocusSearch}
+            className="pl-9 pr-11 h-10 bg-white text-base text-slate-900"
+          />
+          {searchTerm && (
+            <button
+              type="button"
+              title="Clear"
+              aria-label="Clear the scanned code"
+              // preventDefault keeps the input focused through the tap, so the
+              // next scan lands in it without waiting on refocusSearch.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={clearSearch}
+              className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 active:bg-slate-200"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
+        </div>
+        <div className="order-4 flex w-full flex-wrap items-center gap-2 xl:order-none xl:w-auto">
           <Button
             type="button"
             variant="outline"
-            className={`h-10 min-w-[160px] shrink-0 gap-2 bg-white text-slate-900 ${bottleCredit > 0 ? 'border-blue-400 bg-blue-50 text-blue-800' : ''}`}
+            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 bg-white text-slate-900 ${bottleCredit > 0 ? 'border-blue-400 bg-blue-50 text-blue-800' : ''}`}
             onClick={() => setBottleDialogOpen(true)}
             disabled={bottlePrices.length === 0 || entryMode === 'damage'}
           >
@@ -1181,7 +1186,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
           <Button
             type="button"
             variant="outline"
-            className="h-10 min-w-[120px] shrink-0 gap-2 bg-white text-red-600 hover:bg-red-50 hover:text-red-700"
+            className="h-10 shrink-0 gap-2 px-2.5 sm:px-3 bg-white text-red-600 hover:bg-red-50 hover:text-red-700"
             onClick={clearCart}
             disabled={cart.length === 0 && returnCart.length === 0 && damageCart.length === 0 && bottleCredit === 0 && !lastSubmittedBill}
           >
@@ -1191,7 +1196,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
           <Button
             type="button"
             variant="outline"
-            className={`h-10 min-w-[140px] shrink-0 gap-2 ${entryMode === 'return' ? 'border-orange-400 bg-orange-100 text-orange-800' : 'bg-white text-orange-600 hover:bg-orange-50 hover:text-orange-700'}`}
+            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 ${entryMode === 'return' ? 'border-orange-400 bg-orange-100 text-orange-800' : 'bg-white text-orange-600 hover:bg-orange-50 hover:text-orange-700'}`}
             onClick={() => setEntryMode((mode) => mode === 'return' ? 'sale' : 'return')}
             disabled={entryMode === 'damage'}
           >
@@ -1201,7 +1206,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
           <Button
             type="button"
             variant="outline"
-            className={`h-10 min-w-[150px] shrink-0 gap-2 ${entryMode === 'damage' ? 'border-red-500 bg-red-600 text-white hover:bg-red-700 hover:text-white' : 'bg-white text-red-700 hover:bg-red-50 hover:text-red-800'}`}
+            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 ${entryMode === 'damage' ? 'border-red-500 bg-red-600 text-white hover:bg-red-700 hover:text-white' : 'bg-white text-red-700 hover:bg-red-50 hover:text-red-800'}`}
             onClick={() => {
               setLastSubmittedBill(null);
               setEntryMode((mode) => mode === 'damage' ? 'sale' : 'damage');
@@ -1211,7 +1216,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
             {entryMode === 'damage' ? 'Back to Sale' : 'Record Damage'}
           </Button>
         </div>
-        <div className="flex items-center gap-3 text-sm">
+        <div className="ml-auto flex min-w-0 items-center gap-2 text-sm">
           {(!isOnline || queuedCount > 0 || queueError) && (
             <button
               type="button"
@@ -1250,11 +1255,11 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
               </span>
             </button>
           )}
-          <div className="flex items-center gap-2 rounded-full bg-slate-800 py-1 pl-1 pr-3">
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
+          <div className="flex min-w-0 items-center gap-2 rounded-full bg-slate-800 p-1 sm:pr-3">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
               <UserRound className="h-4 w-4" />
             </div>
-            <span className="font-medium text-white">{profile?.full_name}</span>
+            <span className="hidden max-w-28 truncate font-medium text-white sm:inline" title={profile?.full_name}>{profile?.full_name}</span>
           </div>
           <AppUpdateButton
             hasUnsavedWork={cart.length > 0 || returnCart.length > 0 || damageCart.length > 0 || selectedBottles.length > 0}
@@ -1415,7 +1420,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" className="h-11" disabled={!hasBill || entryMode === 'damage' || charging || changingParkedBill} onClick={() => void changeParkedBill()}>Hold Bill</Button>
               <Button type="button" variant="outline" className="h-11" onClick={() => setParkedOpen(true)}>Held Bills ({parkedBills.length})</Button>
-              {cashDrawerAction}
+              {cashDrawerAction?.(hasDraft || charging)}
             </div>
           </div>
 
@@ -1669,7 +1674,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
                         variant={selected ? 'default' : 'outline'}
                         aria-pressed={selected}
                         aria-haspopup="dialog"
-                        disabled={charging || (method === 'split' && payableAmount < 0.02)}
+                        disabled={charging || (!isOnline && method !== 'cash') || (method === 'split' && payableAmount < 0.02)}
                         className="h-14 px-2 text-base font-semibold capitalize sm:text-lg"
                         onClick={() => {
                           setSaleType(method === 'credit' ? 'credit' : 'cash');

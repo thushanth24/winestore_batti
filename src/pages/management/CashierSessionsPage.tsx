@@ -14,7 +14,7 @@ import { PaginationControls } from '@/components/ui/PaginationControls';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DashboardTabPanel } from '@/components/layout/DashboardTabPanel';
 
-interface SessionRow { id:string; cashier_id:string; terminal_id:string; status:string; opening_cash:number; opened_at:string; closed_at:string|null; expected_cash:number|null; actual_cash:number|null; cash_difference:number|null; reconciliation_note:string|null }
+interface SessionRow { id:string; cashier_id:string; terminal_id:string; status:string; business_date:string; opening_cash:number; opened_at:string; closed_at:string|null; expected_cash:number|null; actual_cash:number|null; cash_difference:number|null; reconciliation_note:string|null }
 interface TerminalRow { id:string; label:string|null; last_seen_at:string; last_user_id:string|null }
 
 export default function CashierSessionsPage() {
@@ -22,20 +22,43 @@ export default function CashierSessionsPage() {
   const [terminals,setTerminals]=useState<TerminalRow[]>([]);
   const [target,setTarget]=useState<SessionRow|null>(null); const [actual,setActual]=useState(''); const [note,setNote]=useState('');
   const { toast }=useToast();
+  const [reconciling, setReconciling] = useState(false);
   const { compact, pageSize } = useDashboardPageSize(12, 330, 85);
   const sessionPage = usePagination({ data: sessions, itemsPerPage: pageSize });
   const terminalPage = usePagination({ data: terminals, itemsPerPage: Math.min(6, pageSize) });
   const load=async()=>{
-    const {data,error}=await supabase.from('cashier_sessions').select('*').order('opened_at',{ascending:false}).limit(200);
+    const [open, closed, terminalResult] = await Promise.all([
+      supabase.from('cashier_sessions').select('*').neq('status', 'closed').order('opened_at'),
+      supabase.from('cashier_sessions').select('*').eq('status', 'closed').order('opened_at', { ascending: false }).limit(200),
+      supabase.from('pos_terminals').select('id,label,last_seen_at,last_user_id').order('last_seen_at',{ascending:false}),
+    ]);
+    const error = open.error ?? closed.error;
     if(error){toast({title:'Could not load sessions',description:error.message,variant:'destructive'});return;}
-    const rows=(data||[]) as SessionRow[]; setSessions(rows);
-    const terminalResult=await supabase.from('pos_terminals').select('id,label,last_seen_at,last_user_id').order('last_seen_at',{ascending:false});
+    const rows = [...(open.data || []), ...(closed.data || [])] as SessionRow[];
+    setSessions(rows);
     if(!terminalResult.error)setTerminals((terminalResult.data||[]) as TerminalRow[]);
     const ids=[...new Set(rows.map(row=>row.cashier_id))];
     if(ids.length){const result=await supabase.from('profiles').select('id,full_name').in('id',ids);setNames(Object.fromEntries((result.data||[]).map(p=>[p.id,p.full_name])));}
   };
   useEffect(()=>{void load();},[]);
-  const reconcile=async()=>{if(!target)return;const {error}=await supabase.rpc('reconcile_cashier_session',{p_session_id:target.id,p_actual_cash:Number(actual),p_note:note});if(error){toast({title:'Reconciliation failed',description:error.message,variant:'destructive'});return;}toast({title:'Session reconciled'});setTarget(null);setActual('');setNote('');void load();};
+  const reconcile = async () => {
+    if (!target || reconciling) return;
+    setReconciling(true);
+    try {
+      const { error } = await supabase.rpc('reconcile_cashier_session', {
+        p_session_id: target.id, p_actual_cash: Number(actual), p_note: note,
+      });
+      if (error) {
+        toast({ title: 'Reconciliation failed', description: error.message, variant: 'destructive' });
+        return;
+      }
+      toast({ title: 'Session reconciled' });
+      setTarget(null);
+      await load();
+    } finally {
+      setReconciling(false);
+    }
+  };
   return <Tabs defaultValue="sessions" className={compact ? "space-y-3" : "space-y-6"}><div><h1 className="text-3xl font-bold">Cashier Sessions</h1><p className="text-muted-foreground">Drawer reconciliation and multi-terminal activity</p></div>
     {compact && (
       <TabsList>
@@ -50,12 +73,12 @@ export default function CashierSessionsPage() {
       )}
     </DashboardTabPanel>
     <DashboardTabPanel compact={compact} value="sessions">
-    <Card><CardHeader><CardTitle>Recent sessions</CardTitle></CardHeader><CardContent><Table><TableHeader><TableRow><TableHead>Cashier</TableHead><TableHead>Terminal</TableHead><TableHead>Opened</TableHead><TableHead>Status</TableHead><TableHead>Expected</TableHead><TableHead>Actual</TableHead><TableHead>Difference</TableHead><TableHead /></TableRow></TableHeader><TableBody>{(compact ? sessionPage.currentData : sessions).map(row=><TableRow key={row.id}><TableCell>{names[row.cashier_id]||row.cashier_id}</TableCell><TableCell className="font-mono text-xs">{row.terminal_id.slice(0,8)}</TableCell><TableCell>{new Date(row.opened_at).toLocaleString()}</TableCell><TableCell>{row.status.replace('_',' ')}</TableCell><TableCell>{row.expected_cash==null?'—':`Rs ${Number(row.expected_cash).toFixed(2)}`}</TableCell><TableCell>{row.actual_cash==null?'—':`Rs ${Number(row.actual_cash).toFixed(2)}`}</TableCell><TableCell>{row.cash_difference==null?'—':`Rs ${Number(row.cash_difference).toFixed(2)}`}</TableCell><TableCell>{row.status==='pending_reconciliation'&&<Button size="sm" onClick={()=>setTarget(row)}>Reconcile</Button>}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>
+    <Card><CardHeader><CardTitle>Recent sessions</CardTitle></CardHeader><CardContent><Table><TableHeader><TableRow><TableHead>Cashier</TableHead><TableHead>Terminal</TableHead><TableHead>Business date</TableHead><TableHead>Opened</TableHead><TableHead>Status</TableHead><TableHead>Expected</TableHead><TableHead>Actual</TableHead><TableHead>Difference</TableHead><TableHead /></TableRow></TableHeader><TableBody>{(compact ? sessionPage.currentData : sessions).map(row=><TableRow key={row.id}><TableCell>{names[row.cashier_id]||row.cashier_id}</TableCell><TableCell className="font-mono text-xs">{row.terminal_id.slice(0,8)}</TableCell><TableCell>{row.business_date}</TableCell><TableCell>{new Date(row.opened_at).toLocaleString()}</TableCell><TableCell>{row.status.replace('_',' ')}</TableCell><TableCell>{row.expected_cash==null?'—':`Rs ${Number(row.expected_cash).toFixed(2)}`}</TableCell><TableCell>{row.actual_cash==null?'—':`Rs ${Number(row.actual_cash).toFixed(2)}`}</TableCell><TableCell>{row.cash_difference==null?'—':`Rs ${Number(row.cash_difference).toFixed(2)}`}</TableCell><TableCell>{row.status!=='closed'&&<Button size="sm" onClick={()=>{setActual('');setNote('');setTarget(row);}}>Reconcile</Button>}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>
       {compact && (
         <PaginationControls compact currentPage={sessionPage.currentPage} totalPages={sessionPage.totalPages} onPageChange={sessionPage.goToPage} canGoNext={sessionPage.canGoNext} canGoPrevious={sessionPage.canGoPrevious} />
       )}
     </DashboardTabPanel>
-    <Dialog open={Boolean(target)} onOpenChange={open=>!open&&setTarget(null)}><DialogContent><DialogHeader><DialogTitle>Reconcile interrupted drawer</DialogTitle></DialogHeader><p className="text-sm">Expected: <strong>{target?.expected_cash == null ? 'Unrecorded' : `Rs ${Number(target.expected_cash).toFixed(2)}`}</strong></p><div className="space-y-2"><Label>Actual counted cash</Label><Input type="number" min="0" step="0.01" value={actual} onChange={e=>setActual(e.target.value)} /></div><div className="space-y-2"><Label>Reconciliation note</Label><Input value={note} onChange={e=>setNote(e.target.value)} /></div><Button disabled={!actual||!note.trim()} onClick={()=>void reconcile()}>Complete reconciliation</Button></DialogContent></Dialog>
+    <Dialog open={Boolean(target)} onOpenChange={open=>{if(!open && !reconciling)setTarget(null);}}><DialogContent><DialogHeader><DialogTitle>Reconcile drawer</DialogTitle></DialogHeader><p className="text-sm">Expected: <strong>{target?.expected_cash == null ? 'Unrecorded' : `Rs ${Number(target.expected_cash).toFixed(2)}`}</strong></p>{target?.status==='active'&&<p className="text-sm">This closes the active drawer. Check for unsynced bills on the register and count the physical cash before confirming.</p>}<div className="space-y-2"><Label>Actual counted cash</Label><Input type="number" min="0" step="0.01" value={actual} onChange={e=>setActual(e.target.value)} /></div><div className="space-y-2"><Label>Reconciliation note</Label><Input value={note} onChange={e=>setNote(e.target.value)} /></div><Button disabled={reconciling||!actual||Number(actual)<0||!note.trim()} onClick={()=>void reconcile()}>Complete reconciliation</Button></DialogContent></Dialog>
   </Tabs>;
 }
 

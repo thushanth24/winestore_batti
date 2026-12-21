@@ -1,4 +1,4 @@
-// Matches the four-digit PIN contract deployed to the current database.
-export const PIN_LENGTH = 4;
-export const PIN_PATTERN = `\\d{${PIN_LENGTH}}`;
+// The server validates the PIN length for its deployed configuration.
+export const PIN_MAX_LENGTH = 6;
+export const PIN_PATTERN = '(?:[0-9]{4}|[0-9]{6})';
 export const isValidPin = (value: string) => new RegExp(`^${PIN_PATTERN}$`).test(value);

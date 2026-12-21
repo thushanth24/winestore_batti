@@ -20,7 +20,20 @@ interface TransactionRow {
   total: number;
   payment_method: string | null;
   correction_state: string;
+  cashier_session_id: string | null;
+  sale_transaction_payments: { method: string; amount: number }[];
 }
+
+interface ActiveDrawer {
+  id: string;
+  terminal_id: string;
+  business_date: string;
+  cashier: { full_name: string } | null;
+  terminal: { label: string | null } | null;
+}
+
+const hasCash = (row: TransactionRow | null) =>
+  row?.sale_transaction_payments.some(payment => payment.method === 'cash' && Number(payment.amount) !== 0) ?? false;
 
 export default function TransactionCorrectionsPage() {
   const [rows, setRows] = useState<TransactionRow[]>([]);
@@ -28,6 +41,8 @@ export default function TransactionCorrectionsPage() {
   const [reason, setReason] = useState('');
   const [correctionType, setCorrectionType] = useState<'reversal' | 'correction'>('reversal');
   const [replacementId, setReplacementId] = useState('');
+  const [drawers, setDrawers] = useState<ActiveDrawer[]>([]);
+  const [drawerId, setDrawerId] = useState('');
   const [posting, setPosting] = useState(false);
   const submitting = useRef(false);
   const { toast } = useToast();
@@ -36,19 +51,29 @@ export default function TransactionCorrectionsPage() {
     usePagination({ data: rows, itemsPerPage: pageSize });
 
   const load = useCallback(async () => {
-    const { data, error } = await supabase
-      .from('sale_transactions')
-      .select('id,sale_date,kind,total,payment_method,correction_state')
-      .eq('status', 'completed')
-      .not('kind', 'in', '(reversal,damage)')
-      .order('created_at', { ascending: false })
-      .limit(200);
+    const [{ data, error }, activeDrawers] = await Promise.all([
+      supabase.from('sale_transactions')
+        .select('id,sale_date,kind,total,payment_method,correction_state,cashier_session_id,sale_transaction_payments(method,amount)')
+        .eq('status', 'completed')
+        .not('kind', 'in', '(reversal,damage)')
+        .order('created_at', { ascending: false })
+        .limit(200),
+      supabase.from('cashier_sessions')
+        .select('id,terminal_id,business_date,cashier:profiles!cashier_sessions_cashier_id_fkey(full_name),terminal:pos_terminals(label)')
+        .eq('status', 'active')
+        .order('opened_at')
+        .overrideTypes<ActiveDrawer[], { merge: false }>(),
+    ]);
 
     if (error) {
       toast({ title: 'Could not load transactions', description: error.message, variant: 'destructive' });
       return;
     }
     setRows((data || []) as TransactionRow[]);
+    setDrawers(activeDrawers.data || []);
+    if (activeDrawers.error) {
+      toast({ title: 'Could not load open drawers', description: activeDrawers.error.message, variant: 'destructive' });
+    }
   }, [toast]);
 
   useEffect(() => {
@@ -60,6 +85,7 @@ export default function TransactionCorrectionsPage() {
     setReason('');
     setReplacementId('');
     setCorrectionType('reversal');
+    setDrawerId(drawers.find(drawer => drawer.id === transaction?.cashier_session_id)?.id ?? '');
   }
 
   const correct = async () => {
@@ -72,6 +98,7 @@ export default function TransactionCorrectionsPage() {
         p_reason: reason.trim(),
         p_correction_type: correctionType,
         p_replacement_transaction_id: correctionType === 'correction' ? replacementId.trim() : null,
+        p_cashier_session_id: hasCash(target) ? drawerId : null,
       });
       if (error) throw error;
 
@@ -136,8 +163,20 @@ export default function TransactionCorrectionsPage() {
             </Select>
           </div>
           {correctionType === 'correction' && <div className="space-y-2"><Label htmlFor="correction-replacement">Completed replacement transaction ID</Label><Input id="correction-replacement" disabled={posting} value={replacementId} onChange={event => setReplacementId(event.target.value)} /></div>}
+          {hasCash(target) && <div className="space-y-2">
+            <Label htmlFor="correction-drawer">Drawer handling the cash reversal</Label>
+            <Select value={drawerId} onValueChange={setDrawerId} disabled={posting || drawers.length === 0}>
+              <SelectTrigger id="correction-drawer"><SelectValue placeholder="Select an open drawer" /></SelectTrigger>
+              <SelectContent>
+                {drawers.map(drawer => <SelectItem key={drawer.id} value={drawer.id}>
+                  {drawer.terminal?.label || drawer.terminal_id.slice(0, 8)} · {drawer.cashier?.full_name || 'Cashier'} · {drawer.business_date}
+                </SelectItem>)}
+              </SelectContent>
+            </Select>
+            {drawers.length === 0 && <p className="text-sm text-muted-foreground">Open a drawer before correcting a cash transaction.</p>}
+          </div>}
           <div className="space-y-2"><Label htmlFor="correction-reason">Required reason</Label><Input id="correction-reason" disabled={posting} value={reason} onChange={event => setReason(event.target.value)} /></div>
-          <Button variant="destructive" disabled={posting || reason.trim().length < 3 || (correctionType === 'correction' && !replacementId.trim())} onClick={() => void correct()}>
+          <Button variant="destructive" disabled={posting || reason.trim().length < 3 || (correctionType === 'correction' && !replacementId.trim()) || (hasCash(target) && !drawerId)} onClick={() => void correct()}>
             {posting ? 'Posting…' : 'Post correction'}
           </Button>
         </DialogContent>

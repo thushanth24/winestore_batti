@@ -66,6 +66,14 @@ interface CacheRecord<T = unknown> {
 
 let activeSync: Promise<SyncResult> | null = null;
 let lastHeldCommandCheckAt = 0;
+let queueWork: Promise<unknown> = Promise.resolve();
+
+export function withPOSQueueLock<T>(work: () => Promise<T>): Promise<T> {
+  if (navigator.locks) return navigator.locks.request(DATABASE_NAME, work);
+  const result = queueWork.then(work, work);
+  queueWork = result.catch(() => undefined);
+  return result;
+}
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -241,12 +249,15 @@ function operationPayments(operation: OfflinePOSOperation): OfflinePOSPayment[] 
   return total === 0 ? [] : [{ method:'cash', amount:total }];
 }
 
-export function checkoutPayload(operation: OfflinePOSOperation) {
+export function checkoutPayload(operation: OfflinePOSOperation, useQueuedPrice = false) {
+  const items = (lines: OfflinePOSItem[]) => useQueuedPrice
+    ? lines.map(line => ({ ...line, use_queued_price: true }))
+    : lines;
   return {
     p_client_operation_id: operation.id,
     p_kind: operation.kind,
-    p_sale_items: operation.kind === 'return' || operation.kind === 'bottle_purchase' ? [] : operation.items,
-    p_return_items: operation.kind === 'return' ? operation.items : operation.returnItems || [],
+    p_sale_items: operation.kind === 'return' || operation.kind === 'bottle_purchase' ? [] : items(operation.items),
+    p_return_items: items(operation.kind === 'return' ? operation.items : operation.returnItems || []),
     p_bottles: operation.bottles,
     p_payments: operationPayments(operation),
     p_discount_amount: operation.discountAmount || 0,
@@ -256,6 +267,67 @@ export function checkoutPayload(operation: OfflinePOSOperation) {
     p_cashier_session_id: operation.cashierSessionId || legacySessionId(operation.cashierId),
     p_created_at: operation.createdAt,
   };
+}
+
+async function postPOSOperation(operation: OfflinePOSOperation, useQueuedPrice = false) {
+  const signal = AbortSignal.timeout(10_000);
+  if (operation.kind === 'damage') {
+    return await supabase.rpc('pos_sync_damage_operation_v2', {
+      p_client_operation_id: operation.id,
+      p_items: operation.items,
+      p_created_at: operation.createdAt,
+      p_terminal_id: operation.terminalId || getDeviceId(),
+      p_cashier_session_id: operation.cashierSessionId || legacySessionId(operation.cashierId),
+    }).abortSignal(signal);
+  }
+  return await supabase.rpc('pos_complete_operation', checkoutPayload(operation, useQueuedPrice)).abortSignal(signal);
+}
+
+export function submitPOSOperation(operation: OfflinePOSOperation): Promise<boolean> {
+  return withPOSQueueLock(async () => {
+    if (operation.cashierSessionId !== legacySessionId(operation.cashierId)) {
+      throw new Error('This drawer has closed. Open a drawer before completing the bill.');
+    }
+    const online = navigator.onLine;
+    const requiresConnection = operation.payments.some(payment => payment.method !== 'cash');
+    if (!online && requiresConnection) {
+      throw new Error('Reconnect before completing a card or credit bill.');
+    }
+    const waitingForCashier = async () => (await listPOSOperations())
+      .some(queued => queued.cashierId === operation.cashierId && !queued.heldAt);
+    if (online && await waitingForCashier()) {
+      await performSync();
+      if (await waitingForCashier()) {
+        if (requiresConnection) throw new Error('Sync this register’s existing bills before completing a card or credit bill.');
+        await enqueuePOSOperation(operation);
+        return false;
+      }
+    }
+    // Persist the same operation ID before sending, so an interrupted request
+    // can be retried safely even if the server already recorded the payment.
+    await enqueuePOSOperation(operation);
+    if (!online) return false;
+
+    let response;
+    try {
+      response = await postPOSOperation(operation);
+    } catch {
+      return false;
+    }
+    const { error, status } = response;
+    if (error && (status < 400 || status >= 500 || status === 408 || status === 429)) return false;
+
+    try {
+      await deletePOSOperation(operation.id);
+    } catch {
+      // A confirmed operation is safe to leave queued for an idempotent retry.
+      if (!error) return true;
+      await holdPOSOperation(operation, error);
+    }
+    notifyQueueChanged();
+    if (error) throw new Error(errorText(error));
+    return true;
+  });
 }
 
 function shouldHoldOperation(error: unknown, failedAttempts: number): boolean {
@@ -524,15 +596,7 @@ async function performSync(): Promise<SyncResult> {
   let newlyHeld = 0;
   for (const operation of cashierOperations) {
     try {
-      const { error } = operation.kind === 'damage'
-        ? await supabase.rpc('pos_sync_damage_operation_v2', {
-            p_client_operation_id: operation.id,
-            p_items: operation.items,
-            p_created_at: operation.createdAt,
-            p_terminal_id: operation.terminalId || getDeviceId(),
-            p_cashier_session_id: operation.cashierSessionId || legacySessionId(operation.cashierId),
-          })
-        : await supabase.rpc('pos_complete_operation', checkoutPayload(operation));
+      const { error } = await postPOSOperation(operation, true);
 
       if (error) throw error;
       await deletePOSOperation(operation.id);
@@ -571,7 +635,7 @@ async function performSync(): Promise<SyncResult> {
 
 export function syncPOSOperations(): Promise<SyncResult> {
   if (!activeSync) {
-    activeSync = performSync().finally(() => {
+    activeSync = withPOSQueueLock(performSync).finally(() => {
       activeSync = null;
     });
   }

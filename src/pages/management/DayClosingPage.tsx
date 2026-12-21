@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -247,7 +248,12 @@ export default function DayClosingPage() {
           }}>Close day</Button>}
         </div>
       </header>
-      {closeBlocker && <p id="day-close-blocker" className="text-sm text-muted-foreground">{closeBlocker}</p>}
+      {closeBlocker && <p id="day-close-blocker" className="text-sm text-muted-foreground">
+        {closeBlocker}
+        {visible?.drawers.some(row => row.status !== 'closed') && (
+          <> <Link to="/dashboard/cashier-sessions" className="underline">Cashier Sessions</Link></>
+        )}
+      </p>}
       {loading && <p role="status">Loading day closing…</p>}
       {error && <div role="alert" className="flex items-center gap-3"><p className="text-destructive">{error}</p>
         <Button variant="outline" onClick={() => setReload(value => value + 1)}>Retry</Button></div>}
@@ -278,10 +284,10 @@ export default function DayClosingPage() {
               <CardContent>
                 <form key={JSON.stringify([visible.date, visible.safe_cash, visible.next_day_pay_in])} onSubmit={saveCash} className="flex flex-wrap items-end gap-3">
                   <Label className="grid gap-1.5">Safe cash (Rs)
-                    <Input name="safe" type="number" min="0" step="0.01" max="999999999999.99" defaultValue={visible.safe_cash ?? ''} />
+                    <Input name="safe" type="number" required min="0" step="0.01" max="999999999999.99" defaultValue={visible.safe_cash ?? ''} />
                   </Label>
                   <Label className="grid gap-1.5">Next-day pay-in (Rs)
-                    <Input name="payIn" type="number" min="0" step="0.01" max="999999999999.99" defaultValue={visible.next_day_pay_in ?? ''} />
+                    <Input name="payIn" type="number" required min="0" step="0.01" max="999999999999.99" defaultValue={visible.next_day_pay_in ?? ''} />
                   </Label>
                   <Button type="submit" disabled={busy}>Save cash</Button>
                 </form>
@@ -307,7 +313,7 @@ export default function DayClosingPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div><p className="font-medium">{row.counter} · {row.cashier}</p>
                       <p className="text-muted-foreground">Opened {time(row.opened_at)} · {row.status.replace(/_/g, ' ')}</p></div>
-                    {!visible.closed_at && row.closed_at && <Button size="sm" variant="outline" disabled={busy} onClick={() => {
+                    {!visible.closed_at && row.status === 'closed' && <Button size="sm" variant="outline" disabled={busy} onClick={() => {
                       setActionError('');
                       setCounts(Object.fromEntries(Object.entries(row.counts ?? {}).map(([value, count]) => [value, String(count)])));
                       setDrawer(row);

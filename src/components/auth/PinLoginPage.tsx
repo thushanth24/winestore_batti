@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
@@ -8,7 +8,7 @@ import { Delete } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { withTimeout } from '@/lib/async';
 import { getDeviceId } from '@/lib/deviceMonitoring';
-import { PIN_LENGTH } from '@/lib/pinPolicy';
+import { PIN_MAX_LENGTH, isValidPin } from '@/lib/pinPolicy';
 
 const REQUEST_TIMEOUT_MS = 12000;
 const PROFILE_WAIT_MS = 15000;
@@ -20,6 +20,7 @@ export default function PinLoginPage() {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const requestInProgress = useRef(false);
   // Sign-in succeeded; waiting on useAuth to load the profile before the
   // redirect effect can pick a landing page.
   const [awaitingProfile, setAwaitingProfile] = useState(false);
@@ -55,6 +56,8 @@ export default function PinLoginPage() {
   // appears wrong — so it now reports what actually happened and does not burn
   // a lockout attempt.
   const attemptLogin = useCallback(async (enteredPin: string) => {
+    if (!isValidPin(enteredPin) || requestInProgress.current) return;
+    requestInProgress.current = true;
     setSubmitting(true);
     setError(null);
 
@@ -115,6 +118,7 @@ export default function PinLoginPage() {
       return;
     }
 
+    requestInProgress.current = false;
     setSubmitting(false);
     setPin('');
 
@@ -127,16 +131,11 @@ export default function PinLoginPage() {
   }, []);
 
   const handleDigit = (digit: string) => {
-    if (isLocked || submitting) return;
+    if (isLocked || submitting || pin.length >= PIN_MAX_LENGTH) return;
     setError(null);
-    setPin((prev) => {
-      if (prev.length >= PIN_LENGTH) return prev;
-      const next = prev + digit;
-      if (next.length === PIN_LENGTH) {
-        attemptLogin(next);
-      }
-      return next;
-    });
+    const next = pin + digit;
+    setPin(next);
+    if (next.length === PIN_MAX_LENGTH) void attemptLogin(next);
   };
 
   const handleBackspace = () => {
@@ -156,6 +155,7 @@ export default function PinLoginPage() {
   const handleStartOver = async () => {
     setProfileStalled(false);
     setAwaitingProfile(false);
+    requestInProgress.current = false;
     setSubmitting(false);
     setPin('');
     setError(null);
@@ -213,7 +213,7 @@ export default function PinLoginPage() {
               className="mb-4 w-32 select-none lg:hidden"
             />
             <h1 className="text-2xl font-bold text-white">PIN Sign In</h1>
-            <p className="text-sm text-slate-400 mt-1">Enter your {PIN_LENGTH}-digit PIN to continue</p>
+            <p className="text-sm text-slate-400 mt-1">Enter your PIN. For four digits, tap Sign In.</p>
           </div>
 
           <motion.div
@@ -221,7 +221,7 @@ export default function PinLoginPage() {
             transition={{ duration: 0.35 }}
             className={`flex justify-center gap-3 mb-6 ${submitting ? 'animate-pulse' : ''}`}
           >
-            {Array.from({ length: PIN_LENGTH }).map((_, i) => (
+            {Array.from({ length: PIN_MAX_LENGTH }).map((_, i) => (
               <div
                 key={i}
                 className={`h-4 w-4 rounded-full border-2 transition-colors ${
@@ -297,6 +297,10 @@ export default function PinLoginPage() {
               <Delete className="h-5 w-5" />
             </button>
           </div>
+
+          <Button type="button" className="mt-4 h-12 w-full" disabled={isLocked || submitting || !isValidPin(pin)} onClick={() => void attemptLogin(pin)}>
+            Sign In
+          </Button>
 
           <div className="text-center mt-8">
             <Link to="/login" className="text-sm text-slate-500 hover:text-slate-300 transition-colors">
