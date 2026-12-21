@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '@/hooks/useAuth';
-import { createApprovalClient, supabase } from '@/integrations/supabase/client';
+import { supabase } from '@/integrations/supabase/client';
 import '@/types/supabase_rpc';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -16,7 +16,6 @@ import {
   POS_QUEUE_CHANGED_EVENT,
   POS_HELD_COMMAND_APPLIED_EVENT,
   createOfflineOperation,
-  checkoutPayload,
   enqueuePOSOperation,
   getPOSCache,
   getPOSQueueStatus,
@@ -70,6 +69,7 @@ interface ParkedBill {
   cart: CartLine[];
   returnCart: CartLine[];
   bottleQuantities: Record<string, number>;
+  bottlePriceOverrides?: Record<string, number>;
   discount: string;
   creditCustomerId: string;
   saleType: 'cash' | 'credit';
@@ -102,7 +102,7 @@ interface LastSubmittedBill {
 interface CreditCustomerOption { id: string; name: string; outstanding_balance: number; credit_limit: number | null }
 
 const SWIPE_DISMISS_THRESHOLD = 80;
-const approvalCancelled = new Error('Manager approval cancelled.');
+const MAX_BOTTLE_UNIT_PRICE = 99_999_999.99;
 
 function CartLineRow({
   line,
@@ -199,6 +199,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
   const [categories, setCategories] = useState<Category[]>([]);
   const [bottlePrices, setBottlePrices] = useState<BottlePrice[]>([]);
   const [bottleQuantities, setBottleQuantities] = useState<Record<string, number>>({});
+  const [bottlePriceOverrides, setBottlePriceOverrides] = useState<Record<string, number>>({});
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   // null = the two entry cards are showing; otherwise the grid for that group.
   const [productGrid, setProductGrid] = useState<StaffPOSGrid | null>(null);
@@ -220,7 +221,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
   const [creditPortion, setCreditPortion] = useState('');
   const [creditRemainderMethod, setCreditRemainderMethod] = useState<'cash' | 'seylan' | 'dfcc'>('cash');
   const [bottleDialogOpen, setBottleDialogOpen] = useState(false);
-  const [bottlePadTarget, setBottlePadTarget] = useState<BottlePrice | null>(null);
+  const [bottlePadTarget, setBottlePadTarget] = useState<{ bottle: BottlePrice; field: 'quantity' | 'price' } | null>(null);
   const [checkoutDetailsOpen, setCheckoutDetailsOpen] = useState(false);
   const [splitCash, setSplitCash] = useState('');
   const [selectedCardTerminal, setSelectedCardTerminal] = useState<'seylan' | 'dfcc' | null>(null);
@@ -234,10 +235,6 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
   const [parkedBills, setParkedBills] = useState<ParkedBill[]>([]);
   const [parkedOpen, setParkedOpen] = useState(false);
   const [changingParkedBill, setChangingParkedBill] = useState(false);
-  const [approval, setApproval] = useState<{ payload: ReturnType<typeof checkoutPayload>; reasons: string[] } | null>(null);
-  const [approving, setApproving] = useState(false);
-  const [approvalError, setApprovalError] = useState('');
-  const approvalResponse = useRef<((approved: boolean) => void) | null>(null);
   const parkedKey = profile?.id ? `winestore-pos:parked-bills:${profile.id}` : null;
 
   useEffect(() => {
@@ -254,37 +251,6 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
     return () => window.removeEventListener('storage', refreshParked);
   }, [parkedKey]);
 
-  useEffect(() => () => { approvalResponse.current?.(false); }, []);
-
-  const finishApproval = (approved: boolean) => {
-    approvalResponse.current?.(approved);
-    approvalResponse.current = null;
-    setApproval(null);
-    setApprovalError('');
-  };
-
-  const approveCheckout = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!approval || approving) return;
-    const form = new FormData(event.currentTarget);
-    const client = createApprovalClient();
-    setApproving(true);
-    setApprovalError('');
-    try {
-      const { error: loginError } = await client.auth.signInWithPassword({
-        email: String(form.get('email')).trim(), password: String(form.get('password')),
-      });
-      if (loginError) throw new Error('Manager sign-in failed. Check the credentials and connection.');
-      const { error } = await client.rpc('approve_pos_checkout', { p_checkout: approval.payload });
-      if (error) throw new Error(error.message);
-      finishApproval(true);
-    } catch (error) {
-      setApprovalError(error instanceof Error ? error.message : 'Approval could not be saved.');
-    } finally {
-      setApproving(false);
-      void client.auth.signOut({ scope: 'local' });
-    }
-  };
   const searchInputRef = useRef<HTMLInputElement>(null);
   // Set when a scan/entry completes (Enter). If the code didn't match, its
   // number stays in the box; the next scan should replace it rather than
@@ -738,22 +704,29 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
     setCreditPortion('');
     setCreditCustomerId('');
     setBottleQuantities({});
+    setBottlePriceOverrides({});
   };
 
   const bottleKey = (bottle: Pick<BottlePrice, 'type' | 'unit'>) => `${bottle.type}::${bottle.unit}`;
-  const selectedBottles = bottlePrices
-    .map((bottle) => ({ ...bottle, quantity: bottleQuantities[bottleKey(bottle)] || 0 }))
+  const bottleUnitPrice = (bottle: BottlePrice) => bottlePriceOverrides[bottleKey(bottle)] ?? Number(bottle.price);
+  const selectedBottles: OfflinePOSBottle[] = bottlePrices
+    .map((bottle) => ({
+      type: bottle.type,
+      unit: bottle.unit,
+      quantity: bottleQuantities[bottleKey(bottle)] || 0,
+      unit_price: bottleUnitPrice(bottle),
+    }))
     .filter((bottle) => bottle.quantity > 0);
   const returnedBottleCount = selectedBottles.reduce((sum, bottle) => sum + bottle.quantity, 0);
   const bottleCredit = selectedBottles.reduce(
-    (sum, bottle) => sum + Number(bottle.price) * bottle.quantity,
+    (cents, bottle) => cents + Math.round(bottle.unit_price * 100) * bottle.quantity,
     0
-  );
+  ) / 100;
   const cartSubtotal = cart.reduce((sum, l) => sum + l.quantity * l.product.price, 0);
   const returnSubtotal = returnCart.reduce((sum, l) => sum + l.quantity * l.product.price, 0);
   const totalBeforeDiscount = Math.round((cartSubtotal - returnSubtotal - bottleCredit) * 100) / 100;
   const requestedDiscount = Math.max(0, parseFloat(discount) || 0);
-  // Keep at least one cent payable. Zero-total approvals are reserved for true
+  // Keep at least one cent payable. Zero-total bills are reserved for true
   // even exchanges and cannot carry an arbitrary staff discount.
   const discountAmount = totalBeforeDiscount > 0.01
     ? Math.min(requestedDiscount, Math.round((totalBeforeDiscount - 0.01) * 100) / 100)
@@ -799,6 +772,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
         setCart(nextCart);
         setReturnCart(nextReturns);
         setBottleQuantities(bill.bottleQuantities);
+        setBottlePriceOverrides(bill.bottlePriceOverrides ?? {});
         setDiscount(bill.discount);
         setSaleType(bill.saleType);
         setPaymentMethod(bill.paymentMethod === 'seylan' || bill.paymentMethod === 'dfcc' ? 'card' : bill.paymentMethod);
@@ -807,7 +781,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
         setCreditRemainderMethod(bill.creditRemainderMethod ?? 'cash');
         setParkedOpen(false);
       } else {
-        const draft: ParkedBill = { id: crypto.randomUUID(), savedAt: new Date().toISOString(), cart, returnCart, bottleQuantities, discount, creditCustomerId, saleType, paymentMethod, creditMode, creditRemainderMethod };
+        const draft: ParkedBill = { id: crypto.randomUUID(), savedAt: new Date().toISOString(), cart, returnCart, bottleQuantities, bottlePriceOverrides, discount, creditCustomerId, saleType, paymentMethod, creditMode, creditRemainderMethod };
         await updateParkedBills(bills => [draft, ...bills]);
         clearCart();
         setPaymentMethod('cash');
@@ -929,22 +903,6 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
       cashierSessionId: activeSession?.id || null,
     });
 
-    if (profile.role === 'staff' && kind !== 'damage') {
-      const reasons = [
-        appliedDiscount > 0 && 'bill discount',
-        (kind === 'return' || returnItems.length > 0) && 'returned items',
-        bottles.length > 0 && 'empty bottles',
-      ].filter((reason): reason is string => Boolean(reason));
-      if (reasons.length) {
-        if (!navigator.onLine) throw new Error('This bill needs an online manager approval. Hold the bill and resume it when connected.');
-        const approved = await new Promise<boolean>(resolve => {
-          approvalResponse.current = resolve;
-          setApproval({ payload: checkoutPayload(operation), reasons });
-        });
-        if (!approved) throw approvalCancelled;
-      }
-    }
-
     // Queue first even while online. If the response is lost after the server
     // commits, the UUID makes the retry harmless instead of duplicating cash.
     await enqueuePOSOperation(operation);
@@ -1044,12 +1002,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
       const result = await saveCashOperation(
           returnItems.length > 0 ? 'exchange' : 'sale',
           items,
-          selectedBottles.map((bottle) => ({
-            type: bottle.type,
-            unit: bottle.unit,
-            quantity: bottle.quantity,
-            unit_price: Number(bottle.price),
-          })),
+          selectedBottles,
           effectiveCashAmount,
           returnItems,
           discountAmount,
@@ -1077,9 +1030,9 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
         setCreditMode('full');
         setCreditPortion('');
         setBottleQuantities({});
+        setBottlePriceOverrides({});
         return;
     } catch (error: unknown) {
-      if (error === approvalCancelled) return;
       void recordDiagnosticError(error, { source: 'pos-credit-sale', queueCount: queuedCount }).catch(() => undefined);
       toast({ title: 'Sale failed', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
     } finally {
@@ -1117,9 +1070,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
     }
   };
 
-  // Empties bought back on their own. There is no sale to discount, so this
-  // cannot ride on pos_create_sale — it books its own negative transaction and,
-  // like a refund, records cash leaving the active drawer.
+  // A standalone bottle purchase records cash leaving the active drawer.
   const handleSubmitBottlePayout = async () => {
     if (selectedBottles.length === 0 || charging) return;
     setCharging(true);
@@ -1127,12 +1078,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
       const result = await saveCashOperation(
         'bottle_purchase',
         [],
-        selectedBottles.map((bottle) => ({
-          type: bottle.type,
-          unit: bottle.unit,
-          quantity: bottle.quantity,
-          unit_price: Number(bottle.price),
-        })),
+        selectedBottles,
         null,
         [],
         0,
@@ -1147,8 +1093,8 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
         duration: 1200,
       });
       setBottleQuantities({});
+      setBottlePriceOverrides({});
     } catch (error: unknown) {
-      if (error === approvalCancelled) return;
       toast({ title: 'Payout failed', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
     } finally {
       setCharging(false);
@@ -1635,7 +1581,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
                     {selectedBottles.map((bottle) => (
                       <div key={bottleKey(bottle)} className="flex justify-between text-blue-800">
                         <span>{bottle.quantity} × {bottle.type} {bottle.unit}</span>
-                        <span>Rs{formatMoney(bottle.quantity * Number(bottle.price))}</span>
+                        <span>Rs{formatMoney(bottle.quantity * bottle.unit_price)}</span>
                       </div>
                     ))}
                   </div>
@@ -1807,35 +1753,37 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
             </DialogTitle>
           </DialogHeader>
 
-          {/* Four columns keeps the current list to two rows, so the cashier
-              never scrolls. overflow-y-auto is only a guard for longer lists. */}
           <div className="max-h-[62vh] overflow-y-auto">
-            <div className="grid grid-cols-2 gap-3 py-1 sm:grid-cols-3 lg:grid-cols-4">
+            <div className="grid gap-3 py-1 min-[440px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
               {bottlePrices.map((bottle) => {
                 const key = bottleKey(bottle);
                 const quantity = bottleQuantities[key] || 0;
+                const unitPrice = bottleUnitPrice(bottle);
+                const label = `${bottle.type} ${bottle.unit}`;
                 return (
                   <div
                     key={key}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setBottlePadTarget(bottle)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') setBottlePadTarget(bottle);
-                    }}
-                    className={`cursor-pointer rounded-xl border-2 p-3 transition-colors hover:border-blue-500 ${quantity > 0 ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white'}`}
+                    className={`rounded-xl border-2 p-3 ${quantity > 0 ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white'}`}
                   >
-                    <div className="min-h-10">
-                      <div className="text-base font-bold leading-tight text-slate-900">{bottle.type}</div>
-                      <div className="text-xs text-slate-500">{bottle.unit} · Rs{formatMoney(Number(bottle.price))} each</div>
-                    </div>
-                    <div className="mt-2 grid grid-cols-[52px_1fr_52px] items-center gap-2">
+                    <div className="text-base font-bold leading-tight text-slate-900">{bottle.type}</div>
+                    <div className="text-xs text-slate-500">{bottle.unit}</div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="mt-2 h-auto min-h-10 w-full flex-wrap gap-x-2 py-1 text-xs"
+                      aria-label={`Edit unit price for ${label}, Rs${formatMoney(unitPrice)} each`}
+                      onClick={() => setBottlePadTarget({ bottle, field: 'price' })}
+                    >
+                      <span>Rs{formatMoney(unitPrice)} each</span>
+                      <span className="text-blue-700">Edit price</span>
+                    </Button>
+                    <div className="mt-2 grid grid-cols-[2.25rem_minmax(0,1fr)_2.25rem] items-center gap-1 sm:grid-cols-[3.25rem_minmax(0,1fr)_3.25rem]">
                       <Button
                         type="button"
-                        className="h-14 bg-red-600 text-white hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-400"
+                        className="h-14 bg-red-600 px-0 text-white hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-400"
+                        aria-label={`Remove one ${label}`}
                         disabled={quantity === 0}
-                        onClick={(event) => {
-                          event.stopPropagation();
+                        onClick={() => {
                           setBottleQuantities((previous) => ({
                             ...previous,
                             [key]: Math.max(0, quantity - 1),
@@ -1844,17 +1792,21 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
                       >
                         <Minus className="h-5 w-5" />
                       </Button>
-                      <div className="text-center">
-                        <div className="text-2xl font-extrabold leading-tight text-slate-900">{quantity}</div>
-                        <div className="text-xs font-semibold text-blue-700">
-                          − Rs{formatMoney(quantity * Number(bottle.price))}
-                        </div>
-                      </div>
                       <Button
                         type="button"
-                        className="h-14 bg-blue-600 hover:bg-blue-700"
-                        onClick={(event) => {
-                          event.stopPropagation();
+                        variant="ghost"
+                        className="h-14 px-0 text-2xl font-extrabold text-slate-900"
+                        aria-label={`Set quantity for ${label}, currently ${quantity}`}
+                        onClick={() => setBottlePadTarget({ bottle, field: 'quantity' })}
+                      >
+                        {quantity}
+                      </Button>
+                      <Button
+                        type="button"
+                        className="h-14 bg-blue-600 px-0 hover:bg-blue-700"
+                        aria-label={`Add one ${label}`}
+                        disabled={quantity >= 99999}
+                        onClick={() => {
                           setBottleQuantities((previous) => ({
                             ...previous,
                             [key]: quantity + 1,
@@ -1863,6 +1815,9 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
                       >
                         <Plus className="h-5 w-5" />
                       </Button>
+                    </div>
+                    <div className="mt-1 text-center text-xs font-semibold text-blue-700">
+                      Rs{formatMoney(quantity * unitPrice)}
                     </div>
                   </div>
                 );
@@ -1881,28 +1836,6 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
               {payoutOnly ? 'Done' : 'Apply Deduction'}
             </Button>
           </div>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={approval !== null} onOpenChange={open => { if (!open && !approving) finishApproval(false); }}>
-        <DialogContent className="max-w-xl" onEscapeKeyDown={event => { if (approving) event.preventDefault(); }}>
-          <DialogHeader>
-            <DialogTitle>Manager approval required</DialogTitle>
-            <DialogDescription>Review the {approval?.reasons.join(', ')} on this bill and sign in to approve it.</DialogDescription>
-          </DialogHeader>
-          {approval && <p className="rounded-lg bg-muted p-3 font-medium">
-            Bill total Rs {formatMoney(approval.payload.p_payments.reduce((sum, payment) => sum + payment.amount, 0))}
-            {approval.payload.p_discount_amount > 0 && ` · Discount Rs ${formatMoney(approval.payload.p_discount_amount)}`}
-          </p>}
-          <form className="space-y-4" onSubmit={approveCheckout}>
-            <div className="space-y-2"><Label htmlFor="approval-email">Manager email</Label><Input id="approval-email" name="email" type="email" autoComplete="off" required /></div>
-            <div className="space-y-2"><Label htmlFor="approval-password">Manager password</Label><Input id="approval-password" name="password" type="password" autoComplete="off" required /></div>
-            {approvalError && <p role="alert" className="text-sm text-destructive">{approvalError}</p>}
-            <div className="grid grid-cols-2 gap-4">
-              <Button className="h-14" type="button" variant="outline" disabled={approving} onClick={() => finishApproval(false)}>Cancel</Button>
-              <Button className="h-14" type="submit" disabled={approving}>{approving ? 'Checking…' : 'Approve and continue'}</Button>
-            </div>
-          </form>
         </DialogContent>
       </Dialog>
 
@@ -1927,23 +1860,37 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: React
         </DialogContent>
       </Dialog>
 
-      <NumberPadDialog
-        open={bottlePadTarget != null}
-        onOpenChange={(open) => { if (!open) setBottlePadTarget(null); }}
-        initialValue={bottlePadTarget ? String(bottleQuantities[bottleKey(bottlePadTarget)] || 0) : '0'}
-        onConfirm={(value) => {
-          if (!bottlePadTarget) return;
-          const quantity = Math.max(0, Math.min(99999, parseInt(value, 10) || 0));
-          setBottleQuantities((previous) => ({
-            ...previous,
-            [bottleKey(bottlePadTarget)]: quantity,
-          }));
-        }}
-        confirmLabel="Set Quantity"
-        title={bottlePadTarget ? `${bottlePadTarget.type} ${bottlePadTarget.unit} — Bottle Quantity` : 'Bottle Quantity'}
-        integerOnly
-        valuePrefix="Qty"
-      />
+      {bottlePadTarget && (
+        <NumberPadDialog
+          open
+          onOpenChange={(open) => { if (!open) setBottlePadTarget(null); }}
+          initialValue={String(bottlePadTarget.field === 'price'
+            ? bottleUnitPrice(bottlePadTarget.bottle)
+            : bottleQuantities[bottleKey(bottlePadTarget.bottle)] || 0)}
+          onConfirm={(value) => {
+            const key = bottleKey(bottlePadTarget.bottle);
+            if (bottlePadTarget.field === 'price') {
+              const price = Number(value);
+              if (!Number.isFinite(price) || price <= 0 || price > MAX_BOTTLE_UNIT_PRICE) {
+                toast({
+                  title: 'Invalid bottle price',
+                  description: `Enter a unit price between Rs0.01 and Rs${formatMoney(MAX_BOTTLE_UNIT_PRICE)}.`,
+                  variant: 'destructive',
+                });
+                return false;
+              }
+              setBottlePriceOverrides((previous) => ({ ...previous, [key]: price }));
+            } else {
+              const quantity = Math.max(0, Math.min(99999, parseInt(value, 10) || 0));
+              setBottleQuantities((previous) => ({ ...previous, [key]: quantity }));
+            }
+          }}
+          confirmLabel={bottlePadTarget.field === 'price' ? 'Set Price' : 'Set Quantity'}
+          title={`${bottlePadTarget.bottle.type} ${bottlePadTarget.bottle.unit} — ${bottlePadTarget.field === 'price' ? 'Unit Price' : 'Quantity'}`}
+          integerOnly={bottlePadTarget.field === 'quantity'}
+          valuePrefix={bottlePadTarget.field === 'price' ? 'Rs' : 'Qty'}
+        />
+      )}
 
       <NumberPadDialog
         open={discountPadOpen}

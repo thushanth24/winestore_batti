@@ -8,6 +8,7 @@ const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const stage3 = read('supabase/migrations/20261123010000_stage3_cashier_pin_security.sql');
 const sessions = read('supabase/migrations/20261123020000_stage4_5_cashier_sessions.sql');
 const pos = read('supabase/migrations/20261123030000_stage6_independent_pos.sql');
+const checkout = read('supabase/migrations/20261221010000_allow_independent_staff_checkout.sql');
 const corrections = read('supabase/migrations/20261123040000_stage7_transaction_corrections.sql');
 const audit = read('supabase/migrations/20261123050000_stage8_9_audit_and_deactivation.sql');
 const closure = read('supabase/migrations/20261123060000_stage10_integration_closure.sql');
@@ -65,8 +66,11 @@ test('cashier credit collections satisfy ledger and drawer contracts', () => {
   assert.match(verificationFixes, /jsonb_array_elements\(l\.payment_breakdown\)[\s\S]*part->>'method'='cash'/);
 });
 
-test('independent POS UI contains no stale manager approval copy', () => {
-  assert.doesNotMatch(frontend, /Submitted to Manager|Awaiting approval|Send Payout to Manager/);
+test('staff checkout uses the cashier session without asking for manager credentials', () => {
+  assert.doesNotMatch(frontend, /Submitted to Manager|Awaiting approval|Send Payout to Manager|approve_pos_checkout|signInWithPassword|Manager approval required/);
   assert.match(frontend, /Posted automatically or safely queued for sync/);
+  assert.match(checkout, /cashier_id = auth\.uid\(\) AND terminal_id = p_terminal_id AND status = 'active' FOR UPDATE/);
+  assert.match(checkout, /public\.pos_complete_operation_internal\(/);
+  assert.doesNotMatch(checkout, /FROM public\.pos_checkout_approvals/);
 });
 

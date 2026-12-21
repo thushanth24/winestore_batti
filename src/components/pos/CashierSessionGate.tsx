@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 const message = (error: unknown) => error instanceof Error ? error.message : String((error as { message?: string })?.message || error);
 
 export function CashierSessionGate({ children }: { children: (cashDrawerAction?: React.ReactNode) => React.ReactNode }) {
-  const { profile } = useAuth();
+  const { profile, signOut } = useAuth();
   const drawer = useCashierSession(profile?.role === 'staff' ? profile.id : undefined);
   const [opening, setOpening] = useState('');
   const [dialog, setDialog] = useState(false);
@@ -41,9 +41,22 @@ export function CashierSessionGate({ children }: { children: (cashDrawerAction?:
       <div className="space-y-2"><Label htmlFor="opening-cash">Opening cash</Label><Input id="opening-cash" type="number" min="0" step="0.01" value={opening} onChange={e => setOpening(e.target.value)} required className="bg-white text-slate-950" /></div>
       {(error || drawer.error) && <p className="text-sm text-red-400">{error || drawer.error}</p>}
       <Button className="w-full" disabled={busy}>{busy ? 'Opening…' : 'Start session'}</Button>
+      <Button type="button" variant="outline" className="w-full border-slate-600 bg-transparent text-white hover:bg-slate-800 hover:text-white" disabled={busy} onClick={() => void signOut()}>
+        Back to sign-in
+      </Button>
     </form>
   </div>;
   if (drawer.session.terminal_id !== drawer.terminalId) return <div className="grid min-h-screen place-items-center bg-slate-950 p-6 text-white"><div className="max-w-md rounded-2xl bg-slate-900 p-6"><h1 className="text-xl font-bold">Session active on another terminal</h1><p className="mt-2 text-slate-300">Close that drawer first, or ask a Manager or Administrator to reconcile the interrupted session.</p></div></div>;
+
+  const selectAction = (nextAction: typeof action) => {
+    setAction(nextAction);
+    setError(null);
+    if (nextAction !== 'close') return;
+
+    setAmount('');
+    setExpected(null);
+    void drawer.expectedCash().then(setExpected, () => setExpected(null));
+  };
 
   const submit = async () => {
     if (submitting.current) return;
@@ -72,16 +85,30 @@ export function CashierSessionGate({ children }: { children: (cashDrawerAction?:
   };
   return <>
     {children(
-      <Button type="button" variant="outline" className="h-11 gap-2" onClick={() => setDialog(true)}>
-        <WalletCards className="h-4 w-4" />
-        Cash Drawer
-      </Button>,
+      <>
+        <Button type="button" variant="outline" className="h-11 gap-2" onClick={() => {
+          if (action === 'close') {
+            setAmount('');
+            selectAction('cash_in');
+          }
+          setDialog(true);
+        }}>
+          <WalletCards className="h-4 w-4" />
+          Cash Drawer
+        </Button>
+        <Button type="button" variant="outline" className="h-11" onClick={() => {
+          setDialog(true);
+          selectAction('close');
+        }}>
+          Close Drawer
+        </Button>
+      </>,
     )}
     <Dialog open={dialog} onOpenChange={open => { if (!busy) setDialog(open); }}><DialogContent>
       <DialogHeader><DialogTitle>Cash Drawer</DialogTitle><DialogDescription>Record cash movements or credit payments, or count and close your drawer.</DialogDescription></DialogHeader>
-      <div className="grid grid-cols-2 gap-2">{(['cash_in','cash_out','credit_payment','close'] as const).map(value => <Button key={value} variant={action===value?'default':'outline'} onClick={async () => { setAction(value); setError(null); if(value==='close') setExpected(await drawer.expectedCash()); }}>{value==='cash_in'?'Cash In':value==='cash_out'?'Cash Out':value==='credit_payment'?'Credit Payment':'Close'}</Button>)}</div>
+      <div className="grid grid-cols-2 gap-2">{(['cash_in','cash_out','credit_payment','close'] as const).map(value => <Button key={value} variant={action===value?'default':'outline'} disabled={busy} onClick={() => selectAction(value)}>{value==='cash_in'?'Cash In':value==='cash_out'?'Cash Out':value==='credit_payment'?'Credit Payment':'Close'}</Button>)}</div>
       {action==='close' && expected!==null && <div className="rounded-lg bg-slate-100 p-3 text-sm">Expected drawer cash: <strong>Rs {expected.toFixed(2)}</strong></div>}
-      <div className="space-y-2"><Label>{action==='close'?'Actual counted cash':'Amount'}</Label><Input type="number" min="0" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} /></div>
+      <div className="space-y-2"><Label htmlFor="cash-drawer-amount">{action==='close'?'Actual counted cash':'Amount'}</Label><Input id="cash-drawer-amount" type="number" min="0" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} /></div>
       {action==='credit_payment'&&<div className="space-y-2"><Label>Customer</Label><Select value={customerId} onValueChange={setCustomerId}><SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger><SelectContent>{customers.map(customer=><SelectItem key={customer.id} value={customer.id}>{customer.name} · Rs {Number(customer.outstanding_balance).toFixed(2)}</SelectItem>)}</SelectContent></Select></div>}
       {action === 'credit_payment' && <div className="space-y-2"><Label>Payment method</Label><Select value={collectionMethod} onValueChange={(method: typeof collectionMethod) => setCollectionMethod(method)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="seylan">Seylan</SelectItem><SelectItem value="dfcc">DFCC</SelectItem></SelectContent></Select></div>}
       {action!=='close' && <div className="space-y-2"><Label>{action === 'credit_payment' ? 'Note (optional)' : 'Reason'}</Label><Input value={reason} onChange={e=>setReason(e.target.value)} /></div>}

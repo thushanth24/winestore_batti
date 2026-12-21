@@ -278,7 +278,6 @@ declare module '@supabase/supabase-js' {
     ): Promise<PostgrestResponse<T>>;
 
     rpc<T = unknown>(fn: 'pos_complete_operation', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
-    rpc<T = unknown>(fn: 'approve_pos_checkout', params: { p_checkout: Record<string, unknown> }): Promise<PostgrestResponse<T>>;
     rpc<T = unknown>(fn: 'register_pos_terminal', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
     rpc<T = unknown>(fn: 'get_active_cashier_session', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
     rpc<T = unknown>(fn: 'open_cashier_session', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;

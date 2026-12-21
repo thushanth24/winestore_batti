@@ -100,10 +100,3 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
     autoRefreshToken: true,
   }
 });
-
-export function createApprovalClient() {
-  return createClient<Database>(supabaseUrl, supabaseAnonKey, {
-    global: { fetch: fetchWithTimeout },
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  });
-}

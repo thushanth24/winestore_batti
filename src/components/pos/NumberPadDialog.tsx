@@ -16,8 +16,8 @@ interface NumberPadDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Current value (as a string) to seed the pad with when it opens. */
   initialValue: string;
-  /** Called with the entered value when the user presses Enter. */
-  onConfirm?: (value: string) => void;
+  /** Called when the user presses Enter. Return false to keep the pad open. */
+  onConfirm?: (value: string) => void | false;
   /**
    * When provided, the confirm button submits the sale directly (saving a click):
    * the pad calls onConfirm then onSubmit with the entered value and closes.
@@ -96,7 +96,7 @@ export function NumberPadDialog({
   const clear = () => setDraft('');
 
   const confirm = () => {
-    onConfirm?.(draft);
+    if (onConfirm?.(draft) === false) return;
     onSubmit?.(draft);
     onOpenChange(false);
   };
