@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { BottomNavigation } from './BottomNavigation';
 import { MoreOptionsSheet } from './MoreOptionsSheet';
 import { Store } from 'lucide-react';
@@ -15,85 +16,42 @@ interface DashboardLayoutProps {
 export function DashboardLayout({ children }: DashboardLayoutProps) {
   const { profile } = useAuth();
   const location = useLocation();
+  const isMobile = useIsMobile();
   const [isMoreSheetOpen, setIsMoreSheetOpen] = useState(false);
-  const useMobileSidebar = location.pathname === '/dashboard/stock-update';
+  const mobileSidebar = isMobile && location.pathname === '/dashboard/stock-update';
+  const showBottomNavigation = isMobile && !mobileSidebar;
 
-  if (!profile) {
-    return <div>Loading...</div>;
-  }
+  if (!profile) return <div>Loading...</div>;
 
   return (
-    <div
-      className="min-h-screen w-full md:h-dvh md:min-h-0 md:overflow-hidden"
-      style={{ backgroundColor: 'hsl(var(--background))' }}
-    >
-      {useMobileSidebar ? (
-        <div className="md:hidden h-screen w-full">
-          <SidebarProvider>
-            <div className="flex h-screen w-full">
-              <Sidebar mobile />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <Header showSidebarTrigger />
-                <main className="flex-1 overflow-auto p-3 w-full">
-                  {children}
-                </main>
-              </div>
-            </div>
-          </SidebarProvider>
-        </div>
-      ) : (
-        /* Mobile layout */
-        <div className="flex flex-col md:hidden h-screen w-full">
-          {/* Mobile Header */}
+    <SidebarProvider className="h-dvh min-h-0 w-full overflow-hidden">
+      {!showBottomNavigation && <Sidebar mobile={mobileSidebar} />}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {showBottomNavigation ? (
           <header
-            className="flex items-center justify-center border-b border-white/10 bg-[#102c39] p-4 text-white shadow-sm z-50"
-            style={{
-              paddingTop: `calc(0.5rem + env(safe-area-inset-top))`,
-              minHeight: `3.5rem`,
-            }}
+            className="z-50 flex shrink-0 items-center justify-center border-b border-white/10 bg-[#102c39] p-4 text-white shadow-sm"
+            style={{ paddingTop: 'calc(0.5rem + env(safe-area-inset-top))', minHeight: '3.5rem' }}
           >
             <div className="flex items-center gap-2">
-              <div className="rounded-xl bg-[#e5bf77] p-2 text-[#102c39] shadow-sm">
+              <div className="rounded-xl bg-[#e5bf77] p-2 text-[#102c39] shadow-lg">
                 <Store className="h-4 w-4" />
               </div>
-              <h1 className="font-display text-xl font-semibold text-white">
-                WineStore
-              </h1>
+              <h1 className="font-display text-xl font-semibold">WineStore</h1>
             </div>
           </header>
-
-          {/* Main Content (mobile) */}
-          <main className="min-h-0 w-full flex-1 overflow-auto p-3 pb-24">
-            {children}
-          </main>
-
-          {/* Bottom Navigation (mobile only) */}
-          <BottomNavigation onMoreClick={() => setIsMoreSheetOpen(true)} />
-
-          {/* More Options Bottom Sheet */}
-          <MoreOptionsSheet
-            isOpen={isMoreSheetOpen}
-            onClose={() => setIsMoreSheetOpen(false)}
-          />
-        </div>
-      )}
-
-      {/* Desktop / Tablet layout */}
-      <div className="hidden h-full w-full md:block">
-        <SidebarProvider className="h-full min-h-0">
-          <div className="flex h-full min-h-0 w-full">
-            <Sidebar />
-            <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-              <Header showSidebarTrigger={profile.role !== 'manager'} />
-              <main className="min-h-0 w-full flex-1 overflow-auto p-3">
-                <div className="w-full">
-                  {children}
-                </div>
-              </main>
-            </div>
-          </div>
-        </SidebarProvider>
+        ) : (
+          <Header showSidebarTrigger={mobileSidebar || profile.role !== 'manager'} />
+        )}
+        <main className={`min-h-0 w-full flex-1 overflow-auto p-3 ${showBottomNavigation ? 'pb-24' : ''}`}>
+          {children}
+        </main>
+        {showBottomNavigation && (
+          <>
+            <BottomNavigation onMoreClick={() => setIsMoreSheetOpen(true)} />
+            <MoreOptionsSheet isOpen={isMoreSheetOpen} onClose={() => setIsMoreSheetOpen(false)} />
+          </>
+        )}
       </div>
-    </div>
+    </SidebarProvider>
   );
 }

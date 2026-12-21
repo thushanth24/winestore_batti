@@ -55,7 +55,7 @@ export default function CashierSessionsPage() {
         <PaginationControls compact currentPage={sessionPage.currentPage} totalPages={sessionPage.totalPages} onPageChange={sessionPage.goToPage} canGoNext={sessionPage.canGoNext} canGoPrevious={sessionPage.canGoPrevious} />
       )}
     </DashboardTabPanel>
-    <Dialog open={Boolean(target)} onOpenChange={open=>!open&&setTarget(null)}><DialogContent><DialogHeader><DialogTitle>Reconcile interrupted drawer</DialogTitle></DialogHeader><p className="text-sm">Expected: <strong>Rs {Number(target?.expected_cash||0).toFixed(2)}</strong></p><div className="space-y-2"><Label>Actual counted cash</Label><Input type="number" min="0" step="0.01" value={actual} onChange={e=>setActual(e.target.value)} /></div><div className="space-y-2"><Label>Reconciliation note</Label><Input value={note} onChange={e=>setNote(e.target.value)} /></div><Button disabled={!actual||!note.trim()} onClick={()=>void reconcile()}>Complete reconciliation</Button></DialogContent></Dialog>
+    <Dialog open={Boolean(target)} onOpenChange={open=>!open&&setTarget(null)}><DialogContent><DialogHeader><DialogTitle>Reconcile interrupted drawer</DialogTitle></DialogHeader><p className="text-sm">Expected: <strong>{target?.expected_cash == null ? 'Unrecorded' : `Rs ${Number(target.expected_cash).toFixed(2)}`}</strong></p><div className="space-y-2"><Label>Actual counted cash</Label><Input type="number" min="0" step="0.01" value={actual} onChange={e=>setActual(e.target.value)} /></div><div className="space-y-2"><Label>Reconciliation note</Label><Input value={note} onChange={e=>setNote(e.target.value)} /></div><Button disabled={!actual||!note.trim()} onClick={()=>void reconcile()}>Complete reconciliation</Button></DialogContent></Dialog>
   </Tabs>;
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import '@/types/supabase_rpc';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -28,6 +28,8 @@ export default function TransactionCorrectionsPage() {
   const [reason, setReason] = useState('');
   const [correctionType, setCorrectionType] = useState<'reversal' | 'correction'>('reversal');
   const [replacementId, setReplacementId] = useState('');
+  const [posting, setPosting] = useState(false);
+  const submitting = useRef(false);
   const { toast } = useToast();
   const { compact, pageSize } = useDashboardPageSize(12, 305, 85);
   const { currentData, currentPage, totalPages, goToPage, canGoNext, canGoPrevious } =
@@ -53,25 +55,35 @@ export default function TransactionCorrectionsPage() {
     void load();
   }, [load]);
 
-  const correct = async () => {
-    if (!target) return;
-    const { error } = await supabase.rpc('reverse_completed_transaction', {
-      p_original_transaction_id: target.id,
-      p_reason: reason,
-      p_correction_type: correctionType,
-      p_replacement_transaction_id: replacementId || null,
-    });
-    if (error) {
-      toast({ title: 'Correction failed', description: error.message, variant: 'destructive' });
-      return;
-    }
-
-    toast({ title: 'Transaction corrected', description: 'The original is preserved and linked to its reversal.' });
-    setTarget(null);
+  function selectTransaction(transaction: TransactionRow | null) {
+    setTarget(transaction);
     setReason('');
     setReplacementId('');
     setCorrectionType('reversal');
-    void load();
+  }
+
+  const correct = async () => {
+    if (!target || submitting.current) return;
+    submitting.current = true;
+    setPosting(true);
+    try {
+      const { error } = await supabase.rpc('reverse_completed_transaction', {
+        p_original_transaction_id: target.id,
+        p_reason: reason.trim(),
+        p_correction_type: correctionType,
+        p_replacement_transaction_id: correctionType === 'correction' ? replacementId.trim() : null,
+      });
+      if (error) throw error;
+
+      toast({ title: 'Transaction corrected', description: 'The original is preserved and linked to its reversal.' });
+      selectTransaction(null);
+      await load();
+    } catch (error) {
+      toast({ title: 'Correction failed', description: (error as { message?: string }).message, variant: 'destructive' });
+    } finally {
+      submitting.current = false;
+      setPosting(false);
+    }
   };
 
   return (
@@ -94,7 +106,7 @@ export default function TransactionCorrectionsPage() {
                   <TableCell>{row.payment_method || '--'}</TableCell>
                   <TableCell>Rs {Number(row.total).toFixed(2)}</TableCell>
                   <TableCell>{row.correction_state}</TableCell>
-                  <TableCell><Button size="sm" variant="destructive" disabled={row.correction_state !== 'none'} onClick={() => setTarget(row)}>Correct</Button></TableCell>
+                  <TableCell><Button size="sm" variant="destructive" disabled={posting || row.correction_state !== 'none'} onClick={() => selectTransaction(row)}>Correct</Button></TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -112,20 +124,22 @@ export default function TransactionCorrectionsPage() {
           )}
         </CardContent>
       </Card>
-      <Dialog open={Boolean(target)} onOpenChange={open => !open && setTarget(null)}>
+      <Dialog open={Boolean(target)} onOpenChange={open => { if (!open && !submitting.current) selectTransaction(null); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Correct completed transaction</DialogTitle></DialogHeader>
           <p className="text-sm">This posts linked opposite stock and financial effects. The original bill remains unchanged.</p>
           <div className="space-y-2">
             <Label>Action</Label>
-            <Select value={correctionType} onValueChange={value => setCorrectionType(value as 'reversal' | 'correction')}>
+            <Select disabled={posting} value={correctionType} onValueChange={value => setCorrectionType(value as 'reversal' | 'correction')}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="reversal">Reverse only</SelectItem><SelectItem value="correction">Reverse and link replacement</SelectItem></SelectContent>
             </Select>
           </div>
-          {correctionType === 'correction' && <div className="space-y-2"><Label>Completed replacement transaction ID</Label><Input value={replacementId} onChange={event => setReplacementId(event.target.value)} /></div>}
-          <div className="space-y-2"><Label>Required reason</Label><Input value={reason} onChange={event => setReason(event.target.value)} /></div>
-          <Button variant="destructive" disabled={reason.trim().length < 3 || (correctionType === 'correction' && !replacementId)} onClick={() => void correct()}>Post correction</Button>
+          {correctionType === 'correction' && <div className="space-y-2"><Label htmlFor="correction-replacement">Completed replacement transaction ID</Label><Input id="correction-replacement" disabled={posting} value={replacementId} onChange={event => setReplacementId(event.target.value)} /></div>}
+          <div className="space-y-2"><Label htmlFor="correction-reason">Required reason</Label><Input id="correction-reason" disabled={posting} value={reason} onChange={event => setReason(event.target.value)} /></div>
+          <Button variant="destructive" disabled={posting || reason.trim().length < 3 || (correctionType === 'correction' && !replacementId.trim())} onClick={() => void correct()}>
+            {posting ? 'Posting…' : 'Post correction'}
+          </Button>
         </DialogContent>
       </Dialog>
     </div>

@@ -30,6 +30,8 @@ type Report = {
   sales: number;
   returns: number;
   discounts: number;
+  bottle_credit?: number;
+  close_blocker?: string | null;
   net: number;
   payments: Record<string, number>;
   expenses: Record<string, number>;
@@ -57,6 +59,7 @@ function totalsFor(report: Report): [string, number | null][] {
     ['Gross item sales', report.sales],
     ['Returns', report.returns],
     ['Discounts', report.discounts],
+    ['Empty bottle credits', report.bottle_credit ?? null],
     ['Net transaction total', report.net],
     ...Object.entries({ cash: 0, seylan: 0, dfcc: 0, credit: 0, ...report.payments })
       .map(([method, amount]): [string, number] => [paymentLabels[method] ?? method, amount]),
@@ -215,6 +218,7 @@ export default function DayClosingPage() {
 
   const countTotal = Object.entries(counts).reduce((total, [value, count]) => total + Number(value) * Number(count), 0);
   const visible = !loading && !error && report?.date === date ? report : null;
+  const closeBlocker = visible?.close_blocker;
 
   return (
     <section className="mx-auto max-w-6xl space-y-4">
@@ -237,12 +241,13 @@ export default function DayClosingPage() {
           </Label>
           <Button variant="outline" onClick={() => visible && downloadCashExcel(visible)} disabled={!visible || busy}>Download cash Excel</Button>
           <Button variant="outline" onClick={downloadReport} disabled={!visible || busy}>Download PDF</Button>
-          {visible && !visible.closed_at && <Button disabled={busy} onClick={() => {
+          {visible && !visible.closed_at && <Button disabled={busy || Boolean(closeBlocker)} aria-describedby={closeBlocker ? 'day-close-blocker' : undefined} onClick={() => {
             setActionError('');
             setConfirmClose(true);
           }}>Close day</Button>}
         </div>
       </header>
+      {closeBlocker && <p id="day-close-blocker" className="text-sm text-muted-foreground">{closeBlocker}</p>}
       {loading && <p role="status">Loading day closing…</p>}
       {error && <div role="alert" className="flex items-center gap-3"><p className="text-destructive">{error}</p>
         <Button variant="outline" onClick={() => setReload(value => value + 1)}>Retry</Button></div>}
@@ -271,7 +276,7 @@ export default function DayClosingPage() {
             <Card>
               <CardHeader><CardTitle>Safe cash and pay-in</CardTitle></CardHeader>
               <CardContent>
-                <form key={visible.date} onSubmit={saveCash} className="flex flex-wrap items-end gap-3">
+                <form key={JSON.stringify([visible.date, visible.safe_cash, visible.next_day_pay_in])} onSubmit={saveCash} className="flex flex-wrap items-end gap-3">
                   <Label className="grid gap-1.5">Safe cash (Rs)
                     <Input name="safe" type="number" min="0" step="0.01" max="999999999999.99" defaultValue={visible.safe_cash ?? ''} />
                   </Label>
@@ -353,7 +358,7 @@ export default function DayClosingPage() {
               Closing saves the final report and moves pending sales to the next open business day. Check drawer counts and safe cash before closing.
             </DialogDescription></DialogHeader>
           {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
-          <Button onClick={() => void closeDay()} disabled={busy}>Confirm close</Button>
+          <Button onClick={() => void closeDay()} disabled={busy || Boolean(closeBlocker)}>Confirm close</Button>
         </DialogContent>
       </Dialog>
     </section>
