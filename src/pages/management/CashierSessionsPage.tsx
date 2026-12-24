@@ -13,8 +13,10 @@ import { usePagination } from '@/hooks/usePagination';
 import { PaginationControls } from '@/components/ui/PaginationControls';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DashboardTabPanel } from '@/components/layout/DashboardTabPanel';
+import { drawerBusinessDate } from '@/lib/cashierDrawerDate';
+import { displayName } from '@/lib/displayName';
 
-interface SessionRow { id:string; cashier_id:string; terminal_id:string; status:string; business_date:string; opening_cash:number; opened_at:string; closed_at:string|null; expected_cash:number|null; actual_cash:number|null; cash_difference:number|null; reconciliation_note:string|null }
+interface SessionRow { id:string; cashier_id:string; terminal_id:string; status:string; business_date?:string|null; daily_drawer_date?:string|null; opening_cash:number; opened_at:string; closed_at:string|null; expected_cash:number|null; actual_cash:number|null; cash_difference:number|null; reconciliation_note:string|null }
 interface TerminalRow { id:string; label:string|null; last_seen_at:string; last_user_id:string|null }
 
 export default function CashierSessionsPage() {
@@ -26,6 +28,7 @@ export default function CashierSessionsPage() {
   const { compact, pageSize } = useDashboardPageSize(12, 330, 85);
   const sessionPage = usePagination({ data: sessions, itemsPerPage: pageSize });
   const terminalPage = usePagination({ data: terminals, itemsPerPage: Math.min(6, pageSize) });
+  const terminalNames = new Map(terminals.map(terminal => [terminal.id, terminal.label]));
   const load=async()=>{
     const [open, closed, terminalResult] = await Promise.all([
       supabase.from('cashier_sessions').select('*').neq('status', 'closed').order('opened_at'),
@@ -36,8 +39,9 @@ export default function CashierSessionsPage() {
     if(error){toast({title:'Could not load sessions',description:error.message,variant:'destructive'});return;}
     const rows = [...(open.data || []), ...(closed.data || [])] as SessionRow[];
     setSessions(rows);
-    if(!terminalResult.error)setTerminals((terminalResult.data||[]) as TerminalRow[]);
-    const ids=[...new Set(rows.map(row=>row.cashier_id))];
+    const loadedTerminals = (terminalResult.data || []) as TerminalRow[];
+    if (!terminalResult.error) setTerminals(loadedTerminals);
+    const ids = [...new Set([...rows.map(row => row.cashier_id), ...loadedTerminals.flatMap(terminal => terminal.last_user_id ? [terminal.last_user_id] : [])])];
     if(ids.length){const result=await supabase.from('profiles').select('id,full_name').in('id',ids);setNames(Object.fromEntries((result.data||[]).map(p=>[p.id,p.full_name])));}
   };
   useEffect(()=>{void load();},[]);
@@ -67,13 +71,13 @@ export default function CashierSessionsPage() {
       </TabsList>
     )}
     <DashboardTabPanel compact={compact} value="terminals">
-    <Card><CardHeader><CardTitle>Terminal activity</CardTitle></CardHeader><CardContent><div className="grid gap-3 md:grid-cols-3">{(compact ? terminalPage.currentData : terminals).map(terminal=><div key={terminal.id} className="rounded-lg border p-3"><p className="font-medium">{terminal.label||`Terminal ${terminal.id.slice(0,8)}`}</p><p className="text-sm text-muted-foreground">Last seen {new Date(terminal.last_seen_at).toLocaleString()}</p><p className="text-xs text-muted-foreground">{terminal.last_user_id?names[terminal.last_user_id]||terminal.last_user_id.slice(0,8):'No Cashier'}</p></div>)}</div></CardContent></Card>
+    <Card><CardHeader><CardTitle>Terminal activity</CardTitle></CardHeader><CardContent><div className="grid gap-3 md:grid-cols-3">{(compact ? terminalPage.currentData : terminals).map(terminal=><div key={terminal.id} className="rounded-lg border p-3"><p className="font-medium">{displayName(terminal.label, 'Unnamed register')}</p><p className="text-sm text-muted-foreground">Last seen {new Date(terminal.last_seen_at).toLocaleString()}</p><p className="text-xs text-muted-foreground">{terminal.last_user_id ? displayName(names[terminal.last_user_id], 'Unknown cashier') : 'No cashier'}</p></div>)}</div></CardContent></Card>
       {compact && (
         <PaginationControls compact currentPage={terminalPage.currentPage} totalPages={terminalPage.totalPages} onPageChange={terminalPage.goToPage} canGoNext={terminalPage.canGoNext} canGoPrevious={terminalPage.canGoPrevious} />
       )}
     </DashboardTabPanel>
     <DashboardTabPanel compact={compact} value="sessions">
-    <Card><CardHeader><CardTitle>Recent sessions</CardTitle></CardHeader><CardContent><Table><TableHeader><TableRow><TableHead>Cashier</TableHead><TableHead>Terminal</TableHead><TableHead>Business date</TableHead><TableHead>Opened</TableHead><TableHead>Status</TableHead><TableHead>Expected</TableHead><TableHead>Actual</TableHead><TableHead>Difference</TableHead><TableHead /></TableRow></TableHeader><TableBody>{(compact ? sessionPage.currentData : sessions).map(row=><TableRow key={row.id}><TableCell>{names[row.cashier_id]||row.cashier_id}</TableCell><TableCell className="font-mono text-xs">{row.terminal_id.slice(0,8)}</TableCell><TableCell>{row.business_date}</TableCell><TableCell>{new Date(row.opened_at).toLocaleString()}</TableCell><TableCell>{row.status.replace('_',' ')}</TableCell><TableCell>{row.expected_cash==null?'—':`Rs ${Number(row.expected_cash).toFixed(2)}`}</TableCell><TableCell>{row.actual_cash==null?'—':`Rs ${Number(row.actual_cash).toFixed(2)}`}</TableCell><TableCell>{row.cash_difference==null?'—':`Rs ${Number(row.cash_difference).toFixed(2)}`}</TableCell><TableCell>{row.status!=='closed'&&<Button size="sm" onClick={()=>{setActual('');setNote('');setTarget(row);}}>Reconcile</Button>}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>
+    <Card><CardHeader><CardTitle>Recent sessions</CardTitle></CardHeader><CardContent><Table><TableHeader><TableRow><TableHead>Cashier</TableHead><TableHead>Terminal</TableHead><TableHead>Business date</TableHead><TableHead>Opened</TableHead><TableHead>Status</TableHead><TableHead>Expected</TableHead><TableHead>Actual</TableHead><TableHead>Difference</TableHead><TableHead /></TableRow></TableHeader><TableBody>{(compact ? sessionPage.currentData : sessions).map(row=><TableRow key={row.id}><TableCell>{displayName(names[row.cashier_id], 'Unknown cashier')}</TableCell><TableCell>{displayName(terminalNames.get(row.terminal_id), 'Unnamed register')}</TableCell><TableCell>{drawerBusinessDate(row)}</TableCell><TableCell>{new Date(row.opened_at).toLocaleString()}</TableCell><TableCell>{row.status.replace('_',' ')}</TableCell><TableCell>{row.expected_cash==null?'—':`Rs ${Number(row.expected_cash).toFixed(2)}`}</TableCell><TableCell>{row.actual_cash==null?'—':`Rs ${Number(row.actual_cash).toFixed(2)}`}</TableCell><TableCell>{row.cash_difference==null?'—':`Rs ${Number(row.cash_difference).toFixed(2)}`}</TableCell><TableCell>{row.status!=='closed'&&<Button size="sm" onClick={()=>{setActual('');setNote('');setTarget(row);}}>Reconcile</Button>}</TableCell></TableRow>)}</TableBody></Table></CardContent></Card>
       {compact && (
         <PaginationControls compact currentPage={sessionPage.currentPage} totalPages={sessionPage.totalPages} onPageChange={sessionPage.goToPage} canGoNext={sessionPage.canGoNext} canGoPrevious={sessionPage.canGoPrevious} />
       )}

@@ -2,6 +2,14 @@ export const cashDenominations = ['5000', '2000', '1000', '500', '100', '50', '2
 export const formatCash = (amount: number | null) => amount === null ? 'Unrecorded'
   : `Rs ${amount.toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+export function parseCashCount(entries: Record<string, string>) {
+  const filled = cashDenominations.filter(value => (entries[value] ?? '') !== '');
+  if (!filled.length || filled.some(value => !/^[0-9]{1,7}$/.test(entries[value]))) return null;
+  const counts = Object.fromEntries(filled.map(value => [value, Number(entries[value])]));
+  const cents = filled.reduce((sum, value) => sum + Math.round(Number(value) * 100) * counts[value], 0);
+  return { counts, total: cents / 100 };
+}
+
 export type CashDrawer = {
   id: string; counter: string; cashier: string; closed_at: string | null;
   counts: Record<string, number> | null; counted_cash: number | null; expected_cash: number | null;

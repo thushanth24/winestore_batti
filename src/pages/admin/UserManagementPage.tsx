@@ -15,7 +15,7 @@ import { UserRole, useAuth } from '@/hooks/useAuth';
 import { Users, UserPlus, Edit, KeyRound } from 'lucide-react';
 import { usePagination } from '@/hooks/usePagination';
 import { PaginationControls } from '@/components/ui/PaginationControls';
-import { PIN_MAX_LENGTH, PIN_PATTERN, isValidPin } from '@/lib/pinPolicy';
+import { PIN_LENGTH, PIN_PATTERN, isValidPin } from '@/lib/pinPolicy';
 
 interface UserProfile {
   id: string;
@@ -176,7 +176,7 @@ export default function UserManagementPage() {
     if (!pinTargetUser || profile?.role !== 'super_admin') return;
 
     if (!isValidPin(pinValue)) {
-      toast({ title: 'Invalid PIN', description: 'Enter a four- or six-digit PIN', variant: 'destructive' });
+      toast({ title: 'Invalid PIN', description: `Enter a ${PIN_LENGTH}-digit PIN`, variant: 'destructive' });
       return;
     }
 
@@ -344,16 +344,16 @@ export default function UserManagementPage() {
             </DialogHeader>
             <form onSubmit={handleSetPin} className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="pin">Sign-in PIN (4 or 6 digits)</Label>
+                <Label htmlFor="pin">Sign-in PIN ({PIN_LENGTH} digits)</Label>
                 <Input
                   id="pin"
                   type="password"
                   inputMode="numeric"
                   pattern={PIN_PATTERN}
-                  maxLength={PIN_MAX_LENGTH}
+                  maxLength={PIN_LENGTH}
                   value={pinValue}
-                  onChange={(e) => setPinValue(e.target.value.replace(/\D/g, '').slice(0, PIN_MAX_LENGTH))}
-                  placeholder={'•'.repeat(PIN_MAX_LENGTH)}
+                  onChange={(e) => setPinValue(e.target.value.replace(/\D/g, '').slice(0, PIN_LENGTH))}
+                  placeholder={'•'.repeat(PIN_LENGTH)}
                   className="text-center text-2xl tracking-[0.5em]"
                   required
                 />

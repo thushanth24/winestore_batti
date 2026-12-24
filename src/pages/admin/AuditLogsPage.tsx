@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { Shield, Calendar, User } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import { displayName } from '@/lib/displayName';
 import '@/types/supabase_rpc';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
@@ -47,6 +48,8 @@ interface AccountAudit {
   occurred_at: string;
 }
 interface OperationalAudit { id:string; event_type:string; actor_id:string|null; subject_type:string; subject_id:string|null; details:Record<string,unknown>; occurred_at:string }
+
+const accountSubjectTypes = new Set(['profile', 'user', 'account']);
 
 export default function AuditLogsPage() {
   const [auditLogs, setAuditLogs] = useState<AuditLogWithProfiles[]>([]);
@@ -83,7 +86,10 @@ export default function AuditLogsPage() {
         .order('occurred_at', { ascending: false });
       if (accountsError) throw accountsError;
       setAccountLogs(accounts || []);
-      const accountIds = [...new Set((accounts || []).flatMap(log => [log.actor_id, log.target_id]))];
+      const accountIds = [...new Set([
+        ...(accounts || []).flatMap(log => [log.actor_id, log.target_id]),
+        ...(operational.data || []).flatMap(log => accountSubjectTypes.has(log.subject_type) && log.subject_id ? [log.subject_id] : []),
+      ])];
       if (accountIds.length) {
         const { data: names, error: namesError } = await supabase.from('profiles')
           .select('id, full_name').in('id', accountIds);
@@ -200,7 +206,7 @@ export default function AuditLogsPage() {
         {profile?.role === 'super_admin' && <TabsTrigger value="retention">Retention</TabsTrigger>}
       </TabsList>
       <TabsContent value="operational">
-      <Card><CardHeader><CardTitle>Operational Activity</CardTitle></CardHeader><CardContent><Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Event</TableHead><TableHead>Subject</TableHead><TableHead>Details</TableHead></TableRow></TableHeader><TableBody>{operationalLogsPage.currentData.map(log=><TableRow key={log.id}><TableCell>{new Date(log.occurred_at).toLocaleString()}</TableCell><TableCell>{log.event_type.replace(/_/g,' ')}</TableCell><TableCell>{log.subject_type} {log.subject_id?.slice(0,8)}</TableCell><TableCell className="max-w-md truncate font-mono text-xs">{JSON.stringify(log.details)}</TableCell></TableRow>)}{operationalLogs.length===0&&<TableRow><TableCell colSpan={4}>No operational activity in this period</TableCell></TableRow>}</TableBody></Table><DashboardPagination page={operationalLogsPage} /></CardContent></Card>
+      <Card><CardHeader><CardTitle>Operational Activity</CardTitle></CardHeader><CardContent><Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Event</TableHead><TableHead>Subject</TableHead><TableHead>Details</TableHead></TableRow></TableHeader><TableBody>{operationalLogsPage.currentData.map(log=><TableRow key={log.id}><TableCell>{new Date(log.occurred_at).toLocaleString()}</TableCell><TableCell>{log.event_type.replace(/_/g,' ')}</TableCell><TableCell>{accountSubjectTypes.has(log.subject_type) ? displayName(log.subject_id ? accountNames[log.subject_id] : null, 'Unknown user') : [log.subject_type, log.subject_id?.slice(0, 8)].filter(Boolean).join(' ')}</TableCell><TableCell className="max-w-md truncate font-mono text-xs">{JSON.stringify(log.details)}</TableCell></TableRow>)}{operationalLogs.length===0&&<TableRow><TableCell colSpan={4}>No operational activity in this period</TableCell></TableRow>}</TableBody></Table><DashboardPagination page={operationalLogsPage} /></CardContent></Card>
 
       </TabsContent>
       <TabsContent value="accounts">
@@ -217,8 +223,8 @@ export default function AuditLogsPage() {
               {accountLogsPage.currentData.map(log => <TableRow key={log.id}>
                 <TableCell>{new Date(log.occurred_at).toLocaleString()}</TableCell>
                 <TableCell>{log.action.replace('_', ' ')}</TableCell>
-                <TableCell>{accountNames[log.target_id] || log.target_id}</TableCell>
-                <TableCell>{accountNames[log.actor_id] || log.actor_id}</TableCell>
+                <TableCell>{displayName(accountNames[log.target_id], 'Unknown user')}</TableCell>
+                <TableCell>{displayName(accountNames[log.actor_id], 'Unknown user')}</TableCell>
                 <TableCell>{log.old_role !== log.new_role ? `${log.old_role} → ${log.new_role}` : '—'}</TableCell>
               </TableRow>)}
               {accountLogs.length === 0 && <TableRow><TableCell colSpan={5}>No account activity in this period</TableCell></TableRow>}

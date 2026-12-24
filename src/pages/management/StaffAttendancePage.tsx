@@ -1,3 +1,4 @@
+import { displayName } from '@/lib/displayName';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -96,10 +97,10 @@ function ShiftRegister() {
 
   const activeEmployees = employees.filter(employee => employee.is_active && ['staff', 'manager'].includes(employee.role));
   const employeeIds = new Set([...activeEmployees.map(employee => employee.id), ...shifts.map(shift => shift.employee_id), ...dailyMarks.map(mark => mark.employee_id)]);
-  const employeeNames = new Map(employees.map(employee => [employee.id, employee.full_name || employee.email]));
-  const terminalNames = new Map(terminals.map(terminal => [terminal.id, terminal.label || terminal.id.slice(0, 8)]));
-  const employeeName = (id: string) => employeeNames.get(id) ?? id.slice(0, 8);
-  const counterName = (id: string | null) => id ? terminalNames.get(id) ?? id.slice(0, 8) : 'Unassigned';
+  const employeeNames = new Map(employees.map(employee => [employee.id, employee.full_name]));
+  const terminalNames = new Map(terminals.map(terminal => [terminal.id, terminal.label]));
+  const employeeName = (id: string) => displayName(employeeNames.get(id), 'Unknown staff member');
+  const counterName = (id: string | null) => id ? displayName(terminalNames.get(id), 'Unnamed register') : 'Unassigned';
   const visibleShifts = shifts.filter(shift => (!employeeFilter || shift.employee_id === employeeFilter)
     && (!counterFilter || (shift.terminal_id ?? 'unassigned') === counterFilter));
   const summary = new Map<string, Totals>();

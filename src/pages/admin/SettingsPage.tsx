@@ -48,7 +48,7 @@ export default function SettingsPage() {
     try {
       const { error } = await supabase.rpc("set_manager_lock_pin", { p_pin: pin });
       if (error) throw error;
-      toast({ title: "PIN saved", description: "Managers must now enter this PIN to open the Products and Report tabs." });
+      toast({ title: "PIN saved", description: "Managers now need this PIN to open Catalog." });
       setPin("");
       setConfirmPin("");
       loadStatus();
@@ -86,8 +86,7 @@ export default function SettingsPage() {
             Manager Lock PIN
           </CardTitle>
           <CardDescription>
-            Managers must enter this PIN to open the <strong>Products</strong> and <strong>Report</strong> tabs in the
-            Manager Console. Only admins can set or change it.
+            Managers must enter this PIN to open and edit <strong>Catalog</strong>. The unlock lasts 30 minutes on their signed-in session.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">

@@ -13,6 +13,7 @@ import LoginPage from "@/components/auth/LoginPage";
 import PinLoginPage from "@/components/auth/PinLoginPage";
 import POSPage from "@/pages/pos/POSPage";
 import { lazy, Suspense } from "react";
+import { ManagerCatalogGate } from "@/components/ManagerCatalogGate";
 import { CashierSessionGate } from "@/components/pos/CashierSessionGate";
 
 // The cashier route stays eager. Reporting, PDFs and administration are split
@@ -87,7 +88,7 @@ const router = createBrowserRouter([
   },
   {
     path: "/dashboard/products",
-    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><ProductsPage /></DashboardLayoutWrapper></ProtectedRoute>,
+    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><ManagerCatalogGate><ProductsPage /></ManagerCatalogGate></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/purchases",
@@ -107,7 +108,7 @@ const router = createBrowserRouter([
   },
   {
     path: "/pos",
-    element: <ProtectedRoute allowedRoles={['staff', 'admin', 'super_admin']}><CashierSessionGate>{(cashDrawerAction) => <POSPage cashDrawerAction={cashDrawerAction} />}</CashierSessionGate></ProtectedRoute>,
+    element: <ProtectedRoute allowedRoles={['staff', 'admin', 'super_admin']}><CashierSessionGate>{(cashDrawerAction, needsClosing) => <POSPage cashDrawerAction={cashDrawerAction} needsClosing={needsClosing} />}</CashierSessionGate></ProtectedRoute>,
   },
   {
     path: "/manager",

@@ -8,7 +8,7 @@ import { Delete } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { withTimeout } from '@/lib/async';
 import { getDeviceId } from '@/lib/deviceMonitoring';
-import { PIN_MAX_LENGTH, isValidPin } from '@/lib/pinPolicy';
+import { PIN_LENGTH, isValidPin } from '@/lib/pinPolicy';
 
 const REQUEST_TIMEOUT_MS = 12000;
 const PROFILE_WAIT_MS = 15000;
@@ -131,11 +131,11 @@ export default function PinLoginPage() {
   }, []);
 
   const handleDigit = (digit: string) => {
-    if (isLocked || submitting || pin.length >= PIN_MAX_LENGTH) return;
+    if (isLocked || submitting || pin.length >= PIN_LENGTH) return;
     setError(null);
     const next = pin + digit;
     setPin(next);
-    if (next.length === PIN_MAX_LENGTH) void attemptLogin(next);
+    if (next.length === PIN_LENGTH) void attemptLogin(next);
   };
 
   const handleBackspace = () => {
@@ -213,7 +213,7 @@ export default function PinLoginPage() {
               className="mb-4 w-32 select-none lg:hidden"
             />
             <h1 className="text-2xl font-bold text-white">PIN Sign In</h1>
-            <p className="text-sm text-slate-400 mt-1">Enter your PIN. For four digits, tap Sign In.</p>
+            <p className="text-sm text-slate-400 mt-1">Enter your {PIN_LENGTH}-digit PIN to continue</p>
           </div>
 
           <motion.div
@@ -221,7 +221,7 @@ export default function PinLoginPage() {
             transition={{ duration: 0.35 }}
             className={`flex justify-center gap-3 mb-6 ${submitting ? 'animate-pulse' : ''}`}
           >
-            {Array.from({ length: PIN_MAX_LENGTH }).map((_, i) => (
+            {Array.from({ length: PIN_LENGTH }).map((_, i) => (
               <div
                 key={i}
                 className={`h-4 w-4 rounded-full border-2 transition-colors ${
@@ -297,10 +297,6 @@ export default function PinLoginPage() {
               <Delete className="h-5 w-5" />
             </button>
           </div>
-
-          <Button type="button" className="mt-4 h-12 w-full" disabled={isLocked || submitting || !isValidPin(pin)} onClick={() => void attemptLogin(pin)}>
-            Sign In
-          </Button>
 
           <div className="text-center mt-8">
             <Link to="/login" className="text-sm text-slate-500 hover:text-slate-300 transition-colors">

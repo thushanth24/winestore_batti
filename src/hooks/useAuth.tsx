@@ -283,7 +283,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!profileResult.error && (profileResult.data.role === 'staff' || !profileResult.data.is_active)) {
         await supabase.auth.signOut({ scope: 'local' });
         return { error: new AuthError(profileResult.data.role === 'staff'
-          ? 'Salesmen / Cashiers must use the six-digit PIN sign-in.'
+          ? 'Salesmen / Cashiers must use PIN sign-in.'
           : 'This account is inactive.', 403) };
       }
     }

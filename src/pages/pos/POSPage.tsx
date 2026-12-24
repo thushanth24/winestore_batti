@@ -30,7 +30,7 @@ import { loadStaffPOSGrid, type StaffPOSGrid } from '@/lib/staffPOSGrid';
 import { WINESTORE_RELEASE } from '@/lib/appRelease';
 import { addDiagnosticBreadcrumb, recordDiagnosticError } from '@/lib/deviceMonitoring';
 import { getDeviceId } from '@/lib/deviceMonitoring';
-import { getCachedCashierSession } from '@/hooks/useCashierSession';
+import { drawerNeedsClosing, getCachedCashierSession } from '@/hooks/useCashierSession';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 
@@ -191,7 +191,7 @@ function CartLineRow({
   );
 }
 
-export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disabled: boolean) => React.ReactNode }) {
+export default function POSPage({ cashDrawerAction, needsClosing = false }: { cashDrawerAction?: (disabled: boolean) => React.ReactNode; needsClosing?: boolean }) {
   const { profile, signOut } = useAuth();
   const { toast } = useToast();
 
@@ -898,6 +898,9 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
     if (!profile?.id) throw new Error('The cashier session is not available.');
     const activeSession = getCachedCashierSession(profile.id);
     if (!activeSession) throw new Error('Open a cash drawer before completing a transaction.');
+    if (profile.role === 'staff' && drawerNeedsClosing(activeSession)) {
+      throw new Error('Close the previous day’s drawer before completing a transaction.');
+    }
     const operation = createOfflineOperation({
       cashierId: profile.id,
       kind,
@@ -1114,8 +1117,8 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
       }}
     >
       {/* Header */}
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-slate-900 px-3 py-2 text-white sm:px-4">
-        <div className="flex shrink-0 items-center gap-3">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-slate-900 px-3 py-2 text-white sm:px-4 2xl:justify-between 2xl:gap-x-5 2xl:px-6">
+        <div className="flex shrink-0 items-center gap-3 2xl:gap-4">
           <ShoppingCart className="h-6 w-6 text-emerald-400" />
           <span className="text-lg font-bold tracking-tight">
             POS <span className="text-sm font-semibold text-emerald-400">- {WINESTORE_RELEASE}</span>
@@ -1143,7 +1146,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
             </AlertDialogContent>
           </AlertDialog>
         </div>
-        <div className="relative order-3 w-full min-w-0 sm:order-none sm:w-auto sm:flex-1 sm:basis-40 xl:max-w-80">
+        <div className="relative order-3 w-full min-w-0 sm:order-none sm:w-auto sm:flex-1 sm:basis-40 xl:max-w-80 2xl:max-w-xl">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <Input
             ref={searchInputRef}
@@ -1170,11 +1173,11 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
             </button>
           )}
         </div>
-        <div className="order-4 flex w-full flex-wrap items-center gap-2 xl:order-none xl:w-auto">
+        <div className="order-4 flex w-full flex-wrap items-center gap-2 xl:order-none xl:w-auto 2xl:gap-3">
           <Button
             type="button"
             variant="outline"
-            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 bg-white text-slate-900 ${bottleCredit > 0 ? 'border-blue-400 bg-blue-50 text-blue-800' : ''}`}
+            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 2xl:px-4 bg-white text-slate-900 ${bottleCredit > 0 ? 'border-blue-400 bg-blue-50 text-blue-800' : ''}`}
             onClick={() => setBottleDialogOpen(true)}
             disabled={bottlePrices.length === 0 || entryMode === 'damage'}
           >
@@ -1186,7 +1189,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
           <Button
             type="button"
             variant="outline"
-            className="h-10 shrink-0 gap-2 px-2.5 sm:px-3 bg-white text-red-600 hover:bg-red-50 hover:text-red-700"
+            className="h-10 shrink-0 gap-2 px-2.5 sm:px-3 2xl:px-4 bg-white text-red-600 hover:bg-red-50 hover:text-red-700"
             onClick={clearCart}
             disabled={cart.length === 0 && returnCart.length === 0 && damageCart.length === 0 && bottleCredit === 0 && !lastSubmittedBill}
           >
@@ -1196,7 +1199,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
           <Button
             type="button"
             variant="outline"
-            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 ${entryMode === 'return' ? 'border-orange-400 bg-orange-100 text-orange-800' : 'bg-white text-orange-600 hover:bg-orange-50 hover:text-orange-700'}`}
+            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 2xl:px-4 ${entryMode === 'return' ? 'border-orange-400 bg-orange-100 text-orange-800' : 'bg-white text-orange-600 hover:bg-orange-50 hover:text-orange-700'}`}
             onClick={() => setEntryMode((mode) => mode === 'return' ? 'sale' : 'return')}
             disabled={entryMode === 'damage'}
           >
@@ -1206,7 +1209,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
           <Button
             type="button"
             variant="outline"
-            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 ${entryMode === 'damage' ? 'border-red-500 bg-red-600 text-white hover:bg-red-700 hover:text-white' : 'bg-white text-red-700 hover:bg-red-50 hover:text-red-800'}`}
+            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 2xl:px-4 ${entryMode === 'damage' ? 'border-red-500 bg-red-600 text-white hover:bg-red-700 hover:text-white' : 'bg-white text-red-700 hover:bg-red-50 hover:text-red-800'}`}
             onClick={() => {
               setLastSubmittedBill(null);
               setEntryMode((mode) => mode === 'damage' ? 'sale' : 'damage');
@@ -1216,7 +1219,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
             {entryMode === 'damage' ? 'Back to Sale' : 'Record Damage'}
           </Button>
         </div>
-        <div className="ml-auto flex min-w-0 items-center gap-2 text-sm">
+        <div className="ml-auto flex min-w-0 items-center gap-2 text-sm 2xl:ml-0 2xl:gap-3">
           {(!isOnline || queuedCount > 0 || queueError) && (
             <button
               type="button"
@@ -1259,7 +1262,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
               <UserRound className="h-4 w-4" />
             </div>
-            <span className="hidden max-w-28 truncate font-medium text-white sm:inline" title={profile?.full_name}>{profile?.full_name}</span>
+            <span className="hidden max-w-28 truncate font-medium text-white sm:inline 2xl:max-w-52" title={profile?.full_name}>{profile?.full_name}</span>
           </div>
           <AppUpdateButton
             hasUnsavedWork={cart.length > 0 || returnCart.length > 0 || damageCart.length > 0 || selectedBottles.length > 0}
@@ -1267,6 +1270,11 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
           />
         </div>
       </header>
+      {needsClosing && (
+        <p role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-900">
+          Close the previous day’s drawer and enter the counted cash before starting today’s sales.
+        </p>
+      )}
 
       <div className="flex flex-1 min-h-0">
         {/* Product browser */}
@@ -1697,7 +1705,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
                 {entryMode === 'damage' ? (
                   <Button
                     onClick={handleRecordDamage}
-                    disabled={charging || damageCart.length === 0}
+                    disabled={needsClosing || charging || damageCart.length === 0}
                     size="lg"
                     className="h-12 w-full bg-red-600 text-base font-bold hover:bg-red-700"
                   >
@@ -1707,7 +1715,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
                 ) : payoutOnly ? (
                   <Button
                     onClick={handleSubmitBottlePayout}
-                    disabled={charging}
+                    disabled={needsClosing || charging}
                     size="lg"
                     className="h-12 w-full bg-blue-600 text-base font-semibold hover:bg-blue-700"
                   >
@@ -1722,7 +1730,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
                         void handleCompleteSale();
                       }
                     }}
-                    disabled={charging || (cart.length === 0 && returnCart.length === 0)}
+                    disabled={needsClosing || charging || (cart.length === 0 && returnCart.length === 0)}
                     size="lg"
                     className={`w-full h-12 text-base font-semibold ${
                       refundDue
@@ -1984,7 +1992,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
               </div>
               <Button
                 className="h-16 w-full text-xl font-bold sm:h-20 sm:text-2xl"
-                disabled={charging || !creditCustomerId || (creditMode === 'partial' && !validCreditPart)}
+                disabled={needsClosing || charging || !creditCustomerId || (creditMode === 'partial' && !validCreditPart)}
                 onClick={() => {
                   setCheckoutDetailsOpen(false);
                   void handleCompleteSale();
@@ -2041,7 +2049,7 @@ export default function POSPage({ cashDrawerAction }: { cashDrawerAction?: (disa
               <Button
                 type="button"
                 className="h-16 w-full text-xl font-bold sm:h-20 sm:text-2xl"
-                disabled={charging || !selectedCardTerminal || (paymentMethod === 'split' && !validSplitCash)}
+                disabled={needsClosing || charging || !selectedCardTerminal || (paymentMethod === 'split' && !validSplitCash)}
                 onClick={() => {
                   if (!selectedCardTerminal) return;
                   setCheckoutDetailsOpen(false);

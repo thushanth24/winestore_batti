@@ -1,4 +1,4 @@
-import { SupabaseClient, PostgrestResponse } from '@supabase/supabase-js';
+import { SupabaseClient, PostgrestResponse, PostgrestSingleResponse } from '@supabase/supabase-js';
 
 type Json =
   | string
@@ -283,11 +283,19 @@ declare module '@supabase/supabase-js' {
     rpc<T = unknown>(fn: 'register_pos_terminal', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
     rpc<T = unknown>(fn: 'get_active_cashier_session', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
     rpc<T = unknown>(fn: 'open_cashier_session', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
+    rpc<T = string>(fn: 'get_cashier_drawer_day_status'): Promise<PostgrestSingleResponse<T>>;
+    rpc<T = number>(fn: 'get_assigned_opening_cash'): Promise<PostgrestSingleResponse<T>>;
+    rpc<T = unknown>(fn: 'save_daily_cash_distribution', params: { p_date: string; p_deposit: number; p_allocations: Record<string, number> }): Promise<PostgrestSingleResponse<T>>;
     rpc<T = unknown>(fn: 'record_cash_movement', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
     rpc<T = unknown>(fn: 'cashier_session_expected_cash', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
     rpc<T = unknown>(fn: 'close_cashier_session', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
+    rpc<T = unknown>(fn: 'close_cashier_session_with_count', params: { p_session_id: string; p_terminal_id: string; p_counts: Record<string, number> }): Promise<PostgrestSingleResponse<T>>;
+    rpc<T = unknown>(fn: 'confirm_day_closing_drawer', params: { p_date: string; p_session_id: string; p_counts: Record<string, number> }): Promise<PostgrestSingleResponse<T>>;
     rpc<T = unknown>(fn: 'reconcile_cashier_session', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
+    rpc<T = boolean>(fn: 'manager_catalog_unlocked'): Promise<PostgrestSingleResponse<T>>;
+    rpc<T = string>(fn: 'unlock_manager_catalog', params: { p_pin: string }): Promise<PostgrestSingleResponse<T>>;
     rpc<T = unknown>(fn: 'reverse_completed_transaction', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
+    rpc<T = string>(fn: 'correct_pos_transaction', params: Record<string, unknown>): Promise<PostgrestSingleResponse<T>>;
     rpc<T = unknown>(fn: 'configure_audit_retention', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
     rpc<T = unknown>(fn: 'pos_monitor_heartbeat_v2', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
     rpc<T = unknown>(fn: 'cashier_record_credit_payment', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;

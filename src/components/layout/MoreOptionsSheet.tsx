@@ -63,7 +63,7 @@ export function MoreOptionsSheet({ isOpen, onClose }: MoreOptionsSheetProps) {
     { icon: BarChart3, label: 'Day Closing', href: '/dashboard/day-closing' },
     { icon: CalendarClock, label: 'Staff Attendance', href: '/dashboard/staff-attendance' },
     { icon: BarChart3, label: 'Reports', href: '/dashboard/reports' },
-    { icon: Package, label: 'Products', href: '/dashboard/products' },
+    { icon: Package, label: 'Catalog', href: '/dashboard/products' },
     { icon: Package2, label: 'Categories', href: '/dashboard/categories' },
     { icon: AlertTriangle, label: 'Damage Reports', href: '/dashboard/damage-reports' },
   ];
@@ -74,7 +74,7 @@ export function MoreOptionsSheet({ isOpen, onClose }: MoreOptionsSheetProps) {
 
   const getVisibleItems = () => {
     if (profile?.role === 'manager') return [
-      { icon: Package, label: 'Products', href: '/dashboard/products' },
+      { icon: Package, label: 'Catalog', href: '/dashboard/products' },
       { icon: Package2, label: 'Categories', href: '/dashboard/categories' },
       { icon: ClipboardCheck, label: 'Stock Counts', href: '/dashboard/stock-update' },
       { icon: Package, label: 'Shelf Stock', href: '/dashboard/stock-overview' },

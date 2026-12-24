@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import { WINESTORE_RELEASE } from '@/lib/appRelease';
+import { displayName } from '@/lib/displayName';
 
 interface DeviceRow {
   user_id: string;
@@ -240,7 +241,7 @@ export default function DeviceHealthPage() {
   };
 
   const openRegistration = (device: DeviceRow) => {
-    const account = device.account_name || device.terminal_name;
+    const account = displayName(device.account_name, displayName(device.terminal_name, 'Staff'));
     const staffNumber = account.match(/staff\s*0?(\d+)/i)?.[1];
     setTerminalLabel(device.role === 'manager' ? 'Manager POS' : staffNumber ? `Staff POS ${staffNumber}` : `${account} POS`);
     setRegistrationTarget(device);
@@ -273,6 +274,8 @@ export default function DeviceHealthPage() {
   const { pageSize } = useDashboardPageSize(12, 300, 85);
   const devicesPage = usePagination({ data: devices, itemsPerPage: pageSize });
   const candidatesPage = usePagination({ data: candidates, itemsPerPage: pageSize });
+  const browserNames = new Map(candidates.flatMap(device => device.device_id ? [device.device_id] : [])
+    .sort().map((id, index) => [id, `Browser ${index + 1}`]));
   const heldPage = usePagination({ data: held, itemsPerPage: pageSize });
   const errorsPage = usePagination({ data: errors, itemsPerPage: pageSize });
 
@@ -315,7 +318,7 @@ export default function DeviceHealthPage() {
               <TableBody>
                 {devicesPage.currentData.map((device, index) => (
                   <TableRow key={device.device_id || `${device.user_id}-${index}`}>
-                    <TableCell><div className="flex items-center gap-2"><Monitor className="h-4 w-4 text-slate-400" /><div><p className="font-medium text-slate-900">{device.terminal_name}</p><p className="text-xs capitalize text-slate-500">{device.account_name || device.role.replace('_', ' ')}</p></div></div></TableCell>
+                    <TableCell><div className="flex items-center gap-2"><Monitor className="h-4 w-4 text-slate-400" /><div><p className="font-medium text-slate-900">{displayName(device.terminal_name, 'Unnamed register')}</p><p className="text-xs capitalize text-slate-500">{displayName(device.account_name, device.role.replace('_', ' '))}</p></div></div></TableCell>
                     <TableCell><StatusBadge status={deviceStatus(device, clock)} /></TableCell>
                     <TableCell><span className={device.queue_count ? 'font-semibold text-amber-700' : 'text-slate-500'}>{device.queue_count}</span></TableCell>
                     <TableCell className="whitespace-nowrap text-sm">{formatTime(device.last_seen)}</TableCell>
@@ -343,10 +346,10 @@ export default function DeviceHealthPage() {
           <TableHeader><TableRow><TableHead>Account</TableHead><TableHead>Last seen</TableHead><TableHead>Version</TableHead><TableHead>Browser device</TableHead><TableHead>Platform</TableHead><TableHead className="text-right">Action</TableHead></TableRow></TableHeader>
           <TableBody>
             {candidatesPage.currentData.map((device) => <TableRow key={device.device_id || device.user_id}>
-              <TableCell><p className="font-medium">{device.account_name || device.terminal_name}</p><p className="text-xs capitalize text-slate-500">{device.role.replace('_', ' ')}</p></TableCell>
+              <TableCell><p className="font-medium">{displayName(device.account_name, 'Unknown user')}</p><p className="text-xs capitalize text-slate-500">{device.role.replace('_', ' ')}</p></TableCell>
               <TableCell className="whitespace-nowrap">{formatTime(device.last_seen)}</TableCell>
               <TableCell><DeviceVersion version={device.app_version} /></TableCell>
-              <TableCell className="font-mono text-xs">{device.device_id?.slice(0, 8) || '—'}</TableCell>
+              <TableCell>{browserNames.get(device.device_id ?? '') ?? 'Unidentified browser'}</TableCell>
               <TableCell className="max-w-56 truncate text-sm text-slate-500" title={device.user_agent || ''}>{device.platform || 'Unknown'}</TableCell>
               <TableCell className="text-right"><Button size="sm" onClick={() => openRegistration(device)}>{device.current_official_device_id ? 'Replace official' : 'Register official'}</Button></TableCell>
             </TableRow>)}
@@ -366,7 +369,7 @@ export default function DeviceHealthPage() {
               <TableHeader><TableRow><TableHead>Terminal</TableHead><TableHead>Type</TableHead><TableHead>Bill time</TableHead><TableHead>Attempts</TableHead><TableHead>Reason</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Review</TableHead></TableRow></TableHeader>
               <TableBody>
                 {heldPage.currentData.map((operation) => <TableRow key={operation.operation_id}>
-                  <TableCell className="font-medium">{operation.terminal_name}</TableCell>
+                  <TableCell className="font-medium">{displayName(operation.terminal_name, 'Unnamed register')}</TableCell>
                   <TableCell className="capitalize">{operation.kind.replace(/_/g, ' ')}</TableCell>
                   <TableCell className="whitespace-nowrap">{formatTime(operation.pos_created_at)}</TableCell>
                   <TableCell>{operation.attempts}</TableCell>
@@ -391,7 +394,7 @@ export default function DeviceHealthPage() {
             {errorsPage.currentData.map((error) => (
               <button key={error.id} type="button" onClick={() => setSelected(error)} className="flex w-full items-start gap-3 p-4 text-left transition-colors hover:bg-slate-50">
                 <span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${error.resolved_at ? 'bg-slate-300' : error.severity === 'critical' ? 'bg-red-600' : error.severity === 'warning' ? 'bg-amber-500' : 'bg-red-400'}`} />
-                <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-900">{error.terminal_name}</p>{error.is_manual && <Badge variant="outline">Problem report</Badge>}{error.resolved_at && <Badge variant="secondary">Resolved</Badge>}{error.occurrence_count > 1 && <Badge variant="outline">{error.occurrence_count} times</Badge>}</div><p className="mt-1 truncate text-sm text-slate-700">{error.message}</p><p className="mt-1 text-xs text-slate-500">{error.source} · {formatTime(error.last_occurred_at)} · {error.queue_count} queued</p></div>
+                <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-900">{displayName(error.terminal_name, 'Unnamed register')}</p>{error.is_manual && <Badge variant="outline">Problem report</Badge>}{error.resolved_at && <Badge variant="secondary">Resolved</Badge>}{error.occurrence_count > 1 && <Badge variant="outline">{error.occurrence_count} times</Badge>}</div><p className="mt-1 truncate text-sm text-slate-700">{error.message}</p><p className="mt-1 text-xs text-slate-500">{error.source} · {formatTime(error.last_occurred_at)} · {error.queue_count} queued</p></div>
               </button>
             ))}
             {!loading && errors.length === 0 && <div className="py-12 text-center text-sm text-slate-500">No client errors reported in the last 30 days.</div>}
@@ -403,7 +406,7 @@ export default function DeviceHealthPage() {
       </TabsContent>
       <Dialog open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader><DialogTitle>{selected?.is_manual ? 'Terminal problem report' : 'Client error details'}</DialogTitle><DialogDescription>{selected?.terminal_name} · {formatTime(selected?.last_occurred_at || null)}</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>{selected?.is_manual ? 'Terminal problem report' : 'Client error details'}</DialogTitle><DialogDescription>{displayName(selected?.terminal_name, 'Unnamed register')} · {formatTime(selected?.last_occurred_at || null)}</DialogDescription></DialogHeader>
           {selected && <div className="space-y-4 text-sm">
             <div className="rounded-lg border bg-slate-50 p-3"><p className="font-semibold text-slate-900">{selected.error_code ? `${selected.error_code}: ` : ''}{selected.message}</p>{selected.details && <p className="mt-2 whitespace-pre-wrap text-slate-600">{selected.details}</p>}{selected.hint && <p className="mt-2 text-slate-600">Hint: {selected.hint}</p>}</div>
             <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4"><div><dt className="text-slate-500">Source</dt><dd className="font-medium">{selected.source}</dd></div><div><dt className="text-slate-500">Queue</dt><dd className="font-medium">{selected.queue_count}</dd></div><div><dt className="text-slate-500">Version</dt><dd className="font-medium">{selected.app_version || '—'}</dd></div><div><dt className="text-slate-500">Page</dt><dd className="truncate font-medium">{selected.path || '—'}</dd></div></dl>
@@ -416,7 +419,7 @@ export default function DeviceHealthPage() {
 
       <Dialog open={Boolean(registrationTarget)} onOpenChange={(open) => !open && setRegistrationTarget(null)}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>{registrationTarget?.current_official_device_id ? 'Replace official terminal' : 'Register official terminal'}</DialogTitle><DialogDescription>{registrationTarget?.account_name || registrationTarget?.terminal_name} · Browser {registrationTarget?.device_id?.slice(0, 8)}. Only this browser will contribute health, errors, and held bills for the account.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>{registrationTarget?.current_official_device_id ? 'Replace official terminal' : 'Register official terminal'}</DialogTitle><DialogDescription>{displayName(registrationTarget?.account_name, 'Unknown user')} · {browserNames.get(registrationTarget?.device_id ?? '') ?? 'Unidentified browser'}. Only this browser will contribute health, errors, and held bills for the account.</DialogDescription></DialogHeader>
           <div className="space-y-2"><Label htmlFor="terminal-label">Terminal name</Label><Input id="terminal-label" value={terminalLabel} onChange={(event) => setTerminalLabel(event.target.value.slice(0, 80))} placeholder="Staff POS 1" /></div>
           {registrationTarget?.current_official_device_id && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This account already has an official browser. Confirming will replace it; the previous browser becomes a temporary session.</div>}
           <DialogFooter><Button variant="outline" onClick={() => setRegistrationTarget(null)} disabled={registering}>Cancel</Button><Button onClick={() => void registerOfficialDevice()} disabled={registering || !terminalLabel.trim()}>{registering ? 'Registering…' : 'Confirm registration'}</Button></DialogFooter>
@@ -425,7 +428,7 @@ export default function DeviceHealthPage() {
 
       <Dialog open={Boolean(selectedHeld)} onOpenChange={(open) => !open && setSelectedHeld(null)}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader><DialogTitle>Held transaction</DialogTitle><DialogDescription>{selectedHeld?.terminal_name} · {formatTime(selectedHeld?.pos_created_at || null)}</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Held transaction</DialogTitle><DialogDescription>{displayName(selectedHeld?.terminal_name, 'Unnamed register')} · {formatTime(selectedHeld?.pos_created_at || null)}</DialogDescription></DialogHeader>
           {selectedHeld && <div className="space-y-4 text-sm">
             <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-900"><p className="font-semibold">{selectedHeld.error_code || 'Synchronization error'}</p><p className="mt-1">{selectedHeld.error_message}</p><p className="mt-2 text-xs">Failed {selectedHeld.attempts} time{selectedHeld.attempts === 1 ? '' : 's'} · Status: {selectedHeld.status.replace(/_/g, ' ')}</p></div>
             <div><h3 className="mb-2 font-semibold">Sale items</h3><div className="divide-y rounded-lg border">{(selectedHeld.payload.items || []).map((item, index) => <div key={`${item.product_id}-${index}`} className="flex justify-between p-3"><span>{productNames[item.product_id] || item.product_id}</span><span>{item.quantity} × Rs{Number(item.unit_price).toFixed(2)}</span></div>)}{!selectedHeld.payload.items?.length && <p className="p-3 text-slate-500">No sale items.</p>}</div></div>
