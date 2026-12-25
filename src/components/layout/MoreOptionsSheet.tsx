@@ -16,6 +16,7 @@ import {
   X,
   ClipboardCheck,
   CalendarClock,
+  ShoppingCart,
 } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -78,6 +79,7 @@ export function MoreOptionsSheet({ isOpen, onClose }: MoreOptionsSheetProps) {
     if (profile?.role === 'manager') return [
       { icon: Package, label: 'Catalog', href: '/dashboard/products' },
       { icon: Package2, label: 'Categories', href: '/dashboard/categories' },
+      { icon: ShoppingCart, label: 'Add Purchase', href: '/dashboard/purchases' },
       { icon: ClipboardCheck, label: 'Stock Counts', href: '/dashboard/stock-update' },
       { icon: Package, label: 'Shelf Stock', href: '/dashboard/stock-overview' },
       { icon: Users, label: 'Customers & Credit', href: '/dashboard/customers-credit' },

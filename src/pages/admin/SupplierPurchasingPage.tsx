@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
+import { useAuth } from '@/hooks/useAuth';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DashboardFormRows } from '@/components/layout/DashboardFormRows';
 import { DashboardPagination } from '@/components/layout/DashboardPagination';
@@ -69,6 +70,8 @@ function csvValue(input: string | number) {
 
 export default function SupplierPurchasingPage() {
   const { toast } = useToast();
+  const { profile } = useAuth();
+  const canRecordPayment = profile?.role === 'admin' || profile?.role === 'super_admin';
   const [tab, setTab] = useState('orders');
   const [receiptStep, setReceiptStep] = useState('details');
   const [receiptError, setReceiptError] = useState('');
@@ -232,6 +235,7 @@ export default function SupplierPurchasingPage() {
 
   const recordPayment = (event: FormEvent<HTMLFormElement>, invoice: Invoice) => {
     event.preventDefault();
+    if (!canRecordPayment) return;
     const element = event.currentTarget;
     const data = new FormData(element);
     const payload = { p_invoice_id: invoice.id, p_payment_date: value(data, 'date'), p_method: value(data, 'method'),
@@ -432,7 +436,7 @@ export default function SupplierPurchasingPage() {
                         </div>
                       </dl>
 
-                      {balance > 0 && (
+                      {canRecordPayment && balance > 0 && (
                         <section className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 sm:p-4" aria-label="Record payment">
                           <h3 className="mb-3 font-semibold text-emerald-950">Record payment</h3>
                           <form onSubmit={(event) => recordPayment(event, invoice)} className="grid grid-cols-2 items-end gap-3">

@@ -56,7 +56,7 @@ const navigationItems: NavigationItem[] = [
   { icon: PanelsTopLeft, label: 'Dashboard', href: '/dashboard' },
   { icon: Wine, label: 'Catalog', href: '/dashboard/products', roles: ['manager', 'admin', 'super_admin'] },
   { icon: Tags, label: 'Categories', href: '/dashboard/categories', roles: ['manager', 'admin', 'super_admin'] },
-  { icon: ShoppingCart, label: 'Add Purchase', href: '/dashboard/purchases' },
+  { icon: ShoppingCart, label: 'Add Purchase', href: '/dashboard/purchases', roles: ['manager', 'admin', 'super_admin'] },
   { icon: ClipboardCheck, label: 'Stock Update', href: '/dashboard/stock-update', roles: ['manager', 'admin', 'super_admin'] },
   { icon: Boxes, label: 'Shelf Stock', href: '/dashboard/stock-overview', roles: ['manager', 'admin', 'super_admin'] },
   { icon: Recycle, label: 'Bottles', href: '/dashboard/bottles' },

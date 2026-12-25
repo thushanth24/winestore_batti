@@ -92,11 +92,11 @@ const router = createBrowserRouter([
   },
   {
     path: "/dashboard/purchases",
-    element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper><PurchasesPage /></DashboardLayoutWrapper></ProtectedRoute>,
+    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><PurchasesPage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/supplier-purchasing",
-    element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper plainBackground><SupplierPurchasingPage /></DashboardLayoutWrapper></ProtectedRoute>,
+    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper plainBackground><SupplierPurchasingPage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/stock-update",
