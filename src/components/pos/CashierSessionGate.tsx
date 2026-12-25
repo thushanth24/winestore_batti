@@ -4,25 +4,41 @@ import { drawerNeedsClosing, useCashierSession } from '@/hooks/useCashierSession
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { WalletCards } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { listPOSOperations, withPOSQueueLock } from '@/lib/offlinePos';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CashDenominationFields } from '@/components/pos/CashDenominationFields';
 import { formatCash, parseCashCount } from '@/lib/dailyCashWorksheet';
+import { editNumberDraft, isNumberDraft, RegisterKeypad, type RegisterNumberField } from '@/components/pos/RegisterKeypad';
 
 const message = (error: unknown) => error instanceof Error ? error.message : String((error as { message?: string })?.message || error);
 
-export function CashierSessionGate({ children }: { children: (cashDrawerAction: (disabled: boolean) => React.ReactNode, needsClosing: boolean) => React.ReactNode }) {
+export interface RegisterDrawerPanel {
+  content: React.ReactNode;
+  field: RegisterNumberField | null;
+  label: string;
+  confirmLabel: string;
+  canSubmit: boolean;
+  busy: boolean;
+  submit: () => void;
+  close: () => void;
+}
+
+export type RegisterDrawerActions = (disabled: boolean, beforeOpen: () => void) => React.ReactNode;
+
+export function CashierSessionGate({ children }: {
+  children: (cashDrawerAction: RegisterDrawerActions, needsClosing: boolean, drawerPanel: RegisterDrawerPanel | null) => React.ReactNode;
+}) {
   const { profile, signOut } = useAuth();
   const dailyDrawer = profile?.role === 'staff';
   const drawer = useCashierSession(profile?.id, dailyDrawer);
   const [opening, setOpening] = useState('');
-  const [dialog, setDialog] = useState(false);
+  const [drawerPanelOpen, setDrawerPanelOpen] = useState(false);
   const [action, setAction] = useState<'cash_in' | 'cash_out' | 'credit_payment' | 'close'>('cash_in');
   const [amount, setAmount] = useState('');
   const [counts, setCounts] = useState<Record<string, string>>({});
+  const [activeDenomination, setActiveDenomination] = useState<string>();
   const [reason, setReason] = useState('');
   const [expected, setExpected] = useState<number | null>(null);
   const [expectedUnavailable, setExpectedUnavailable] = useState(false);
@@ -36,7 +52,18 @@ export function CashierSessionGate({ children }: { children: (cashDrawerAction: 
   const counted = parseCashCount(counts);
   const difference = expected === null || !counted ? null : Math.round((counted.total - expected) * 100) / 100;
   const openingMismatch = opening !== '' && drawer.assignedOpeningCash !== null && Number(opening) !== drawer.assignedOpeningCash;
-  useEffect(()=>{if(dialog&&navigator.onLine)void supabase.from('credit_customers').select('id,name,outstanding_balance').eq('is_active',true).gt('outstanding_balance',0).order('name').then(({data})=>setCustomers((data||[]) as Array<{id:string;name:string;outstanding_balance:number}>));},[dialog]);
+  const canOpenDrawer = !busy && /\d/.test(opening) && isNumberDraft(opening) && !openingMismatch;
+  useEffect(()=>{if(drawerPanelOpen&&navigator.onLine)void supabase.from('credit_customers').select('id,name,outstanding_balance').eq('is_active',true).gt('outstanding_balance',0).order('name').then(({data})=>setCustomers((data||[]) as Array<{id:string;name:string;outstanding_balance:number}>));},[drawerPanelOpen]);
+
+  const submitOpening = async () => {
+    if (!canOpenDrawer || submitting.current) return;
+    submitting.current = true;
+    setBusy(true); setError(null);
+    try {
+      await drawer.open(Number(opening));
+      setOpening('');
+    } catch (err) { setError(message(err)); } finally { submitting.current = false; setBusy(false); }
+  };
 
   if (drawer.loading) return <div className="grid min-h-screen place-items-center bg-slate-950 text-white">Loading Cashier session…</div>;
   if (!drawer.session && dailyDrawer && drawer.dayStatus !== 'ready') {
@@ -62,23 +89,17 @@ export function CashierSessionGate({ children }: { children: (cashDrawerAction: 
     );
   }
   if (!drawer.session) return <div className="grid min-h-screen place-items-center bg-slate-950 p-6 text-white">
-    <form className="w-full max-w-sm space-y-5 rounded-2xl bg-slate-900 p-6 shadow-xl" onSubmit={async event => {
-      event.preventDefault();
-      if (busy || opening === '' || openingMismatch) return;
-      setBusy(true); setError(null);
-      try {
-        await drawer.open(Number(opening));
-        setOpening('');
-      } catch (err) { setError(message(err)); } finally { setBusy(false); }
-    }}>
+    <form className="w-full max-w-sm space-y-5 rounded-2xl bg-slate-900 p-6 shadow-xl" onSubmit={event => { event.preventDefault(); void submitOpening(); }}>
       <div><h1 className="text-2xl font-bold">Open cash drawer</h1><p className="mt-1 text-sm text-slate-400">Count the cash in the drawer and enter the amount to start taking sales.</p></div>
       {drawer.assignedOpeningCash !== null && (
         <p className="rounded-lg bg-slate-800 p-3 text-sm">Assigned opening cash <strong>{formatCash(drawer.assignedOpeningCash)}</strong></p>
       )}
-      <div className="space-y-2"><Label htmlFor="opening-cash">Opening cash</Label><Input id="opening-cash" type="number" min="0" step="0.01" value={opening} onChange={e => setOpening(e.target.value)} required className="bg-white text-slate-950" /></div>
+      <div className="space-y-2"><Label htmlFor="opening-cash">Opening cash</Label><Input id="opening-cash" inputMode="decimal" value={opening} onChange={event => { if (isNumberDraft(event.target.value)) setOpening(event.target.value); }} required disabled={busy} className="bg-white text-slate-950" /></div>
       {openingMismatch && <p role="status" className="text-sm text-amber-300">The cash you enter must match the assigned opening amount.</p>}
       {(error || drawer.error) && <p className="text-sm text-red-400">{error || drawer.error}</p>}
-      <Button className="w-full" disabled={busy || opening === '' || openingMismatch}>{busy ? 'Opening…' : 'Start session'}</Button>
+      <RegisterKeypad label="Opening cash" onKey={key => setOpening(value => editNumberDraft(value, key))}
+        onClear={() => setOpening('')} digitsDisabled={busy} confirmDisabled={!canOpenDrawer}
+        confirmLabel={busy ? 'Opening…' : 'Start session'} onConfirm={() => void submitOpening()} />
       <Button type="button" variant="outline" className="w-full border-slate-600 bg-transparent text-white hover:bg-slate-800 hover:text-white" disabled={busy} onClick={() => void signOut()}>
         Back to sign-in
       </Button>
@@ -89,17 +110,21 @@ export function CashierSessionGate({ children }: { children: (cashDrawerAction: 
   const selectAction = (nextAction: typeof action) => {
     setAction(nextAction);
     setError(null);
+    setAmount('');
+    setReason('');
     if (nextAction !== 'close') return;
 
-    setAmount('');
     setCounts({});
+    setActiveDenomination(undefined);
     setExpected(null);
     setExpectedUnavailable(false);
     void drawer.expectedCash().then(setExpected, () => setExpectedUnavailable(true));
   };
 
+  const canSubmit = !busy && (action === 'close' ? !!counted :
+    isNumberDraft(amount) && Number(amount) > 0 && (action === 'credit_payment' ? !!customerId : !!reason.trim()));
   const submit = async () => {
-    if (submitting.current) return;
+    if (!canSubmit || submitting.current) return;
     submitting.current = true;
     setBusy(true); setError(null);
     try {
@@ -126,59 +151,110 @@ export function CashierSessionGate({ children }: { children: (cashDrawerAction: 
         setCollectionMethod('cash');
       }
       else await drawer.moveCash(action, Number(amount), reason);
-      setDialog(false); setAmount(''); setReason(''); setExpected(null); setCustomerId('');
+      setDrawerPanelOpen(false); setAmount(''); setReason(''); setExpected(null); setCustomerId('');
     } catch (err) { setError(message(err)); } finally { submitting.current = false; setBusy(false); }
   };
-  return <>
-    {children(disabled => (
+  const field: RegisterNumberField | null = action === 'close'
+    ? activeDenomination ? {
+      label: 'Count Rs ' + activeDenomination,
+      value: counts[activeDenomination] ?? '',
+      onChange: value => setCounts(previous => ({ ...previous, [activeDenomination]: value })),
+      integerOnly: true,
+    } : null
+    : { label: 'Drawer amount', value: amount, onChange: setAmount };
+
+  const panel: RegisterDrawerPanel | null = drawerPanelOpen ? {
+    label: action === 'close' ? 'Close cash drawer' : 'Cash drawer',
+    field,
+    confirmLabel: action === 'close' ? 'Close session' : action === 'credit_payment' ? 'Record collection' : 'Record movement',
+    canSubmit,
+    busy,
+    submit: () => void submit(),
+    close: () => { if (!busy) setDrawerPanelOpen(false); },
+    content: (
       <>
-        <Button type="button" variant="outline" className="h-11 gap-2" disabled={drawer.needsClosing} onClick={() => {
-          if (action === 'close') {
-            setAmount('');
-            selectAction('cash_in');
-          }
-          setDialog(true);
-        }}>
-          <WalletCards className="h-4 w-4" />
-          Cash Drawer
-        </Button>
-        <Button type="button" variant="outline" className="h-11" disabled={disabled}
-          title={disabled ? 'Complete, hold, or clear the current bill before closing.' : undefined} onClick={() => {
-          setDialog(true);
-          selectAction('close');
-        }}>
-          Close Drawer
-        </Button>
+        {action === 'close' ? (
+          <>
+            <dl className="grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-3 text-sm" aria-live="polite">
+              <div><dt>Expected cash</dt><dd className="font-semibold">{expected === null ? expectedUnavailable ? 'Unavailable' : 'Loading...' : formatCash(expected)}</dd></div>
+              <div><dt>Counted cash</dt><dd className="font-semibold">{formatCash(counted?.total ?? null)}</dd></div>
+              {difference !== null && <div className="col-span-2"><dt>{difference < 0 ? 'Shortage' : difference > 0 ? 'Overage' : 'Difference'}</dt><dd className="font-semibold">{formatCash(Math.abs(difference))}</dd></div>}
+            </dl>
+            <p className="text-sm text-muted-foreground">
+              Select a denomination to enter its count. Enter zero for an empty drawer.
+              {dailyDrawer && !drawer.needsClosing && ' Closing ends your sales for today.'}
+            </p>
+            <CashDenominationFields counts={counts} disabled={busy} selectedValue={activeDenomination} onSelect={setActiveDenomination}
+              onChange={(value, count) => {
+                if (isNumberDraft(count, true)) setCounts(previous => ({ ...previous, [value]: count }));
+              }} />
+          </>
+        ) : (
+          <>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Drawer activity">
+              {(['cash_in', 'cash_out', 'credit_payment'] as const).map(value => (
+                <Button key={value} type="button" variant={action === value ? 'default' : 'outline'} aria-pressed={action === value}
+                  disabled={busy} onClick={() => { if (action !== value) selectAction(value); }}>
+                  {value === 'cash_in' ? 'Cash in' : value === 'cash_out' ? 'Cash out' : 'Credit payment'}
+                </Button>
+              ))}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="cash-drawer-amount">Amount</Label>
+                <Input id="cash-drawer-amount" inputMode="decimal" value={amount} disabled={busy}
+                  onChange={event => { if (isNumberDraft(event.target.value)) setAmount(event.target.value); }} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="cash-drawer-reason">{action === 'credit_payment' ? 'Note (optional)' : 'Reason'}</Label>
+                <Input id="cash-drawer-reason" value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
+              </div>
+              {action === 'credit_payment' && (
+                <>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="drawer-customer">Customer</Label>
+                    <Select value={customerId} onValueChange={setCustomerId} disabled={busy}>
+                      <SelectTrigger id="drawer-customer"><SelectValue placeholder="Select customer" /></SelectTrigger>
+                      <SelectContent>{customers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name} (Rs {Number(customer.outstanding_balance).toFixed(2)})</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="drawer-method">Payment method</Label>
+                    <Select value={collectionMethod} onValueChange={(method: typeof collectionMethod) => setCollectionMethod(method)} disabled={busy}>
+                      <SelectTrigger id="drawer-method"><SelectValue /></SelectTrigger>
+                      <SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="seylan">Seylan</SelectItem><SelectItem value="dfcc">DFCC</SelectItem></SelectContent>
+                    </Select>
+                  </div>
+                </>
+              )}
+            </div>
+          </>
+        )}
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       </>
-    ), drawer.needsClosing)}
-    <Dialog open={dialog} onOpenChange={open => { if (!busy) setDialog(open); }}><DialogContent className={action === 'close' ? 'max-h-[90dvh] overflow-y-auto sm:max-w-xl' : undefined}>
-      <DialogHeader>
-        <DialogTitle>{action === 'close' ? 'Close cash drawer' : 'Cash Drawer'}</DialogTitle>
-        <DialogDescription>
-          {action === 'close'
-            ? dailyDrawer && !drawer.needsClosing
-              ? 'Count each note and coin. Closing ends your sales for today.'
-              : 'Count each note and coin to close this drawer.'
-            : 'Record cash movements or credit payments.'}
-        </DialogDescription>
-      </DialogHeader>
-      {action !== 'close' && <div className="grid grid-cols-2 gap-2">
-        {(['cash_in','cash_out','credit_payment'] as const).map(value => <Button key={value} variant={action===value?'default':'outline'} disabled={busy} onClick={() => selectAction(value)}>{value==='cash_in'?'Cash In':value==='cash_out'?'Cash Out':'Credit Payment'}</Button>)}
-      </div>}
-      {action === 'close' ? <>
-        <dl className="grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-3 text-sm" aria-live="polite">
-          <div><dt>Expected cash</dt><dd className="font-semibold">{expected === null ? expectedUnavailable ? 'Unavailable' : 'Loading…' : formatCash(expected)}</dd></div>
-          <div><dt>Counted cash</dt><dd className="font-semibold">{formatCash(counted?.total ?? null)}</dd></div>
-          {difference !== null && <div className="col-span-2"><dt>{difference < 0 ? 'Shortage' : difference > 0 ? 'Overage' : 'Difference'}</dt><dd className="font-semibold">{formatCash(Math.abs(difference))}</dd></div>}
-        </dl>
-        <p className="text-sm text-muted-foreground">Leave unused denominations blank. For an empty drawer, enter zero.</p>
-        <CashDenominationFields counts={counts} disabled={busy} onChange={(value, count) => setCounts(previous => ({ ...previous, [value]: count }))} />
-      </> : <div className="space-y-2"><Label htmlFor="cash-drawer-amount">Amount</Label><Input id="cash-drawer-amount" type="number" min="0" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} /></div>}
-      {action==='credit_payment'&&<div className="space-y-2"><Label>Customer</Label><Select value={customerId} onValueChange={setCustomerId}><SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger><SelectContent>{customers.map(customer=><SelectItem key={customer.id} value={customer.id}>{customer.name} · Rs {Number(customer.outstanding_balance).toFixed(2)}</SelectItem>)}</SelectContent></Select></div>}
-      {action === 'credit_payment' && <div className="space-y-2"><Label>Payment method</Label><Select value={collectionMethod} onValueChange={(method: typeof collectionMethod) => setCollectionMethod(method)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="seylan">Seylan</SelectItem><SelectItem value="dfcc">DFCC</SelectItem></SelectContent></Select></div>}
-      {action!=='close' && <div className="space-y-2"><Label htmlFor="cash-drawer-reason">{action === 'credit_payment' ? 'Note (optional)' : 'Reason'}</Label><Input id="cash-drawer-reason" value={reason} onChange={e=>setReason(e.target.value)} /></div>}
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      <Button disabled={busy || (action === 'close' ? !counted : !amount || (action === 'credit_payment' ? !customerId || Number(amount) <= 0 : !reason.trim()))} onClick={()=>void submit()}>{busy?'Saving…':action==='close'?'Close session':action==='credit_payment'?'Record collection':'Record movement'}</Button>
-    </DialogContent></Dialog>
-  </>;
+    ),
+  } : null;
+
+  return children((disabled, beforeOpen) => (
+    <>
+      <Button type="button" variant="outline" className="h-11 gap-2" disabled={drawer.needsClosing || busy}
+        aria-pressed={drawerPanelOpen && action !== 'close'} onClick={() => {
+          beforeOpen();
+          if (!drawerPanelOpen || action === 'close') selectAction('cash_in');
+          setDrawerPanelOpen(true);
+        }}>
+        <WalletCards className="h-4 w-4" /> Cash Drawer
+      </Button>
+      <Button type="button" variant="outline" className="h-11" disabled={disabled || busy}
+        aria-pressed={drawerPanelOpen && action === 'close'}
+        title={disabled ? 'Complete, hold, or clear the current bill before closing.' : undefined}
+        onClick={() => {
+          beforeOpen();
+          if (!drawerPanelOpen || action !== 'close') selectAction('close');
+          setDrawerPanelOpen(true);
+        }}>
+        Close Drawer
+      </Button>
+    </>
+  ), drawer.needsClosing, panel);
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import '@/types/supabase_rpc';
@@ -6,12 +6,17 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { NumberPadDialog } from '@/components/pos/NumberPadDialog';
+import type { RegisterDrawerActions, RegisterDrawerPanel } from '@/components/pos/CashierSessionGate';
+import { editNumberDraft, isNumberDraft, RegisterKeypad, type RegisterNumberField } from '@/components/pos/RegisterKeypad';
 import { AppUpdateButton } from '@/components/AppUpdateButton';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
-import { Search, Plus, Minus, Trash2, ShoppingCart, LogOut, UserRound, Recycle, ArrowLeft, Image as ImageIcon, Type, Undo2, X, CloudOff, RefreshCw, BadgePercent, TriangleAlert } from 'lucide-react';
+import {
+  BadgePercent, Banknote, Barcode, CheckCircle2, CloudOff, CreditCard, Hash, Layers3,
+  LogOut, Minus, Pause, Plus, Printer, Receipt, Recycle, RefreshCw, Scale, ShoppingCart, Split,
+  Trash2, TriangleAlert, Undo2, UserRound, Wallet, X,
+} from 'lucide-react';
 import {
   POS_QUEUE_CHANGED_EVENT,
   POS_HELD_COMMAND_APPLIED_EVENT,
@@ -26,7 +31,7 @@ import {
   type OfflinePOSBottle,
   type OfflinePOSItem,
 } from '@/lib/offlinePos';
-import { loadStaffPOSGrid, type StaffPOSGrid } from '@/lib/staffPOSGrid';
+import { formatRegisterMoney, RegisterBillTable, RegisterReceiptPrint, type RegisterLine, type RegisterReceipt } from '@/components/pos/RegisterBill';
 import { WINESTORE_RELEASE } from '@/lib/appRelease';
 import { addDiagnosticBreadcrumb, recordDiagnosticError } from '@/lib/deviceMonitoring';
 import { getDeviceId } from '@/lib/deviceMonitoring';
@@ -39,17 +44,9 @@ interface Product {
   name: string;
   sku: string;
   barcode: string | null;
-  image_url: string | null;
   is_active?: boolean;
   price: number;
   current_stock: number;
-  category_id: string | null;
-  categories?: { name: string } | null;
-}
-
-interface Category {
-  id: string;
-  name: string;
 }
 
 interface BottlePrice {
@@ -78,139 +75,39 @@ interface ParkedBill {
   creditMode?: 'full' | 'partial';
 }
 
-interface LastSubmittedBill {
-  payments: Array<{ method: string; amount: number }>;
-  lines: Array<{
-    productId: string;
-    name: string;
-    quantity: number;
-    unitPrice: number;
-  }>;
-  returnLines: Array<{
-    productId: string;
-    name: string;
-    quantity: number;
-    unitPrice: number;
-  }>;
-  bottleCount: number;
-  bottleCredit: number;
-  discountAmount: number;
-  total: number;
-  customerName: string | null;
-}
-
 interface CreditCustomerOption { id: string; name: string; outstanding_balance: number; credit_limit: number | null }
 
-const SWIPE_DISMISS_THRESHOLD = 80;
 const MAX_BOTTLE_UNIT_PRICE = 99_999_999.99;
+const MAX_CASH_TENDER = 9_999_999_999.99;
+type CheckoutMethod = 'cash' | 'card' | 'split' | 'credit';
 
-function CartLineRow({
-  line,
-  formatMoney,
-  onChangeQuantity,
-  onRemove,
-}: {
-  line: CartLine;
-  formatMoney: (value: number) => string;
-  onChangeQuantity: (productId: string, delta: number) => void;
-  onRemove: (productId: string) => void;
+const paymentTiles = {
+  cash: { icon: Banknote, style: 'bg-emerald-300 text-emerald-950 hover:bg-emerald-200 focus-visible:ring-emerald-300' },
+  card: { icon: CreditCard, style: 'bg-sky-200 text-sky-950 hover:bg-sky-100 focus-visible:ring-sky-200' },
+  split: { icon: Split, style: 'bg-violet-200 text-violet-950 hover:bg-violet-100 focus-visible:ring-violet-200' },
+  credit: { icon: Wallet, style: 'bg-amber-200 text-amber-950 hover:bg-amber-100 focus-visible:ring-amber-200' },
+};
+
+export default function POSPage({ cashDrawerAction, needsClosing = false, drawerPanel }: {
+  cashDrawerAction?: RegisterDrawerActions;
+  needsClosing?: boolean;
+  drawerPanel?: RegisterDrawerPanel | null;
 }) {
-  const [dragX, setDragX] = useState(0);
-  const [dragging, setDragging] = useState(false);
-  const startXRef = useRef(0);
-
-  const handlePointerDown = (e: React.PointerEvent) => {
-    startXRef.current = e.clientX;
-    setDragging(true);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!dragging) return;
-    setDragX(Math.min(0, e.clientX - startXRef.current));
-  };
-
-  const endDrag = () => {
-    if (!dragging) return;
-    setDragging(false);
-    if (dragX < -SWIPE_DISMISS_THRESHOLD) {
-      onRemove(line.product.id);
-    } else {
-      setDragX(0);
-    }
-  };
-
-  return (
-    <div className="relative overflow-hidden rounded-xl">
-      <div className="absolute inset-0 flex items-center justify-end gap-2 rounded-xl bg-red-600 px-4 text-white">
-        <Trash2 className="h-5 w-5" />
-        <span className="text-sm font-medium">Remove</span>
-      </div>
-      <div
-        className="relative flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm touch-pan-y select-none"
-        style={{ transform: `translateX(${dragX}px)`, transition: dragging ? 'none' : 'transform 0.2s ease' }}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-      >
-        <Button
-          size="icon"
-          className="h-12 w-12 shrink-0 rounded-lg bg-red-600 text-white hover:bg-red-700"
-          onClick={() => onChangeQuantity(line.product.id, -1)}
-        >
-          <Minus className="h-5 w-5" />
-        </Button>
-
-        <div className="flex-1 min-w-0 flex items-center gap-2">
-          {line.product.image_url ? (
-            <img
-              src={line.product.image_url}
-              alt={line.product.name}
-              className="h-10 w-10 rounded-md object-cover border border-slate-200 shrink-0"
-            />
-          ) : (
-            <div className="h-10 w-10 rounded-md bg-slate-100 border border-slate-200 shrink-0" />
-          )}
-          <div className="min-w-0">
-            <div className="text-sm font-medium text-slate-900 truncate">{line.product.name}</div>
-            <div className="text-sm font-bold text-emerald-700">
-              {line.quantity} × {formatMoney(line.product.price)} = {formatMoney(line.quantity * line.product.price)}
-            </div>
-          </div>
-        </div>
-
-        <Button
-          size="icon"
-          className="h-12 w-12 shrink-0 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
-          onClick={() => onChangeQuantity(line.product.id, 1)}
-        >
-          <Plus className="h-5 w-5" />
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-export default function POSPage({ cashDrawerAction, needsClosing = false }: { cashDrawerAction?: (disabled: boolean) => React.ReactNode; needsClosing?: boolean }) {
   const { profile, signOut } = useAuth();
   const { toast } = useToast();
 
   const [products, setProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
   const [bottlePrices, setBottlePrices] = useState<BottlePrice[]>([]);
   const [bottleQuantities, setBottleQuantities] = useState<Record<string, number>>({});
   const [bottlePriceOverrides, setBottlePriceOverrides] = useState<Record<string, number>>({});
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  // null = the two entry cards are showing; otherwise the grid for that group.
-  const [productGrid, setProductGrid] = useState<StaffPOSGrid | null>(null);
-  const [productPage, setProductPage] = useState(1);
-  const [imageGroup, setImageGroup] = useState<'with' | 'all' | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [scanMessage, setScanMessage] = useState('');
+  const [selectedBillLine, setSelectedBillLine] = useState<string | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [returnCart, setReturnCart] = useState<CartLine[]>([]);
   const [damageCart, setDamageCart] = useState<CartLine[]>([]);
   const [entryMode, setEntryMode] = useState<'sale' | 'return' | 'damage'>('sale');
-  const [lastSubmittedBill, setLastSubmittedBill] = useState<LastSubmittedBill | null>(null);
+  const [lastSubmittedBill, setLastSubmittedBill] = useState<RegisterReceipt | null>(null);
   const [loading, setLoading] = useState(true);
   const [catalogRefreshFailed, setCatalogRefreshFailed] = useState(false);
   const [charging, setCharging] = useState(false);
@@ -221,13 +118,13 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
   const [creditMode, setCreditMode] = useState<'full' | 'partial'>('full');
   const [creditPortion, setCreditPortion] = useState('');
   const [creditRemainderMethod, setCreditRemainderMethod] = useState<'cash' | 'seylan' | 'dfcc'>('cash');
-  const [bottleDialogOpen, setBottleDialogOpen] = useState(false);
+  const [registerPanel, setRegisterPanel] = useState<'payment' | 'discount' | 'bottles' | null>(null);
+  const [entryDraft, setEntryDraft] = useState('');
   const [bottlePadTarget, setBottlePadTarget] = useState<{ bottle: BottlePrice; field: 'quantity' | 'price' } | null>(null);
-  const [checkoutDetailsOpen, setCheckoutDetailsOpen] = useState(false);
   const [splitCash, setSplitCash] = useState('');
   const [selectedCardTerminal, setSelectedCardTerminal] = useState<'seylan' | 'dfcc' | null>(null);
-  const [discountPadOpen, setDiscountPadOpen] = useState(false);
   const [discount, setDiscount] = useState('');
+  const registerEntryOpen = registerPanel !== null || !!drawerPanel;
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [queuedCount, setQueuedCount] = useState(0);
   const [heldCount, setHeldCount] = useState(0);
@@ -265,18 +162,15 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
     // for failed network requests. Online data then refreshes in the background.
     Promise.all([
       getPOSCache<Product[]>('products'),
-      getPOSCache<Category[]>('categories'),
       getPOSCache<BottlePrice[]>('bottle-prices'),
-    ]).then(([cachedProducts, cachedCategories, cachedPrices]) => {
+    ]).then(([cachedProducts, cachedPrices]) => {
       if (disposed) return;
       if (cachedProducts) setProducts(cachedProducts);
-      if (cachedCategories) setCategories(cachedCategories);
       if (cachedPrices) setBottlePrices(cachedPrices);
       if (cachedProducts?.length || !navigator.onLine) setLoading(false);
 
       if (navigator.onLine) {
         fetchProducts();
-        fetchCategories();
         fetchBottlePrices();
         fetchCreditCustomers();
       }
@@ -286,7 +180,6 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
       if (!navigator.onLine) setLoading(false);
       if (navigator.onLine) {
         fetchProducts();
-        fetchCategories();
         fetchBottlePrices();
         fetchCreditCustomers();
       }
@@ -338,7 +231,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
     const handleOnline = () => {
       setIsOnline(true);
       fetchProducts();
-      fetchCategories();
+
       fetchBottlePrices();
       fetchCreditCustomers();
       runSync();
@@ -373,7 +266,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
   const fetchProducts = async (refreshDraft = false) => {
     try {
       const products: Product[] = [];
-      const baseFields = 'id, name, sku, barcode, image_url, price, current_stock, category_id, categories(name)';
+      const baseFields = 'id, name, sku, barcode, price, current_stock';
       let fields = `${baseFields}, is_active`;
       const fetchPage = (offset: number) => supabase.from('products')
         .select(fields)
@@ -426,20 +319,6 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
     if (!error) setCreditCustomers((data || []) as CreditCustomerOption[]);
   };
 
-  const fetchCategories = async () => {
-    try {
-      const { data, error } = await supabase.from('categories').select('id, name').order('name');
-      if (error) throw error;
-      const nextCategories = data || [];
-      setCategories(nextCategories);
-      setPOSCache('categories', nextCategories).catch(console.error);
-    } catch (error) {
-      console.error('Error fetching categories:', error);
-      const cachedCategories = await getPOSCache<Category[]>('categories');
-      if (cachedCategories) setCategories(cachedCategories);
-    }
-  };
-
   const fetchBottlePrices = async () => {
     try {
       const { data, error } = await supabase.rpc<BottlePrice>('pos_get_bottle_prices', {});
@@ -458,142 +337,59 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
     }
   };
 
-  const catalogProducts = useMemo(
-    () => products.filter(product => entryMode !== 'sale' || product.is_active !== false),
-    [products, entryMode]
-  );
-
-  const productsWithImages = useMemo(
-    () => catalogProducts.filter(product => !!product.image_url),
-    [catalogProducts]
-  );
-
-  const groupProducts = imageGroup === 'with' ? productsWithImages : catalogProducts;
-
-  // Show one chip per subcategory name, even when several main categories use it.
-  const visibleCategories = useMemo(() => {
-    const present = new Set(groupProducts.map((p) => p.category_id));
-    const groups = new Map<string, { name: string; categoryIds: Set<string> }>();
-    for (const category of categories) {
-      if (!present.has(category.id)) continue;
-      const key = 'subcategory:' + category.name.trim().toLowerCase();
-      const group = groups.get(key) ?? { name: category.name, categoryIds: new Set<string>() };
-      group.categoryIds.add(category.id);
-      groups.set(key, group);
-    }
-    return groups;
-  }, [categories, groupProducts]);
-
-  const filteredProducts = useMemo(() => {
-    let result = groupProducts;
-    const category = visibleCategories.get(selectedCategory);
-    if (category) result = result.filter(product => category.categoryIds.has(product.category_id ?? ''));
-    if (searchTerm) {
-      const term = searchTerm.toLowerCase();
-      result = result.filter(
-        (p) =>
-          p.name.toLowerCase().includes(term) ||
-          p.sku.toLowerCase().includes(term) ||
-          (p.barcode || '').toLowerCase().includes(term)
-      );
-    }
-    return result;
-  }, [groupProducts, selectedCategory, searchTerm, visibleCategories]);
-
-  useEffect(() => {
-    let active = true;
-    const cacheKey = 'staff-pos-grid';
-    const load = async () => {
-      try {
-        const grid = await loadStaffPOSGrid();
-        if (active) setProductGrid(grid);
-        await setPOSCache(cacheKey, grid).catch(() => undefined);
-      } catch {
-        const cachedGrid = await getPOSCache<StaffPOSGrid>(cacheKey).catch(() => null);
-        if (active) setProductGrid(cachedGrid);
-      }
-    };
-    void load();
-    return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
-    setProductPage(1);
-  }, [imageGroup, productGrid, searchTerm, selectedCategory]);
-
-  const pageSize = productGrid ? productGrid.columns * productGrid.rows : Math.max(1, filteredProducts.length);
-  const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
-  const visiblePage = Math.min(productPage, pageCount);
-  const pageStart = (visiblePage - 1) * pageSize;
-  const pageProducts = filteredProducts.slice(pageStart, pageStart + pageSize);
-
-  // A refetch can drop the category the cashier is standing on (last item of
-  // that category sold out of the group) — fall back to All rather than
-  // leaving an empty grid with no chip highlighted.
-  useEffect(() => {
-    if (selectedCategory === 'all') return;
-    if (!visibleCategories.has(selectedCategory)) {
-      setSelectedCategory('all');
-    }
-  }, [visibleCategories, selectedCategory]);
-
-  const openImageGroup = (group: 'with' | 'all') => {
-    setImageGroup(group);
-    setSelectedCategory('all');
-  };
-
-  const cartQuantityFor = (productId: string) =>
-    (entryMode === 'sale' ? cart : entryMode === 'return' ? returnCart : damageCart)
-      .find((l) => l.product.id === productId)?.quantity || 0;
-
   const findByScan = (code: string) =>
     products.find((p) => p.barcode === code || p.sku === code);
 
-  // Barcode scanners act as keyboard input: they type the code then send Enter.
-  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter') return;
-    const match = findByScan(searchTerm.trim());
-    if (match) {
-      if (entryMode === 'sale' && match.is_active === false) {
-        toast({ title: 'Product unavailable', description: `${match.name} is inactive.`, variant: 'destructive' });
-      } else {
-        addToCart(match);
-        setSearchTerm('');
-      }
+  const submitCode = () => {
+    const code = searchTerm.trim();
+    if (!code || loading || charging || needsClosing) return;
+    const match = findByScan(code);
+    if (!match) {
+      setScanMessage('No item matches this barcode or SKU.');
+      scanCompleteRef.current = true;
+      return;
     }
-    // Whether or not it matched, the entry is finished — flag it so the next
-    // keystroke starts a fresh code instead of appending to this one.
-    scanCompleteRef.current = true;
+    if (entryMode === 'sale' && match.is_active === false) {
+      setScanMessage(match.name + ' is inactive.');
+      scanCompleteRef.current = true;
+      return;
+    }
+    setSearchTerm('');
+    setScanMessage('');
+    scanCompleteRef.current = false;
+    addToCart(match);
   };
 
-  // A code that matched no product stays in the box, and the POS has no
-  // keyboard for the cashier to backspace it away — the clear button is the
-  // only way out. Reset the scan flag too: the box is empty, so the next
-  // keystrokes are a fresh code, not the tail of the failed one.
   const clearSearch = () => {
     setSearchTerm('');
+    setScanMessage('');
     scanCompleteRef.current = false;
     searchInputRef.current?.focus();
   };
 
-  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     setLastSubmittedBill(null);
-    let next = e.target.value;
-    if (scanCompleteRef.current) {
-      scanCompleteRef.current = false;
-      // Drop the leftover code from the completed entry so only the newly
-      // scanned/typed characters remain.
-      if (searchTerm && next.startsWith(searchTerm)) {
-        next = next.slice(searchTerm.length);
-      }
-    }
-    setSearchTerm(next);
+    setScanMessage('');
+    const value = event.target.value;
+    const previousScan = scanCompleteRef.current;
+    scanCompleteRef.current = false;
+    setSearchTerm(previousScan && searchTerm && value.startsWith(searchTerm) ? value.slice(searchTerm.length) : value);
   };
 
-  // The barcode scanner types into whatever holds focus, so on this screen the
-  // search box must hold it at all times — tapping a product tile, category
-  // chip, or cart button steals it, and without this the next scan goes
-  // nowhere.
+  const editCodeOnKeypad = (key: string) => {
+    setLastSubmittedBill(null);
+    setScanMessage('');
+    const previousScan = scanCompleteRef.current;
+    scanCompleteRef.current = false;
+    setSearchTerm(code => key === 'backspace' ? code.slice(0, -1) : (previousScan ? '' : code) + key);
+    searchInputRef.current?.focus();
+  };
+
+  useEffect(() => {
+    if (!registerEntryOpen) searchInputRef.current?.focus();
+  }, [registerEntryOpen]);
+
+  // A keyboard-wedge scanner types into the focused control.
   const refocusSearch = () => {
     requestAnimationFrame(() => {
       const active = document.activeElement;
@@ -659,6 +455,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
       }
       return [{ product, quantity: 1 }, ...prev];
     });
+    setSelectedBillLine(entryMode + ':' + product.id);
   };
 
   const changeQuantity = (productId: string, delta: number, target: 'sale' | 'return' | 'damage' = entryMode) => {
@@ -700,8 +497,33 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
     setTargetCart((prev) => prev.filter((l) => l.product.id !== productId));
   };
 
+  const resetRegisterPanel = () => {
+    setRegisterPanel(null);
+    setEntryDraft('');
+    setBottlePadTarget(null);
+    setSplitCash('');
+    setSelectedCardTerminal(null);
+  };
+
+  const openRegisterPanel = (panel: 'payment' | 'discount' | 'bottles', initialValue = '') => {
+    drawerPanel?.close();
+    resetRegisterPanel();
+    setRegisterPanel(panel);
+    setEntryDraft(initialValue);
+  };
+
+  const openPayment = (method: CheckoutMethod) => {
+    if (registerPanel === 'payment' &&
+      (method === 'credit' ? saleType === 'credit' : saleType === 'cash' && method === paymentMethod)) return;
+    openRegisterPanel('payment');
+    setSaleType(method === 'credit' ? 'credit' : 'cash');
+    if (method !== 'credit') setPaymentMethod(method);
+  };
+
   const clearCart = () => {
+    resetRegisterPanel();
     setLastSubmittedBill(null);
+    setSelectedBillLine(null);
     setCart([]);
     setReturnCart([]);
     setDamageCart([]);
@@ -817,45 +639,71 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
   // taking it in, so the panel becomes a payout rather than a bill.
   const payoutOnly = cart.length === 0 && returnCart.length === 0 && bottleCredit > 0;
   const refundDue = cartTotal < 0;
-  const cartItemCount = [...cart, ...returnCart, ...damageCart].reduce((sum, l) => sum + l.quantity, 0);
   const damageTotal = damageCart.reduce((sum, line) => sum + line.quantity * Number(line.product.price), 0);
   const payableAmount = Number(cartTotal.toFixed(2));
   const splitCashAmount = Number(splitCash);
   const validSplitCash = splitCashAmount > 0
     && splitCashAmount < payableAmount
+    && isNumberDraft(splitCash)
     && Number(splitCashAmount.toFixed(2)) === splitCashAmount;
   const splitCardAmount = validSplitCash ? Number((payableAmount - splitCashAmount).toFixed(2)) : null;
   const creditPart = Number(creditPortion);
-  const validCreditPart = creditPart > 0 && creditPart < cartTotal && Number(creditPart.toFixed(2)) === creditPart;
+  const validCreditPart = creditPart > 0 && creditPart < cartTotal && isNumberDraft(creditPortion) && Number(creditPart.toFixed(2)) === creditPart;
   const creditRemainder = validCreditPart ? Number((cartTotal - creditPart).toFixed(2)) : null;
 
-  const formatMoney = (value: number) =>
-    value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const formatMoney = formatRegisterMoney;
+  const toBillLine = ({ product, quantity }: CartLine, kind: 'sale' | 'return' | 'damage'): RegisterLine => ({
+    key: product.id, code: product.barcode || product.sku, kind, name: product.name,
+    unitPrice: Number(product.price), quantity,
+  });
+  const billLines: RegisterLine[] = entryMode === 'damage'
+    ? damageCart.map(line => toBillLine(line, 'damage'))
+    : [
+      ...cart.map(line => toBillLine(line, 'sale')),
+      ...returnCart.map(line => toBillLine(line, 'return')),
+      ...selectedBottles.map(bottle => ({
+        key: bottleKey(bottle), code: '', name: bottle.type + ' ' + bottle.unit,
+        kind: 'bottle' as const, unitPrice: bottle.unit_price, quantity: bottle.quantity,
+      })),
+    ];
+  const visibleLines = lastSubmittedBill?.lines ?? billLines;
+  const selectedLine = lastSubmittedBill ? null : billLines.find(line => selectedBillLine === line.kind + ':' + line.key);
+  const customer = creditCustomers.find(item => item.id === creditCustomerId);
+  const billPaid = lastSubmittedBill?.payments
+    .filter(payment => payment.method !== 'credit')
+    .reduce((sum, payment) => sum + Math.abs(payment.amount), 0) ?? 0;
+  const billBalance = lastSubmittedBill
+    ? lastSubmittedBill.payments.filter(payment => payment.method === 'credit').reduce((sum, payment) => sum + payment.amount, 0)
+    : Math.max(0, cartTotal);
+
+  const adjustBillLine = (line: RegisterLine, delta: number) => {
+    if (line.kind === 'bottle') {
+      setBottleQuantities(values => ({ ...values, [line.key]: Math.max(0, Math.min(99999, (values[line.key] ?? 0) + delta)) }));
+    } else {
+      changeQuantity(line.key, delta, line.kind);
+    }
+  };
+
+  const voidSelectedLine = () => {
+    if (!selectedLine) return;
+    if (selectedLine.kind === 'bottle') {
+      setBottleQuantities(values => ({ ...values, [selectedLine.key]: 0 }));
+    } else {
+      removeLine(selectedLine.key, selectedLine.kind);
+    }
+  };
 
   const rememberSubmittedBill = (
-    payments: LastSubmittedBill['payments'],
+    result: { id: string; synced: boolean },
+    payments: RegisterReceipt['payments'],
     customerId: string | null,
   ) => {
     setLastSubmittedBill({
-      payments,
-      lines: cart.map((line) => ({
-        productId: line.product.id,
-        name: line.product.name,
-        quantity: line.quantity,
-        unitPrice: Number(line.product.price),
-      })),
-      returnLines: returnCart.map((line) => ({
-        productId: line.product.id,
-        name: line.product.name,
-        quantity: line.quantity,
-        unitPrice: Number(line.product.price),
-      })),
-      bottleCount: returnedBottleCount,
-      bottleCredit,
-      discountAmount,
-      total: cartTotal,
-      customerName: creditCustomers.find(customer => customer.id === customerId)?.name ?? null,
+      ...result, date: new Date().toISOString(), lines: billLines, payments,
+      discount: discountAmount, total: cartTotal,
+      customer: creditCustomers.find(item => item.id === customerId)?.name ?? null,
     });
+    setSelectedBillLine(null);
   };
 
   const applyLocalStockMovement = (
@@ -953,14 +801,14 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
         .finally(() => setSyncingQueue(false));
     }
 
-    return { synced, remaining };
+    return { id: operation.id, synced, remaining };
   };
 
   const handleCompleteSale = async ({
     cardTerminal,
     cashTendered,
   }: { cardTerminal?: 'seylan' | 'dfcc'; cashTendered?: number } = {}) => {
-    if (charging || (cart.length === 0 && returnCart.length === 0)) return;
+    if (needsClosing || charging || (cart.length === 0 && returnCart.length === 0)) return;
     const inactive = cart.find(line => products.find(product => product.id === line.product.id)?.is_active === false);
     if (inactive) {
       toast({ title: 'Product unavailable', description: `Remove ${inactive.product.name} from the bill before completing the sale.`, variant: 'destructive' });
@@ -968,7 +816,9 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
     }
     const isCashPayment = cartTotal > 0 && saleType === 'cash' && paymentMethod === 'cash';
     const effectiveCashAmount = isCashPayment ? cashTendered ?? null : null;
-    if (isCashPayment && (effectiveCashAmount === null || !Number.isFinite(effectiveCashAmount) || effectiveCashAmount < Number(cartTotal.toFixed(2)))) {
+    if (isCashPayment && (effectiveCashAmount === null || !Number.isFinite(effectiveCashAmount)
+      || effectiveCashAmount > MAX_CASH_TENDER || effectiveCashAmount < payableAmount
+      || Number(effectiveCashAmount.toFixed(2)) !== effectiveCashAmount)) {
       toast({ title: 'Enter enough cash to cover the total', variant: 'destructive' });
       return;
     }
@@ -1025,7 +875,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
             : `Saved on this register. ${result.remaining} queued.`,
           duration: 1200,
         });
-        rememberSubmittedBill(settlement, selectedCustomerId);
+        rememberSubmittedBill(result, settlement, selectedCustomerId);
+        resetRegisterPanel();
         setCart([]);
         setReturnCart([]);
         setEntryMode('sale');
@@ -1100,6 +951,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
           : `Will sync automatically. ${result.remaining} transaction${result.remaining === 1 ? '' : 's'} queued.`,
         duration: 1200,
       });
+      rememberSubmittedBill(result, [{ method: 'cash', amount: -bottleCredit }], null);
+      resetRegisterPanel();
       setBottleQuantities({});
       setBottlePriceOverrides({});
     } catch (error: unknown) {
@@ -1109,32 +962,123 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
     }
   };
 
+  const chooseBottleField = (bottle: BottlePrice, field: 'quantity' | 'price') => {
+    setBottlePadTarget({ bottle, field });
+    setEntryDraft(String(field === 'price' ? bottleUnitPrice(bottle) : bottleQuantities[bottleKey(bottle)] || 0));
+  };
+
+  const finishBottleField = () => {
+    if (!bottlePadTarget) {
+      resetRegisterPanel();
+      return;
+    }
+    const key = bottleKey(bottlePadTarget.bottle);
+    if (bottlePadTarget.field === 'price') {
+      const price = Number(entryDraft);
+      if (!isNumberDraft(entryDraft) || price <= 0 || price > MAX_BOTTLE_UNIT_PRICE || !Number.isFinite(price)) {
+        toast({ title: 'Invalid bottle price', description: `Enter a unit price between Rs 0.01 and Rs ${formatMoney(MAX_BOTTLE_UNIT_PRICE)}.`, variant: 'destructive' });
+        return;
+      }
+      setBottlePriceOverrides(previous => ({ ...previous, [key]: price }));
+    } else {
+      const quantity = Math.min(99999, Number(entryDraft) || 0);
+      setBottleQuantities(previous => ({ ...previous, [key]: quantity }));
+    }
+    setBottlePadTarget(null);
+    setEntryDraft('');
+  };
+
+  const applyDiscount = () => {
+    const entered = Number(entryDraft) || 0;
+    const maximum = Math.max(0, Math.round((totalBeforeDiscount - 0.01) * 100) / 100);
+    const applied = Math.min(entered, maximum);
+    setDiscount(applied > 0 ? applied.toFixed(2) : '');
+    if (entered > maximum) {
+      toast({ title: 'Discount adjusted', description: `The maximum discount for this bill is Rs ${formatMoney(maximum)}.` });
+    }
+    resetRegisterPanel();
+  };
+
+  const checkoutMethod: CheckoutMethod = saleType === 'credit' ? 'credit' : paymentMethod;
+  const tendered = Number(entryDraft);
+  const cashDifference = Math.round((tendered - payableAmount) * 100) / 100;
+  const validTender = isNumberDraft(entryDraft) && tendered >= payableAmount && tendered <= MAX_CASH_TENDER;
+  const checkoutReady = !needsClosing && !charging && hasBill && payableAmount > 0 &&
+    (checkoutMethod === 'cash' ? validTender : isOnline && (checkoutMethod === 'credit'
+      ? !!creditCustomerId && (creditMode === 'full' || validCreditPart)
+      : !!selectedCardTerminal && (checkoutMethod === 'card' || validSplitCash)));
+  const paymentField: RegisterNumberField | null = checkoutMethod === 'cash'
+    ? { label: 'Cash received', value: entryDraft, onChange: setEntryDraft }
+    : checkoutMethod === 'split'
+    ? { label: 'Cash portion', value: splitCash, onChange: setSplitCash }
+    : checkoutMethod === 'credit' && creditMode === 'partial'
+    ? { label: 'Credit portion', value: creditPortion, onChange: setCreditPortion }
+    : null;
+  const bottleField: RegisterNumberField | null = bottlePadTarget
+    ? { label: bottlePadTarget.field === 'price' ? 'Bottle unit price' : 'Bottle quantity', value: entryDraft,
+      onChange: setEntryDraft, integerOnly: bottlePadTarget.field === 'quantity' }
+    : null;
+  const numberField = drawerPanel ? drawerPanel.field : registerPanel === 'payment' ? paymentField
+    : registerPanel === 'discount' ? { label: 'Bill discount', value: entryDraft, onChange: setEntryDraft }
+    : registerPanel === 'bottles' ? bottleField : null;
+  const actionTitle = drawerPanel?.label ?? (registerPanel === 'payment' ? {
+    cash: 'Cash payment', card: 'Card payment', split: 'Split payment', credit: 'Credit sale',
+  }[checkoutMethod] : registerPanel === 'discount' ? 'Bill discount' : 'Empty bottles');
+  const confirmPayment = () => {
+    if (!checkoutReady) return;
+    void handleCompleteSale(checkoutMethod === 'cash' ? { cashTendered: tendered } : { cardTerminal: selectedCardTerminal ?? undefined });
+  };
+  const keypadConfirm = drawerPanel?.submit ?? (registerPanel === 'payment' ? confirmPayment
+    : registerPanel === 'discount' ? applyDiscount : registerPanel === 'bottles' ? finishBottleField : submitCode);
+  const keypadConfirmLabel = drawerPanel?.confirmLabel ?? (registerPanel === 'payment'
+    ? checkoutMethod === 'credit' ? 'Confirm credit sale' : 'Complete sale'
+    : registerPanel === 'discount' ? 'Apply discount' : registerPanel === 'bottles'
+    ? bottlePadTarget?.field === 'price' ? 'Set bottle price' : bottlePadTarget ? 'Set bottle quantity' : 'Done'
+    : 'Enter item code');
+  const registerBusy = charging || !!drawerPanel?.busy;
+  const keypadConfirmDisabled = drawerPanel ? !drawerPanel.canSubmit : registerPanel === 'payment' ? !checkoutReady
+    : registerPanel === 'discount' || registerPanel === 'bottles' ? charging
+    : !searchTerm.trim() || loading || charging || needsClosing;
+
+  const renderNumberField = (field: RegisterNumberField, id: string) => (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{field.label}</Label>
+      <Input id={id} inputMode={field.integerOnly ? 'numeric' : 'decimal'} autoComplete="off"
+        className="h-11 border-indigo-200 bg-white font-mono text-base" value={field.value} disabled={registerBusy}
+        onChange={event => {
+          const value = event.target.value;
+          if (isNumberDraft(value, field.integerOnly)) field.onChange(value === '.' ? '0.' : value);
+        }} />
+    </div>
+  );
+
   return (
-    <div
-      className="h-dvh w-full flex flex-col bg-slate-100 overflow-hidden"
-      onPointerDownCapture={() => {
-        if (lastSubmittedBill) setLastSubmittedBill(null);
-      }}
-    >
+    <>
+    <div className="flex min-h-dvh w-full flex-col bg-gradient-to-br from-sky-50 via-slate-100 to-indigo-100/80 text-slate-900 lg:h-dvh lg:overflow-hidden print:hidden">
       {/* Header */}
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-slate-900 px-3 py-2 text-white sm:px-4 2xl:justify-between 2xl:gap-x-5 2xl:px-6">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-indigo-700/50 bg-gradient-to-r from-[#101a34] via-[#1b2754] to-[#342768] px-3 py-2.5 text-white shadow-lg shadow-indigo-950/10 sm:gap-4 sm:px-5">
         <div className="flex shrink-0 items-center gap-3 2xl:gap-4">
-          <ShoppingCart className="h-6 w-6 text-emerald-400" />
-          <span className="text-lg font-bold tracking-tight">
-            POS <span className="text-sm font-semibold text-emerald-400">- {WINESTORE_RELEASE}</span>
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-violet-300/20 text-sky-200 ring-1 ring-inset ring-white/25 sm:h-10 sm:w-10">
+              <ShoppingCart className="h-5 w-5" />
+            </span>
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-lg font-bold leading-none tracking-tight sm:text-xl">WineStore</span>
+              <span className="text-xs font-semibold tabular-nums text-sky-200">POS - {WINESTORE_RELEASE}</span>
+            </div>
+          </div>
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button type="button" variant="outline" className="h-10 shrink-0 gap-2 border-white/25 bg-white/10 px-3 text-white hover:bg-white/20 hover:text-white" aria-label="Log out of POS">
+              <Button type="button" variant="outline" className="h-9 shrink-0 gap-2 rounded-xl border-white/20 bg-white/5 px-2.5 text-white hover:border-white/40 hover:bg-white/20 hover:text-white sm:px-3" aria-label="Log out of POS">
                 <LogOut className="h-4 w-4" />
-                Log out
+                <span className="hidden sm:inline">Log out</span>
               </Button>
             </AlertDialogTrigger>
             <AlertDialogContent className="!w-[min(900px,calc(100vw-2rem))] !max-w-none gap-8 p-8 sm:gap-10 sm:p-14">
               <AlertDialogHeader className="space-y-4">
                 <AlertDialogTitle className="text-2xl sm:text-3xl">Log out of this register?</AlertDialogTitle>
                 <AlertDialogDescription className="text-base leading-relaxed sm:text-lg">
-                  {cart.length > 0 || returnCart.length > 0 || damageCart.length > 0 || selectedBottles.length > 0
+                  {hasDraft || registerEntryOpen
                     ? 'The current unfinished sale will be lost. Saved offline transactions will stay on this device and sync when it is online.'
                     : 'You will return to the PIN sign-in screen. Saved offline transactions will stay on this device.'}
                 </AlertDialogDescription>
@@ -1146,80 +1090,12 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
             </AlertDialogContent>
           </AlertDialog>
         </div>
-        <div className="relative order-3 w-full min-w-0 sm:order-none sm:w-auto sm:flex-1 sm:basis-40 xl:max-w-80 2xl:max-w-xl">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-          <Input
-            ref={searchInputRef}
-            autoFocus
-            placeholder="Scan barcode or search products"
-            value={searchTerm}
-            onChange={handleSearchChange}
-            onKeyDown={handleSearchKeyDown}
-            onBlur={refocusSearch}
-            className="pl-9 pr-11 h-10 bg-white text-base text-slate-900"
-          />
-          {searchTerm && (
-            <button
-              type="button"
-              title="Clear"
-              aria-label="Clear the scanned code"
-              // preventDefault keeps the input focused through the tap, so the
-              // next scan lands in it without waiting on refocusSearch.
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={clearSearch}
-              className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 active:bg-slate-200"
-            >
-              <X className="h-5 w-5" />
-            </button>
+        <div className="ml-auto flex min-w-0 items-center gap-1.5 text-sm sm:gap-2.5">
+          {isOnline && queuedCount === 0 && !queueError && (
+            <span className="hidden items-center gap-2 rounded-full border border-emerald-300/25 bg-emerald-300/10 px-3 py-1.5 text-xs font-semibold text-emerald-100 sm:inline-flex">
+              <span className="h-2 w-2 rounded-full bg-emerald-300" aria-hidden="true" /> Online
+            </span>
           )}
-        </div>
-        <div className="order-4 flex w-full flex-wrap items-center gap-2 xl:order-none xl:w-auto 2xl:gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 2xl:px-4 bg-white text-slate-900 ${bottleCredit > 0 ? 'border-blue-400 bg-blue-50 text-blue-800' : ''}`}
-            onClick={() => setBottleDialogOpen(true)}
-            disabled={bottlePrices.length === 0 || entryMode === 'damage'}
-          >
-            <Recycle className="h-4 w-4" />
-            {bottleCredit > 0
-              ? `${returnedBottleCount} · ${payoutOnly ? '' : '− '}Rs${formatMoney(bottleCredit)}`
-              : 'Empty Bottles'}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="h-10 shrink-0 gap-2 px-2.5 sm:px-3 2xl:px-4 bg-white text-red-600 hover:bg-red-50 hover:text-red-700"
-            onClick={clearCart}
-            disabled={cart.length === 0 && returnCart.length === 0 && damageCart.length === 0 && bottleCredit === 0 && !lastSubmittedBill}
-          >
-            <Trash2 className="h-4 w-4" />
-            Clear
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 2xl:px-4 ${entryMode === 'return' ? 'border-orange-400 bg-orange-100 text-orange-800' : 'bg-white text-orange-600 hover:bg-orange-50 hover:text-orange-700'}`}
-            onClick={() => setEntryMode((mode) => mode === 'return' ? 'sale' : 'return')}
-            disabled={entryMode === 'damage'}
-          >
-            {entryMode === 'return' ? <ShoppingCart className="h-4 w-4" /> : <Undo2 className="h-4 w-4" />}
-            {entryMode === 'return' ? 'Add Purchases' : 'Add Returns'}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className={`h-10 shrink-0 gap-2 px-2.5 sm:px-3 2xl:px-4 ${entryMode === 'damage' ? 'border-red-500 bg-red-600 text-white hover:bg-red-700 hover:text-white' : 'bg-white text-red-700 hover:bg-red-50 hover:text-red-800'}`}
-            onClick={() => {
-              setLastSubmittedBill(null);
-              setEntryMode((mode) => mode === 'damage' ? 'sale' : 'damage');
-            }}
-          >
-            {entryMode === 'damage' ? <ShoppingCart className="h-4 w-4" /> : <TriangleAlert className="h-4 w-4" />}
-            {entryMode === 'damage' ? 'Back to Sale' : 'Record Damage'}
-          </Button>
-        </div>
-        <div className="ml-auto flex min-w-0 items-center gap-2 text-sm 2xl:ml-0 2xl:gap-3">
           {(!isOnline || queuedCount > 0 || queueError) && (
             <button
               type="button"
@@ -1258,15 +1134,15 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
               </span>
             </button>
           )}
-          <div className="flex min-w-0 items-center gap-2 rounded-full bg-slate-800 p-1 sm:pr-3">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
+          <div className="flex min-w-0 items-center gap-2 rounded-full bg-white/10 p-1 ring-1 ring-inset ring-white/15 sm:pr-3">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-violet-300/20 text-violet-100">
               <UserRound className="h-4 w-4" />
             </div>
             <span className="hidden max-w-28 truncate font-medium text-white sm:inline 2xl:max-w-52" title={profile?.full_name}>{profile?.full_name}</span>
           </div>
           <AppUpdateButton
-            hasUnsavedWork={cart.length > 0 || returnCart.length > 0 || damageCart.length > 0 || selectedBottles.length > 0}
-            className="border-slate-600 bg-slate-800 text-white hover:bg-slate-700 hover:text-white"
+            hasUnsavedWork={hasDraft || registerEntryOpen}
+            className="border-white/20 bg-white/5 text-white hover:border-white/40 hover:bg-white/20 hover:text-white"
           />
         </div>
       </header>
@@ -1276,612 +1152,320 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
         </p>
       )}
 
-      <div className="flex flex-1 min-h-0">
-        {/* Product browser */}
-        <div className="flex-1 flex flex-col min-w-0 p-4 gap-3">
-          {!loading && (catalogRefreshFailed || (!isOnline && products.length === 0)) && (
-            <div role="status" className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-              <span>{!isOnline
-                ? 'Connect to the internet to load products on this register.'
-                : products.length > 0 ? 'Showing saved products. The catalog could not refresh.' : 'The catalog could not load.'}</span>
-              <Button type="button" size="sm" variant="outline" disabled={!isOnline} onClick={() => {
-                setLoading(true);
-                void fetchProducts();
-                void fetchCategories();
-              }}>
-                Retry catalog
-              </Button>
-            </div>
-          )}
-          {imageGroup === null ? (
-            <div className="grid flex-1 grid-cols-2 gap-4">
-              <button
-                type="button"
-                onClick={() => openImageGroup('with')}
-                className="flex flex-col items-center justify-center gap-4 rounded-2xl border-2 border-slate-200 bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:border-emerald-400 hover:shadow-md active:translate-y-0 active:scale-[0.99]"
-              >
-                <span className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
-                  <ImageIcon className="h-12 w-12" />
+      <main className="grid min-h-0 flex-1 gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)] xl:gap-4 xl:p-4">
+        <section aria-label="Current bill" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-[0_16px_40px_-24px_rgba(30,41,59,0.42)]">
+          <div className="border-b border-indigo-100/80 bg-gradient-to-br from-white via-white to-indigo-50/70 px-3 pb-3 pt-3 sm:px-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-indigo-100 text-indigo-700">
+                  <Receipt className="h-[18px] w-[18px]" />
                 </span>
-                <span className="text-3xl font-bold text-slate-900">Bottle Gallery</span>
-                <Badge className="bg-emerald-100 px-4 py-1 text-base text-emerald-700 hover:bg-emerald-100">
-                  {loading ? 'Loading…' : products.length === 0 && (catalogRefreshFailed || !isOnline)
-                    ? 'Catalog unavailable' : `${productsWithImages.length} items`}
+                <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
+                  {lastSubmittedBill ? 'Last transaction' : entryMode === 'damage' ? 'Record damage' : returnCart.length > 0 ? 'Sale and returns' : 'Current bill'}
+                </h1>
+              </div>
+              {lastSubmittedBill ? (
+                <Badge variant="outline" className={lastSubmittedBill.synced ? 'border-emerald-200 bg-emerald-100 text-emerald-900' : 'border-amber-200 bg-amber-100 text-amber-950'}>
+                  <span className={lastSubmittedBill.synced ? 'mr-1.5 h-1.5 w-1.5 rounded-full bg-emerald-600' : 'mr-1.5 h-1.5 w-1.5 rounded-full bg-amber-600'} aria-hidden="true" />
+                  {lastSubmittedBill.synced ? 'Transaction recorded' : 'Saved on register, awaiting sync'}
                 </Badge>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openImageGroup('all')}
-                className="flex flex-col items-center justify-center gap-4 rounded-2xl border-2 border-slate-200 bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:border-slate-400 hover:shadow-md active:translate-y-0 active:scale-[0.99]"
-              >
-                <span className="flex h-24 w-24 items-center justify-center rounded-full bg-slate-100 text-slate-600">
-                  <Type className="h-12 w-12" />
-                </span>
-                <span className="text-3xl font-bold text-slate-900">Full Catalog</span>
-                <Badge className="bg-slate-200 px-4 py-1 text-base text-slate-700 hover:bg-slate-200">
-                  {loading ? 'Loading…' : products.length === 0 && (catalogRefreshFailed || !isOnline)
-                    ? 'Catalog unavailable' : `${catalogProducts.length} items`}
-                </Badge>
-              </button>
+              ) : (
+                <Badge variant="outline" className={
+                  entryMode === 'damage' ? 'border-rose-200 bg-rose-50 text-rose-900'
+                    : entryMode === 'return' ? 'border-amber-200 bg-amber-50 text-amber-950'
+                    : 'border-indigo-200 bg-indigo-50 text-indigo-900'
+                }>{entryMode === 'damage' ? 'Damage mode' : entryMode === 'return' ? 'Return mode' : 'Sale mode'}</Badge>
+              )}
             </div>
-          ) : (
-          <>
-          <div className="flex gap-2 shrink-0 overflow-x-auto">
-            <Button
-              variant="outline"
-              onClick={() => setImageGroup(null)}
-              className="h-12 shrink-0 gap-2 whitespace-nowrap rounded-full px-5 text-base"
-            >
-              <ArrowLeft className="h-5 w-5" />
-              {imageGroup === 'with' ? 'Bottle Gallery' : 'Full Catalog'}
-            </Button>
-            <div className="w-px shrink-0 bg-slate-300" />
-            <Button
-              variant={selectedCategory === 'all' ? 'default' : 'outline'}
-              onClick={() => setSelectedCategory('all')}
-              className="h-12 shrink-0 whitespace-nowrap rounded-full px-6 text-base"
-            >
-              All
-            </Button>
-            {Array.from(visibleCategories, ([key, category]) => (
-              <Button
-                key={key}
-                variant={selectedCategory === key ? 'default' : 'outline'}
-                onClick={() => setSelectedCategory(key)}
-                className="h-12 shrink-0 whitespace-nowrap rounded-full px-6 text-base"
-              >
-                {category.name}
-              </Button>
-            ))}
+            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+              {[
+                { label: 'Bill reference', icon: Hash, tone: 'border-slate-200 bg-slate-50 text-slate-600', value: lastSubmittedBill ? lastSubmittedBill.id.slice(0, 8).toUpperCase() : 'New bill' },
+                { label: 'Customer', icon: UserRound, tone: 'border-violet-100 bg-violet-50 text-violet-700', value: (lastSubmittedBill ? lastSubmittedBill.customer : customer?.name) || 'Walk-in' },
+                { label: 'Quantity', icon: Layers3, tone: 'border-sky-100 bg-sky-50 text-sky-800', value: visibleLines.reduce((sum, line) => sum + line.quantity, 0).toLocaleString() },
+                { label: entryMode === 'damage' && !lastSubmittedBill ? 'Damage value' : 'Total',
+                  icon: Wallet, tone: 'border-indigo-700 bg-gradient-to-br from-indigo-700 to-violet-700 text-white', emphasized: true,
+                  value: 'Rs ' + formatMoney(lastSubmittedBill?.total ?? (entryMode === 'damage' ? damageTotal : cartTotal)) },
+                { label: (lastSubmittedBill?.total ?? 0) < 0 ? 'Paid out' : 'Paid', icon: CheckCircle2, tone: 'border-emerald-100 bg-emerald-50 text-emerald-800',
+                  value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(billPaid) },
+                { label: !lastSubmittedBill && refundDue && entryMode !== 'damage' ? 'Payout due' : 'Balance',
+                  icon: Scale, tone: 'border-amber-100 bg-amber-50 text-amber-800',
+                  value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(!lastSubmittedBill && refundDue ? Math.abs(cartTotal) : billBalance) },
+              ].map(stat => (
+                <div key={stat.label} className={`min-w-0 rounded-xl border px-2.5 py-2.5 ${stat.tone}`}>
+                  <dt className={`flex items-center gap-1.5 text-xs font-semibold ${stat.emphasized ? 'text-indigo-100' : ''}`}>
+                    <stat.icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {stat.label}
+                  </dt>
+                  <dd className={`mt-1 truncate text-[0.94rem] font-bold tabular-nums ${stat.emphasized ? 'text-white' : 'text-slate-950'}`} title={stat.value}>{stat.value}</dd>
+                </div>
+              ))}
+            </dl>
+            {(lastSubmittedBill?.discount ?? discountAmount) > 0 && (
+              <p className="mt-2 text-sm font-medium text-slate-600">Discount: Rs {formatMoney(lastSubmittedBill?.discount ?? discountAmount)}</p>
+            )}
+            {lastSubmittedBill && lastSubmittedBill.payments.length > 0 && (
+              <p className="mt-2 text-sm text-slate-600">
+                {lastSubmittedBill.payments.map(payment => payment.method.toUpperCase() + ' Rs ' + formatMoney(Math.abs(payment.amount))).join(' · ')}
+              </p>
+            )}
+            {!lastSubmittedBill && customer && (
+              <p className="mt-2 text-sm text-slate-600">
+                Credit balance: Rs {formatMoney(Number(customer.outstanding_balance))}
+                {customer.credit_limit !== null && <> · Limit: Rs {formatMoney(Number(customer.credit_limit))}</>}
+              </p>
+            )}
           </div>
 
-          <ScrollArea key={visiblePage} className="min-h-0 flex-1 -mx-1 px-1">
-            {loading ? (
-              <div className="text-center text-slate-400 py-12">Loading products...</div>
-            ) : filteredProducts.length === 0 ? (
-              <div className="text-center text-slate-400 py-12">
-                {products.length === 0 && (catalogRefreshFailed || !isOnline) ? 'Catalog unavailable.'
-                  : imageGroup === 'with' && productsWithImages.length === 0
-                  ? 'No products with photos yet. Browse the Full Catalog.'
-                  : 'No products found.'}
+          <RegisterBillTable
+            lines={visibleLines}
+            selectedKey={selectedBillLine}
+            onSelect={line => setSelectedBillLine(line.kind + ':' + line.key)}
+            onAdjust={lastSubmittedBill ? undefined : adjustBillLine}
+            busy={registerBusy || registerEntryOpen}
+            emptyMessage={loading ? 'Loading item data…' : 'Scan a barcode or enter an SKU to add an item.'}
+          />
+
+          <div className="shrink-0 space-y-3 border-t border-indigo-100 bg-slate-50/70 p-3 sm:px-4">
+            {!loading && (catalogRefreshFailed || (!isOnline && products.length === 0)) && (
+              <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <span>{!isOnline ? 'Reconnect to load item data.' : products.length > 0 ? 'Using saved item data. Refresh failed.' : 'Item data could not load.'}</span>
+                <Button type="button" size="sm" variant="outline" disabled={!isOnline} onClick={() => { setLoading(true); void fetchProducts(); }}>
+                  Retry item data
+                </Button>
               </div>
-            ) : (
-              <div
-                className={`grid gap-3 pb-4 ${productGrid ? '' : 'grid-cols-3 2xl:grid-cols-4'}`}
-                style={productGrid ? { gridTemplateColumns: `repeat(${productGrid.columns}, minmax(0, 1fr))` } : undefined}
-              >
-                {pageProducts.map((product) => {
-                  const inCart = cartQuantityFor(product.id);
-                  const outOfStock = product.current_stock <= 0;
-                  const requiresScan = !!product.barcode?.trim();
-                  return (
-                    <button
-                      key={product.id}
-                      type="button"
-                      onClick={() => {
-                        if (requiresScan) {
-                          searchInputRef.current?.focus();
-                          searchInputRef.current?.select();
-                        } else {
-                          addToCart(product);
-                        }
-                      }}
-                      disabled={outOfStock}
-                      className={`text-left rounded-xl border p-3 bg-white shadow-sm transition-all active:scale-95 ${
-                        outOfStock
-                          ? 'opacity-50 cursor-not-allowed'
-                          : inCart > 0
-                          ? 'border-emerald-500 ring-2 ring-emerald-200'
-                          : 'border-slate-200 hover:border-emerald-400 hover:shadow-md'
-                      }`}
-                    >
-                      {imageGroup === 'with' && (
-                        <img
-                          src={product.image_url!}
-                          alt={product.name}
-                          className="w-full aspect-square object-cover rounded-lg mb-2"
-                        />
-                      )}
-                      <div
-                        className={`font-semibold text-slate-900 ${
-                          imageGroup === 'with'
-                            ? 'text-sm line-clamp-2 min-h-[2.5rem]'
-                            : 'text-lg line-clamp-3 min-h-[5rem]'
-                        }`}
-                      >
-                        {product.name}
-                      </div>
-                      <div className="mt-1 flex items-center justify-between">
-                        <span className="text-base font-bold text-emerald-700">Rs{formatMoney(product.price)}</span>
-                        {requiresScan && <span className="text-xs text-slate-500">Scan barcode</span>}
-                        {inCart > 0 && (
-                          <Badge className="bg-emerald-600 hover:bg-emerald-600">{inCart}</Badge>
+            )}
+
+            {registerEntryOpen ? (
+              <section aria-labelledby="register-action-title" className="max-h-[42dvh] space-y-3 overflow-y-auto rounded-xl border border-indigo-200 bg-indigo-50/70 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 id="register-action-title" className="font-bold text-indigo-950">{actionTitle}</h2>
+                  <Button type="button" size="sm" variant="outline" disabled={registerBusy} onClick={() => {
+                    if (drawerPanel) drawerPanel.close();
+                    else resetRegisterPanel();
+                  }}>Cancel</Button>
+                </div>
+                {drawerPanel ? drawerPanel.content : registerPanel === 'payment' ? (
+                  <>
+                    {checkoutMethod === 'credit' && (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="pos-credit-customer">Customer</Label>
+                          <Select value={creditCustomerId} onValueChange={setCreditCustomerId} disabled={charging}>
+                            <SelectTrigger id="pos-credit-customer" className="bg-white"><SelectValue placeholder="Select customer" /></SelectTrigger>
+                            <SelectContent>{creditCustomers.map(customer => (
+                              <SelectItem key={customer.id} value={customer.id}>{customer.name} (Rs {formatMoney(Number(customer.outstanding_balance))} due)</SelectItem>
+                            ))}</SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="pos-credit-mode">Credit type</Label>
+                          <Select value={creditMode} onValueChange={(value: typeof creditMode) => setCreditMode(value)} disabled={charging}>
+                            <SelectTrigger id="pos-credit-mode" className="bg-white"><SelectValue /></SelectTrigger>
+                            <SelectContent><SelectItem value="full">Full credit</SelectItem><SelectItem value="partial">Part credit</SelectItem></SelectContent>
+                          </Select>
+                        </div>
+                        {creditMode === 'partial' && (
+                          <div className="space-y-1.5">
+                            <Label htmlFor="pos-credit-method">Pay remainder by</Label>
+                            <Select value={creditRemainderMethod} onValueChange={(value: typeof creditRemainderMethod) => setCreditRemainderMethod(value)} disabled={charging}>
+                              <SelectTrigger id="pos-credit-method" className="bg-white"><SelectValue /></SelectTrigger>
+                              <SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="seylan">Seylan</SelectItem><SelectItem value="dfcc">DFCC</SelectItem></SelectContent>
+                            </Select>
+                          </div>
                         )}
                       </div>
-                    </button>
+                    )}
+                    {paymentField && renderNumberField(paymentField, 'pos-payment-number')}
+                    {checkoutMethod === 'cash' && (
+                      <>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button type="button" variant="outline" size="sm" disabled={charging} onClick={() => setEntryDraft(payableAmount.toFixed(2))}>Exact amount</Button>
+                          {[500, 1000, 2000, 5000].map(note => (
+                            <Button type="button" key={note} variant="outline" size="sm" disabled={charging} onClick={() => setEntryDraft(String(note))}>Rs {note.toLocaleString()}</Button>
+                          ))}
+                        </div>
+                        {entryDraft !== '' && (
+                          <p className={cashDifference < 0 ? 'text-sm font-semibold text-red-700' : 'text-sm font-semibold text-emerald-800'} aria-live="polite">
+                            {cashDifference < 0 ? 'Still needed' : 'Change due'}: Rs {formatMoney(Math.abs(cashDifference))}
+                          </p>
+                        )}
+                      </>
+                    )}
+                    {checkoutMethod === 'credit' && creditMode === 'partial' && creditRemainder !== null && (
+                      <p className="text-sm font-medium">Collect Rs {formatMoney(creditRemainder)} by {creditRemainderMethod.toUpperCase()}.</p>
+                    )}
+                    {(checkoutMethod === 'card' || checkoutMethod === 'split') && (
+                      <>
+                        <p className="text-sm text-slate-700" aria-live="polite">
+                          {checkoutMethod === 'card' ? 'Charge Rs ' + formatMoney(payableAmount) + ' on the selected terminal.'
+                            : splitCardAmount === null ? 'Enter a cash portion below the bill total.' : 'Charge Rs ' + formatMoney(splitCardAmount) + ' on the selected terminal.'}
+                        </p>
+                        <div className="flex flex-wrap gap-2" role="group" aria-label="Card terminal">
+                          {(['seylan', 'dfcc'] as const).map(terminal => (
+                            <Button key={terminal} type="button" variant={selectedCardTerminal === terminal ? 'default' : 'outline'}
+                              aria-pressed={selectedCardTerminal === terminal} disabled={charging} onClick={() => setSelectedCardTerminal(terminal)}>
+                              {terminal === 'seylan' ? 'Seylan' : 'DFCC'}
+                            </Button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </>
+                ) : registerPanel === 'discount' ? (
+                  <>
+                    {numberField && renderNumberField(numberField, 'pos-discount-number')}
+                    <p className="text-sm text-slate-700">Maximum discount: Rs {formatMoney(Math.max(0, Math.round((totalBeforeDiscount - 0.01) * 100) / 100))}</p>
+                  </>
+                ) : (
+                  <>
+                    {bottlePadTarget && bottleField && (
+                      <div className="rounded-lg border border-indigo-200 p-2">
+                        <p className="mb-1 text-sm font-semibold">{bottlePadTarget.bottle.type} {bottlePadTarget.bottle.unit}</p>
+                        {renderNumberField(bottleField, 'pos-bottle-number')}
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {bottlePrices.map(bottle => {
+                        const key = bottleKey(bottle);
+                        const qty = bottleQuantities[key] || 0;
+                        const label = bottle.type + ' ' + bottle.unit;
+                        return (
+                          <div className="rounded-lg border border-slate-200 bg-white p-2" key={key}>
+                            <p className="mb-1 text-sm font-semibold">{label}</p>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <Button type="button" size="sm" variant="outline" aria-label={'Edit price for ' + label}
+                                aria-pressed={bottlePadTarget?.field === 'price' && bottleKey(bottlePadTarget.bottle) === key}
+                                onClick={() => chooseBottleField(bottle, 'price')}>Rs {formatMoney(bottleUnitPrice(bottle))}</Button>
+                              <Button type="button" size="sm" variant="ghost" aria-label={'Remove one ' + label} disabled={!qty}
+                                onClick={() => setBottleQuantities(values => ({ ...values, [key]: Math.max(0, (values[key] ?? 0) - 1) }))}><Minus /></Button>
+                              <Button type="button" size="sm" variant="outline" aria-label={'Set quantity for ' + label}
+                                aria-pressed={bottlePadTarget?.field === 'quantity' && bottleKey(bottlePadTarget.bottle) === key}
+                                onClick={() => chooseBottleField(bottle, 'quantity')}>{qty}</Button>
+                              <Button type="button" size="sm" variant="ghost" aria-label={'Add one ' + label} disabled={qty >= 99999}
+                                onClick={() => setBottleQuantities(values => ({ ...values, [key]: Math.min(99999, (values[key] ?? 0) + 1) }))}><Plus /></Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </section>
+            ) : (
+            <form className="space-y-2 rounded-xl border border-teal-200 bg-gradient-to-r from-teal-50 to-cyan-50/60 px-2.5 py-2.5 sm:px-3" onSubmit={event => { event.preventDefault(); submitCode(); }}>
+              <Label htmlFor="register-code" className="flex items-center gap-2 font-bold text-teal-950">
+                <Barcode className="h-4 w-4 text-teal-700" /> Barcode or SKU
+              </Label>
+              <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+                <div className="relative min-w-[9rem] flex-1">
+                  <Input
+                    id="register-code"
+                    ref={searchInputRef}
+                    autoFocus
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    placeholder="Scan or enter item code"
+                    value={searchTerm}
+                    onChange={handleSearchChange}
+                    onBlur={refocusSearch}
+                    aria-describedby={scanMessage ? 'register-scan-message' : undefined}
+                    className="h-11 rounded-lg border-teal-200 bg-white font-mono text-base text-slate-950 placeholder:text-slate-500 focus-visible:border-teal-600 focus-visible:ring-teal-600"
+                  />
+                </div>
+                <Button type="button" variant="outline" className="h-11 gap-1.5 rounded-lg border-teal-200 bg-white px-3 text-teal-950 hover:border-teal-400 hover:bg-teal-100 hover:text-teal-950" disabled={!searchTerm} onClick={clearSearch}><X /> Clear code</Button>
+                <Button type="submit" className="h-11 gap-1.5 rounded-lg bg-teal-700 px-3 text-white hover:bg-teal-800" disabled={!searchTerm.trim() || loading || charging || needsClosing}><Plus /> Add item</Button>
+              </div>
+              {scanMessage && <p id="register-scan-message" role="status" className="text-sm font-medium text-red-700">{scanMessage}</p>}
+            </form>
+            )}
+
+            <div className="flex flex-wrap gap-1.5 sm:gap-2" role="group" aria-label="Bill actions">
+              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-amber-200 bg-amber-50 px-3 text-amber-900 hover:border-amber-400 hover:bg-amber-100 hover:text-amber-950" disabled={!hasBill || entryMode === 'damage' || registerBusy || registerEntryOpen || changingParkedBill} onClick={() => void changeParkedBill()}><Pause /> Hold bill</Button>
+              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-sky-200 bg-sky-50 px-3 text-sky-900 hover:border-sky-400 hover:bg-sky-100 hover:text-sky-950" disabled={registerBusy || registerEntryOpen} onClick={() => setParkedOpen(true)}><Receipt /> Recall ({parkedBills.length})</Button>
+              <Button type="button" variant="outline" className={`gap-1.5 rounded-lg border-orange-200 px-3 hover:border-orange-400 hover:bg-orange-100 hover:text-orange-950 ${entryMode === 'return' ? 'bg-orange-200 text-orange-950' : 'bg-orange-50 text-orange-900'}`} aria-pressed={entryMode === 'return'} disabled={entryMode === 'damage' || registerBusy || registerEntryOpen} onClick={() => {
+                setLastSubmittedBill(null);
+                setEntryMode(mode => mode === 'return' ? 'sale' : 'return');
+                clearSearch();
+              }}><Undo2 /> {entryMode === 'return' ? 'Back to sale' : 'Returns'}</Button>
+              <Button type="button" variant="outline" className={`gap-1.5 rounded-lg border-rose-200 px-3 hover:border-rose-400 hover:bg-rose-100 hover:text-rose-950 ${entryMode === 'damage' ? 'bg-rose-200 text-rose-950' : 'bg-rose-50 text-rose-900'}`} aria-pressed={entryMode === 'damage'} disabled={registerBusy || registerEntryOpen} onClick={() => {
+                setLastSubmittedBill(null);
+                setEntryMode(mode => mode === 'damage' ? 'sale' : 'damage');
+                clearSearch();
+              }}><TriangleAlert /> {entryMode === 'damage' ? 'Back to sale' : 'Damage'}</Button>
+              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-teal-200 bg-teal-50 px-3 text-teal-900 hover:border-teal-400 hover:bg-teal-100 hover:text-teal-950" aria-pressed={registerPanel === 'bottles'} disabled={!bottlePrices.length || entryMode === 'damage' || registerBusy} onClick={() => {
+                if (registerPanel === 'bottles') return;
+                setLastSubmittedBill(null);
+                openRegisterPanel('bottles');
+              }}><Recycle /> Empty bottles</Button>
+              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-violet-200 bg-violet-50 px-3 text-violet-900 hover:border-violet-400 hover:bg-violet-100 hover:text-violet-950" aria-pressed={registerPanel === 'discount'} disabled={totalBeforeDiscount <= 0.01 || entryMode === 'damage' || registerBusy}
+                onClick={() => { if (registerPanel !== 'discount') openRegisterPanel('discount', discountAmount > 0 ? discountAmount.toFixed(2) : ''); }}>
+                <BadgePercent /> Discount
+              </Button>
+              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-rose-200 bg-white px-3 text-rose-900 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-950" disabled={registerBusy || registerEntryOpen || !selectedLine} onClick={voidSelectedLine}><X /> Void item</Button>
+              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-rose-200 bg-white px-3 text-rose-900 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-950" disabled={registerBusy || registerEntryOpen || (!hasDraft && !lastSubmittedBill)} onClick={() => { clearCart(); clearSearch(); }}>
+                <Trash2 /> Clear bill
+              </Button>
+              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-indigo-200 bg-indigo-50 px-3 text-indigo-900 hover:border-indigo-400 hover:bg-indigo-100 hover:text-indigo-950" disabled={!lastSubmittedBill} onClick={() => window.print()}>
+                <Printer /> Print
+              </Button>
+            </div>
+          </div>
+        </section>
+
+        <aside aria-label="Register controls" className="min-h-0 space-y-3 lg:overflow-y-auto">
+          <section className="space-y-3 rounded-2xl border border-indigo-800/75 bg-gradient-to-br from-[#17213f] via-[#232757] to-[#35245c] p-3 text-white shadow-[0_16px_34px_-24px_rgba(49,46,129,0.85)] sm:p-3.5">
+            <h2 className="flex items-center gap-2.5 text-base font-bold">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-emerald-300/15 text-emerald-200 ring-1 ring-inset ring-emerald-200/25">
+                <Wallet className="h-4 w-4" />
+              </span>
+              Checkout
+            </h2>
+            {entryMode === 'damage' ? (
+              <Button type="button" className="h-11 w-full rounded-xl bg-rose-200 text-rose-950 hover:bg-rose-100" variant="secondary" disabled={needsClosing || registerBusy || registerEntryOpen || !damageCart.length} onClick={() => void handleRecordDamage()}>
+                {charging ? 'Recording…' : 'Confirm damage'}
+              </Button>
+            ) : payoutOnly ? (
+              <Button type="button" variant="secondary" className="h-11 w-full rounded-xl bg-sky-200 text-sky-950 hover:bg-sky-100" disabled={needsClosing || registerBusy || registerEntryOpen} onClick={() => void handleSubmitBottlePayout()}>
+                {charging ? 'Recording…' : 'Record bottle payout'}
+              </Button>
+            ) : hasBill && cartTotal <= 0 ? (
+              <Button type="button" variant="secondary" className={`h-11 w-full rounded-xl ${isEvenBottleExchange ? 'bg-emerald-300 text-emerald-950 hover:bg-emerald-200' : 'bg-amber-200 text-amber-950 hover:bg-amber-100'}`} disabled={needsClosing || registerBusy || registerEntryOpen} onClick={() => void handleCompleteSale()}>
+                {charging ? 'Submitting…' : isEvenBottleExchange ? 'Complete even exchange' : 'Complete cash refund'}
+              </Button>
+            ) : (
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Payment method">
+                {(['cash', 'card', 'split', 'credit'] as const).map(method => {
+                  const { icon: Icon, style } = paymentTiles[method];
+                  return (
+                    <Button key={method} type="button" variant="secondary" className={`h-12 justify-start gap-2 rounded-xl px-3 text-sm font-bold capitalize disabled:opacity-70 aria-pressed:ring-2 aria-pressed:ring-white ${style}`}
+                      aria-pressed={registerPanel === 'payment' && checkoutMethod === method}
+                      disabled={needsClosing || registerBusy || !hasBill || cartTotal <= 0 || (!isOnline && method !== 'cash') || (method === 'split' && payableAmount < 0.02)}
+                      onClick={() => openPayment(method)}>
+                      <Icon aria-hidden="true" /> {method}
+                    </Button>
                   );
                 })}
               </div>
             )}
-          </ScrollArea>
-          {pageCount > 1 && (
-            <nav className="flex shrink-0 items-center justify-between gap-2" aria-label="Product pages">
-              <Button type="button" variant="outline" size="sm" disabled={visiblePage <= 1} onClick={() => setProductPage(visiblePage - 1)}>
-                Previous
-              </Button>
-              <span className="text-sm tabular-nums" aria-live="polite">Page {visiblePage} of {pageCount}</span>
-              <Button type="button" variant="outline" size="sm" disabled={visiblePage >= pageCount} onClick={() => setProductPage(visiblePage + 1)}>
-                Next
-              </Button>
-            </nav>
-          )}
-          </>
-          )}
-        </div>
-
-        {/* Cart panel */}
-        <div className="w-2/5 min-w-0 shrink-0 bg-slate-50 border-l border-slate-200 flex flex-col">
-          <div className="px-4 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-white">
-            <div className="flex items-center gap-2">
-              <ShoppingCart className="h-4.5 w-4.5 text-slate-400" />
-              <h2 className="font-semibold text-slate-900">
-                {lastSubmittedBill ? 'Last Transaction' : entryMode === 'damage' ? 'Record Damage' : returnCart.length > 0 ? 'Current Exchange' : 'Current Sale'}
-              </h2>
-              {(lastSubmittedBill || cartItemCount > 0) && (
-                <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">
-                  {lastSubmittedBill
-                    ? [...lastSubmittedBill.lines, ...lastSubmittedBill.returnLines].reduce((sum, line) => sum + line.quantity, 0)
-                    : cartItemCount}
-                </Badge>
-              )}
+            <div className="flex flex-wrap gap-2 border-t border-white/15 pt-2.5 [&>button]:rounded-xl [&>button]:px-3 [&>button]:text-slate-900 [&>button]:hover:text-slate-900">
+              {cashDrawerAction?.(hasDraft || registerBusy, resetRegisterPanel)}
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" className="h-11" disabled={!hasBill || entryMode === 'damage' || charging || changingParkedBill} onClick={() => void changeParkedBill()}>Hold Bill</Button>
-              <Button type="button" variant="outline" className="h-11" onClick={() => setParkedOpen(true)}>Held Bills ({parkedBills.length})</Button>
-              {cashDrawerAction?.(hasDraft || charging)}
-            </div>
-          </div>
+          </section>
 
-          <ScrollArea className="min-h-0 flex-1" type="always" role="region" aria-label="Cart items">
-            {lastSubmittedBill ? (
-              <div className="space-y-2 p-3">
-                <div className="mb-3 rounded-xl border-2 border-emerald-300 bg-emerald-50 px-4 py-3 text-center">
-                  <div className="text-lg font-bold text-emerald-800">Transaction saved</div>
-                  <div className="text-xs font-medium text-emerald-700">Posted automatically or safely queued for sync</div>
-                </div>
-                {lastSubmittedBill.lines.map((line) => (
-                  <div
-                    key={line.productId}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-sm"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-slate-900">{line.name}</div>
-                      <div className="text-sm text-slate-500">
-                        {line.quantity} × Rs{formatMoney(line.unitPrice)}
-                      </div>
-                    </div>
-                    <div className="shrink-0 font-bold text-slate-900">
-                      Rs{formatMoney(line.quantity * line.unitPrice)}
-                    </div>
-                  </div>
-                ))}
-                {lastSubmittedBill.returnLines.map((line) => (
-                  <div key={`return-${line.productId}`} className="flex items-center justify-between gap-3 rounded-xl border border-orange-200 bg-orange-50 px-3 py-3 shadow-sm">
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-slate-900">Return: {line.name}</div>
-                      <div className="text-sm text-orange-700">{line.quantity} × Rs{formatMoney(line.unitPrice)}</div>
-                    </div>
-                    <div className="shrink-0 font-bold text-orange-700">− Rs{formatMoney(line.quantity * line.unitPrice)}</div>
-                  </div>
-                ))}
-              </div>
-            ) : (entryMode === 'damage' ? damageCart.length === 0 : cart.length === 0 && returnCart.length === 0) ? (
-              <div className="flex flex-col items-center justify-center h-full py-16 px-4 text-center">
-                {payoutOnly ? (
-                  <>
-                    <Recycle className="mb-2 h-10 w-10 text-blue-500" />
-                    <p className="text-sm font-semibold text-blue-700">Buying empty bottles only</p>
-                    <p className="mt-1 text-xs text-slate-400">Add a product to make this a sale instead</p>
-                  </>
-                ) : (
-                  <>
-                    {entryMode === 'damage' ? (
-                      <>
-                        <TriangleAlert className="mb-2 h-10 w-10 text-red-500" />
-                        <p className="text-sm font-semibold text-red-700">Tap each damaged product</p>
-                        <p className="mt-1 text-xs text-slate-400">It will be recorded as a sale and an equal damage deduction.</p>
-                      </>
-                    ) : (
-                      <>
-                        <ShoppingCart className="mb-2 h-10 w-10 text-slate-400" />
-                        <p className="text-sm text-slate-400">Tap a product to add it to the {entryMode === 'return' ? 'returns' : 'sale'}</p>
-                      </>
-                    )}
-                  </>
-                )}
-              </div>
-            ) : (
-              <div className="p-3 space-y-2">
-                {entryMode === 'damage' ? (
-                  <>
-                    <div className="px-1 text-xs font-bold uppercase tracking-wide text-red-700">Damaged products</div>
-                    {damageCart.map((line) => (
-                      <div key={`damage-${line.product.id}`} className="rounded-xl border-2 border-red-200 bg-red-50 p-1">
-                        <CartLineRow
-                          line={line}
-                          formatMoney={formatMoney}
-                          onChangeQuantity={(id, delta) => changeQuantity(id, delta, 'damage')}
-                          onRemove={(id) => removeLine(id, 'damage')}
-                        />
-                      </div>
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    {cart.length > 0 && <div className="px-1 text-xs font-bold uppercase tracking-wide text-emerald-700">Products purchased</div>}
-                    {cart.map((line) => (
-                      <CartLineRow
-                        key={line.product.id}
-                        line={line}
-                        formatMoney={formatMoney}
-                        onChangeQuantity={(id, delta) => changeQuantity(id, delta, 'sale')}
-                        onRemove={(id) => removeLine(id, 'sale')}
-                      />
-                    ))}
-                    {returnCart.length > 0 && <div className="px-1 pt-2 text-xs font-bold uppercase tracking-wide text-orange-700">Products returned</div>}
-                    {returnCart.map((line) => (
-                      <div key={`return-${line.product.id}`} className="rounded-xl border-2 border-orange-200 bg-orange-50 p-1">
-                        <CartLineRow
-                          line={line}
-                          formatMoney={formatMoney}
-                          onChangeQuantity={(id, delta) => changeQuantity(id, delta, 'return')}
-                          onRemove={(id) => removeLine(id, 'return')}
-                        />
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
-            )}
-          </ScrollArea>
-
-          <div className="flex max-h-[55%] shrink-0 flex-col border-t border-slate-200 bg-white">
-            <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain px-3 py-2" role="region" aria-label="Bill summary" tabIndex={0}>
-              {lastSubmittedBill ? (
-                <div className="space-y-3">
-                  {lastSubmittedBill.bottleCredit > 0 && (
-                    <div className="flex justify-between text-sm font-semibold text-blue-700">
-                      <span>Empty bottles ({lastSubmittedBill.bottleCount})</span>
-                      <span>− Rs{formatMoney(lastSubmittedBill.bottleCredit)}</span>
-                    </div>
-                  )}
-                  {lastSubmittedBill.discountAmount > 0 && (
-                    <div className="flex justify-between text-sm font-semibold text-violet-700">
-                      <span>Discount</span>
-                      <span>− Rs{formatMoney(lastSubmittedBill.discountAmount)}</span>
-                    </div>
-                  )}
-                  <div className="flex items-center justify-between rounded-lg bg-slate-900 px-4 py-3 text-white">
-                    <span className="font-semibold">{lastSubmittedBill.total < 0 ? 'Refund Owed' : lastSubmittedBill.total === 0 ? 'Balanced' : 'Bill Total'}</span>
-                    <span className="text-2xl font-bold">Rs{formatMoney(Math.abs(lastSubmittedBill.total))}</span>
-                  </div>
-
-                  {lastSubmittedBill.total <= 0 ? (
-                    <div className="rounded-lg border-2 border-orange-200 bg-orange-50 px-4 py-3 text-center">
-                      <div className="text-sm font-semibold text-orange-800">
-                        {lastSubmittedBill.total < 0 ? 'Refund recorded' : 'No payment required'}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-1 rounded-lg border bg-white px-4 py-3">
-                      {lastSubmittedBill.payments.map(payment => <div key={payment.method} className="flex justify-between gap-3">
-                        <span>{payment.method.toUpperCase()}</span><strong>Rs{formatMoney(payment.amount)}</strong>
-                      </div>)}
-                    </div>
-                  )}
-                  {lastSubmittedBill.customerName && <p className="text-center text-sm">Customer: {lastSubmittedBill.customerName}</p>}
-
-                  <p className="text-center text-xs font-medium text-slate-500">
-                    The next scan, tap, or POS action will clear this bill.
-                  </p>
-                </div>
-              ) : entryMode === 'damage' ? (
-                <div className="space-y-3">
-                  <div className="rounded-xl border-2 border-red-200 bg-red-50 p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="font-bold text-red-900">Damage value</span>
-                      <span className="text-2xl font-extrabold text-red-700">Rs{formatMoney(damageTotal)}</span>
-                    </div>
-                    <p className="mt-2 text-sm text-red-800">
-                      Office records will show this value in Sales and subtract the same value under Damage. Stock reduces once.
-                    </p>
-                  </div>
-                </div>
-              ) : payoutOnly ? (
-                <>
-                  <div className="space-y-1 rounded-lg border-2 border-blue-200 bg-blue-50 px-3 py-2 text-sm">
-                    <div className="font-semibold text-blue-900">Empty bottles collected</div>
-                    {selectedBottles.map((bottle) => (
-                      <div key={bottleKey(bottle)} className="flex justify-between text-blue-800">
-                        <span>{bottle.quantity} × {bottle.type} {bottle.unit}</span>
-                        <span>Rs{formatMoney(bottle.quantity * bottle.unit_price)}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-lg bg-blue-50 px-3 py-1.5">
-                    <span className="text-sm font-semibold text-slate-700">Cash to Give Customer</span>
-                    <span className="text-xl font-bold text-blue-700">Rs{formatMoney(bottleCredit)}</span>
-                  </div>
-
-                  <p className="text-sm text-slate-500">
-                    No products are being sold. This payout is recorded directly against the active cashier session.
-                  </p>
-
-                </>
-              ) : (
-              <>
-              {(returnSubtotal > 0 || bottleCredit > 0 || discountAmount > 0) && (
-                <div className="space-y-1 text-sm">
-                  <div className="flex justify-between text-slate-600">
-                    <span>Product subtotal</span>
-                    <span>Rs{formatMoney(cartSubtotal)}</span>
-                  </div>
-                  {returnSubtotal > 0 && (
-                    <div className="flex justify-between rounded-md bg-orange-100 px-2 py-1 font-bold text-orange-900">
-                      <span>Returned products</span>
-                      <span>− Rs{formatMoney(returnSubtotal)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between font-semibold text-blue-700">
-                    <span>Empty bottles ({returnedBottleCount})</span>
-                    <span>− Rs{formatMoney(bottleCredit)}</span>
-                  </div>
-                  {discountAmount > 0 && (
-                    <div className="flex justify-between rounded-md bg-violet-100 px-2 py-1 font-bold text-violet-900">
-                      <span>Discount</span>
-                      <span>− Rs{formatMoney(discountAmount)}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                className={`h-12 w-full gap-2 font-semibold ${discountAmount > 0 ? 'border-violet-400 bg-violet-50 text-violet-800' : 'text-violet-700'}`}
-                onClick={() => setDiscountPadOpen(true)}
-                disabled={totalBeforeDiscount <= 0.01}
-              >
-                <BadgePercent className="h-5 w-5" />
-                {discountAmount > 0 ? `Discount: Rs${formatMoney(discountAmount)}` : 'Add Discount'}
-              </Button>
-              <div className={`flex items-center justify-between rounded-lg border-2 px-4 py-3 ${
-                refundDue
-                  ? 'border-orange-700 bg-orange-600 text-white shadow-md'
-                  : 'border-emerald-200 bg-emerald-50'
-              }`}>
-                <span className={`font-bold ${refundDue ? 'text-base uppercase tracking-wide text-white' : 'text-sm text-slate-700'}`}>
-                  {refundDue ? 'Refund Owed' : isEvenBottleExchange ? 'Balanced' : 'Total Payable'}
-                </span>
-                <span className={`font-extrabold ${refundDue ? 'text-3xl text-white' : 'text-xl text-emerald-700'}`}>
-                  Rs{formatMoney(Math.abs(cartTotal))}
-                </span>
-              </div>
-
-              {isEvenBottleExchange && (
-                <div className="rounded-lg border-2 border-emerald-300 bg-emerald-50 px-3 py-2 text-center">
-                  <div className="font-bold text-emerald-800">Even Exchange</div>
-                  <div className="text-sm font-medium text-emerald-700">No cash, card, or credit payment is required.</div>
-                </div>
-              )}
-
-              {refundDue && (
-                  <div className="rounded-lg border-2 border-orange-500 bg-orange-50 px-3 py-3 text-center">
-                    <div className="text-sm font-bold text-orange-900">Refund will be recorded as cash</div>
-                  </div>
-              )}
-
-              {cartTotal > 0 && (
-                <div className="grid grid-cols-2 gap-2 lg:grid-cols-4" role="group" aria-label="Payment method">
-                  {(['cash', 'card', 'split', 'credit'] as const).map((method) => {
-                    const selected = method === 'credit' ? saleType === 'credit' : saleType === 'cash' && paymentMethod === method;
-                    return (
-                      <Button
-                        key={method}
-                        type="button"
-                        variant={selected ? 'default' : 'outline'}
-                        aria-pressed={selected}
-                        aria-haspopup="dialog"
-                        disabled={charging || (!isOnline && method !== 'cash') || (method === 'split' && payableAmount < 0.02)}
-                        className="h-14 px-2 text-base font-semibold capitalize sm:text-lg"
-                        onClick={() => {
-                          setSaleType(method === 'credit' ? 'credit' : 'cash');
-                          if (method !== 'credit') setPaymentMethod(method);
-                          setCheckoutDetailsOpen(true);
-                        }}
-                      >
-                        {method}
-                      </Button>
-                    );
-                  })}
-                </div>
-              )}
-
-              </>
-              )}
-            </div>
-            {!lastSubmittedBill && (
-              <div className="shrink-0 border-t border-slate-200 px-3 py-2">
-                {entryMode === 'damage' ? (
-                  <Button
-                    onClick={handleRecordDamage}
-                    disabled={needsClosing || charging || damageCart.length === 0}
-                    size="lg"
-                    className="h-12 w-full bg-red-600 text-base font-bold hover:bg-red-700"
-                  >
-                    <TriangleAlert className="mr-2 h-6 w-6" />
-                    {charging ? 'Recording...' : 'Confirm Damage'}
-                  </Button>
-                ) : payoutOnly ? (
-                  <Button
-                    onClick={handleSubmitBottlePayout}
-                    disabled={needsClosing || charging}
-                    size="lg"
-                    className="h-12 w-full bg-blue-600 text-base font-semibold hover:bg-blue-700"
-                  >
-                    {charging ? 'Recording...' : 'Record Cash Payout'}
-                  </Button>
-                ) : (
-                  <Button
-                    onClick={() => {
-                      if (cartTotal > 0) {
-                        setCheckoutDetailsOpen(true);
-                      } else {
-                        void handleCompleteSale();
-                      }
-                    }}
-                    disabled={needsClosing || charging || (cart.length === 0 && returnCart.length === 0)}
-                    size="lg"
-                    className={`w-full h-12 text-base font-semibold ${
-                      refundDue
-                        ? 'bg-red-600 hover:bg-red-700 ring-2 ring-red-200'
-                        : saleType === 'credit' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'
-                    }`}
-                  >
-                    {charging
-                      ? 'Submitting...'
-                      : isEvenBottleExchange
-                        ? 'Complete Even Exchange'
-                        : refundDue
-                          ? `Submit Rs${formatMoney(Math.abs(cartTotal))} Refund`
-                        : saleType === 'credit'
-                          ? 'Complete Credit Sale'
-                          : 'Complete Sale'}
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <Dialog open={bottleDialogOpen} onOpenChange={setBottleDialogOpen}>
-        <DialogContent className="max-w-5xl p-6 sm:p-8" onCloseAutoFocus={focusSearchOnDialogClose}>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-3 text-2xl">
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-100">
-                <Recycle className="h-6 w-6 text-blue-700" />
-              </span>
-              Collect Empty Bottles
-            </DialogTitle>
-          </DialogHeader>
-
-          <div className="max-h-[62vh] overflow-y-auto">
-            <div className="grid gap-3 py-1 min-[440px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
-              {bottlePrices.map((bottle) => {
-                const key = bottleKey(bottle);
-                const quantity = bottleQuantities[key] || 0;
-                const unitPrice = bottleUnitPrice(bottle);
-                const label = `${bottle.type} ${bottle.unit}`;
-                return (
-                  <div
-                    key={key}
-                    className={`rounded-xl border-2 p-3 ${quantity > 0 ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white'}`}
-                  >
-                    <div className="text-base font-bold leading-tight text-slate-900">{bottle.type}</div>
-                    <div className="text-xs text-slate-500">{bottle.unit}</div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="mt-2 h-auto min-h-10 w-full flex-wrap gap-x-2 py-1 text-xs"
-                      aria-label={`Edit unit price for ${label}, Rs${formatMoney(unitPrice)} each`}
-                      onClick={() => setBottlePadTarget({ bottle, field: 'price' })}
-                    >
-                      <span>Rs{formatMoney(unitPrice)} each</span>
-                      <span className="text-blue-700">Edit price</span>
-                    </Button>
-                    <div className="mt-2 grid grid-cols-[2.25rem_minmax(0,1fr)_2.25rem] items-center gap-1 sm:grid-cols-[3.25rem_minmax(0,1fr)_3.25rem]">
-                      <Button
-                        type="button"
-                        className="h-14 bg-red-600 px-0 text-white hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-400"
-                        aria-label={`Remove one ${label}`}
-                        disabled={quantity === 0}
-                        onClick={() => {
-                          setBottleQuantities((previous) => ({
-                            ...previous,
-                            [key]: Math.max(0, quantity - 1),
-                          }));
-                        }}
-                      >
-                        <Minus className="h-5 w-5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="h-14 px-0 text-2xl font-extrabold text-slate-900"
-                        aria-label={`Set quantity for ${label}, currently ${quantity}`}
-                        onClick={() => setBottlePadTarget({ bottle, field: 'quantity' })}
-                      >
-                        {quantity}
-                      </Button>
-                      <Button
-                        type="button"
-                        className="h-14 bg-blue-600 px-0 hover:bg-blue-700"
-                        aria-label={`Add one ${label}`}
-                        disabled={quantity >= 99999}
-                        onClick={() => {
-                          setBottleQuantities((previous) => ({
-                            ...previous,
-                            [key]: quantity + 1,
-                          }));
-                        }}
-                      >
-                        <Plus className="h-5 w-5" />
-                      </Button>
-                    </div>
-                    <div className="mt-1 text-center text-xs font-semibold text-blue-700">
-                      Rs{formatMoney(quantity * unitPrice)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg bg-slate-900 px-4 py-2.5 text-white">
-            <div className="flex items-baseline gap-2">
-              <span className="text-xl font-bold">
-                {payoutOnly ? 'Pay Out' : 'Deduct'} Rs{formatMoney(bottleCredit)}
-              </span>
-              <span className="text-xs text-slate-400">{returnedBottleCount} bottles</span>
-            </div>
-            <Button type="button" className="h-11 bg-blue-600 px-6 font-semibold hover:bg-blue-700" onClick={() => setBottleDialogOpen(false)}>
-              {payoutOnly ? 'Done' : 'Apply Deduction'}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+          <RegisterKeypad
+            label={numberField?.label ?? (registerEntryOpen ? actionTitle : 'Item code')}
+            digitsDisabled={registerBusy || (registerEntryOpen && !numberField)}
+            integerOnly={numberField?.integerOnly}
+            onKey={key => numberField
+              ? numberField.onChange(editNumberDraft(numberField.value, key, numberField.integerOnly))
+              : editCodeOnKeypad(key)}
+            onClear={() => numberField ? numberField.onChange('') : clearSearch()}
+            confirmLabel={registerBusy ? 'Saving...' : keypadConfirmLabel}
+            confirmDisabled={keypadConfirmDisabled}
+            onConfirm={keypadConfirm}
+          />
+        </aside>
+      </main>
 
       <Dialog open={parkedOpen} onOpenChange={setParkedOpen}>
         <DialogContent className="max-w-xl">
@@ -1904,197 +1488,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
         </DialogContent>
       </Dialog>
 
-      {bottlePadTarget && (
-        <NumberPadDialog
-          open
-          onOpenChange={(open) => { if (!open) setBottlePadTarget(null); }}
-          initialValue={String(bottlePadTarget.field === 'price'
-            ? bottleUnitPrice(bottlePadTarget.bottle)
-            : bottleQuantities[bottleKey(bottlePadTarget.bottle)] || 0)}
-          onConfirm={(value) => {
-            const key = bottleKey(bottlePadTarget.bottle);
-            if (bottlePadTarget.field === 'price') {
-              const price = Number(value);
-              if (!Number.isFinite(price) || price <= 0 || price > MAX_BOTTLE_UNIT_PRICE) {
-                toast({
-                  title: 'Invalid bottle price',
-                  description: `Enter a unit price between Rs0.01 and Rs${formatMoney(MAX_BOTTLE_UNIT_PRICE)}.`,
-                  variant: 'destructive',
-                });
-                return false;
-              }
-              setBottlePriceOverrides((previous) => ({ ...previous, [key]: price }));
-            } else {
-              const quantity = Math.max(0, Math.min(99999, parseInt(value, 10) || 0));
-              setBottleQuantities((previous) => ({ ...previous, [key]: quantity }));
-            }
-          }}
-          confirmLabel={bottlePadTarget.field === 'price' ? 'Set Price' : 'Set Quantity'}
-          title={`${bottlePadTarget.bottle.type} ${bottlePadTarget.bottle.unit} — ${bottlePadTarget.field === 'price' ? 'Unit Price' : 'Quantity'}`}
-          integerOnly={bottlePadTarget.field === 'quantity'}
-          valuePrefix={bottlePadTarget.field === 'price' ? 'Rs' : 'Qty'}
-        />
-      )}
-
-      <NumberPadDialog
-        open={discountPadOpen}
-        onOpenChange={setDiscountPadOpen}
-        onCloseAutoFocus={focusSearchOnDialogClose}
-        initialValue={discountAmount > 0 ? discountAmount.toFixed(2) : ''}
-        onConfirm={(value) => {
-          const entered = Math.max(0, parseFloat(value) || 0);
-          const maximum = Math.max(0, Math.round((totalBeforeDiscount - 0.01) * 100) / 100);
-          const applied = Math.min(entered, maximum);
-          setDiscount(applied > 0 ? applied.toFixed(2) : '');
-          if (entered > maximum) {
-            toast({
-              title: 'Discount adjusted',
-              description: `The maximum discount for this bill is Rs${formatMoney(maximum)}.`,
-            });
-          }
-        }}
-        confirmLabel="Apply Discount"
-        title="Bill Discount"
-        valuePrefix="Rs"
-      />
-
-      <NumberPadDialog
-        open={checkoutDetailsOpen && saleType === 'cash' && paymentMethod === 'cash'}
-        onOpenChange={setCheckoutDetailsOpen}
-        onCloseAutoFocus={focusSearchOnDialogClose}
-        initialValue=""
-        onSubmit={(value) => void handleCompleteSale({ cashTendered: Number(value) })}
-        confirmLabel="Complete Sale"
-        title="Cash Received"
-        total={Number(cartTotal.toFixed(2))}
-        quickAmounts={[500, 1000, 2000, 5000]}
-        formatMoney={formatMoney}
-        items={cart.map(({ product, quantity }) => ({
-          id: product.id,
-          name: product.name,
-          quantity,
-          lineTotal: quantity * Number(product.price),
-          image_url: product.image_url,
-        }))}
-      />
-
-      <Dialog
-        open={checkoutDetailsOpen && (saleType === 'credit' || paymentMethod !== 'cash')}
-        onOpenChange={(open) => {
-          setCheckoutDetailsOpen(open);
-          if (!open) {
-            setSelectedCardTerminal(null);
-            setSplitCash('');
-          }
-        }}
-      >
-        <DialogContent
-          className="max-h-[95dvh] w-[calc(100%-2rem)] max-w-2xl gap-5 overflow-y-auto rounded-lg p-5 sm:p-8"
-          onCloseAutoFocus={focusSearchOnDialogClose}
-        >
-          <DialogHeader>
-            <DialogTitle className="text-2xl">{saleType === 'credit' ? 'Complete credit sale' : paymentMethod === 'split' ? 'Split cash and card payment' : 'Confirm card payment'}</DialogTitle>
-            <DialogDescription className="text-base">
-              {saleType === 'credit'
-                ? 'Select the account for this credit sale.'
-                : paymentMethod === 'split'
-                  ? `Enter the cash portion of Rs${formatMoney(cartTotal)}, then choose the terminal for the remainder.`
-                  : `Charge Rs${formatMoney(cartTotal)} on the terminal, then select it below.`}
-            </DialogDescription>
-          </DialogHeader>
-          {saleType === 'credit' ? (
-            <>
-              <div className="space-y-4 rounded-lg border border-amber-200 bg-amber-50 p-3 sm:p-4">
-                <Select value={creditCustomerId} onValueChange={setCreditCustomerId}>
-                  <SelectTrigger className="h-14 bg-white text-lg"><SelectValue placeholder="Select customer" /></SelectTrigger>
-                  <SelectContent>{creditCustomers.map(customer => <SelectItem className="min-h-12 text-base" key={customer.id} value={customer.id}>{customer.name} · Rs{Number(customer.outstanding_balance).toFixed(2)} due</SelectItem>)}</SelectContent>
-                </Select>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button type="button" className="h-20 text-lg font-bold sm:h-28 sm:text-2xl" aria-pressed={creditMode === 'full'} variant={creditMode === 'full' ? 'default' : 'outline'} onClick={() => setCreditMode('full')}>Full credit</Button>
-                  <Button type="button" className="h-20 text-lg font-bold sm:h-28 sm:text-2xl" aria-pressed={creditMode === 'partial'} variant={creditMode === 'partial' ? 'default' : 'outline'} onClick={() => setCreditMode('partial')}>Part credit</Button>
-                </div>
-                {creditMode === 'partial' && <div className="grid grid-cols-2 gap-2">
-                  <Label className="space-y-2 text-base">Credit portion<Input className="h-14 text-lg" type="number" min="0.01" max={Math.max(0, cartTotal - 0.01)} step="0.01" value={creditPortion} onChange={event => setCreditPortion(event.target.value)} /></Label>
-                  <Label className="space-y-2 text-base">Pay remainder by<Select value={creditRemainderMethod} onValueChange={(method: typeof creditRemainderMethod) => setCreditRemainderMethod(method)}>
-                    <SelectTrigger className="h-14 text-lg"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="seylan">Seylan</SelectItem><SelectItem value="dfcc">DFCC</SelectItem></SelectContent>
-                  </Select></Label>
-                  {creditRemainder !== null && <p className="col-span-2 text-sm font-medium">Collect Rs{formatMoney(creditRemainder)} by {creditRemainderMethod.toUpperCase()}.</p>}
-                </div>}
-              </div>
-              <Button
-                className="h-16 w-full text-xl font-bold sm:h-20 sm:text-2xl"
-                disabled={needsClosing || charging || !creditCustomerId || (creditMode === 'partial' && !validCreditPart)}
-                onClick={() => {
-                  setCheckoutDetailsOpen(false);
-                  void handleCompleteSale();
-                }}
-              >
-                Confirm Credit Sale
-              </Button>
-            </>
-          ) : (
-            <>
-              {paymentMethod === 'split' && (
-                <div className="space-y-3 rounded-lg border bg-slate-50 p-3">
-                  <div className="space-y-2">
-                    <Label htmlFor="split-cash" className="text-base">Cash portion</Label>
-                    <Input
-                      id="split-cash"
-                      className="h-14 bg-white text-lg"
-                      type="number"
-                      inputMode="decimal"
-                      min="0.01"
-                      max={Number((cartTotal - 0.01).toFixed(2))}
-                      step="0.01"
-                      value={splitCash}
-                      onChange={(event) => setSplitCash(event.target.value)}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-2" aria-live="polite">
-                    <span>Card remainder</span>
-                    <strong className="text-xl">{splitCardAmount === null ? '—' : `Rs${formatMoney(splitCardAmount)}`}</strong>
-                  </div>
-                  {splitCash !== '' && !validSplitCash && (
-                    <p className="text-sm text-destructive">Enter a cash amount below the total, with up to two decimal places.</p>
-                  )}
-                </div>
-              )}
-              <div className="grid grid-cols-2 gap-3" role="group" aria-label="Card terminal">
-                {(['seylan', 'dfcc'] as const).map((terminal) => {
-                  const selected = selectedCardTerminal === terminal;
-                  return (
-                    <Button
-                      key={terminal}
-                      type="button"
-                      variant={selected ? 'default' : 'outline'}
-                      aria-pressed={selected}
-                      className="h-28 text-2xl font-bold sm:h-36 sm:text-3xl"
-                      disabled={charging}
-                      onClick={() => setSelectedCardTerminal(terminal)}
-                    >
-                      {terminal === 'seylan' ? 'Seylan' : 'DFCC'}
-                    </Button>
-                  );
-                })}
-              </div>
-              <Button
-                type="button"
-                className="h-16 w-full text-xl font-bold sm:h-20 sm:text-2xl"
-                disabled={needsClosing || charging || !selectedCardTerminal || (paymentMethod === 'split' && !validSplitCash)}
-                onClick={() => {
-                  if (!selectedCardTerminal) return;
-                  setCheckoutDetailsOpen(false);
-                  setSelectedCardTerminal(null);
-                  setSplitCash('');
-                  void handleCompleteSale({ cardTerminal: selectedCardTerminal });
-                }}
-              >
-                Complete Sale
-              </Button>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
     </div>
+    {lastSubmittedBill && <RegisterReceiptPrint bill={lastSubmittedBill} />}
+    </>
   );
 }
