@@ -23,6 +23,7 @@ export interface OfflinePOSItem {
   product_id: string;
   quantity: number;
   unit_price: number;
+  bottle_unit_price?: number;
 }
 
 export interface OfflinePOSBottle {
@@ -242,7 +243,9 @@ function legacySessionId(cashierId: string): string | null {
 
 function operationPayments(operation: OfflinePOSOperation): OfflinePOSPayment[] {
   if (Array.isArray(operation.payments) && operation.payments.length) return operation.payments;
-  const sold = operation.items.reduce((sum,item)=>sum+item.quantity*item.unit_price,0);
+  const sold = operation.items.reduce((sum, item) => sum + item.quantity * (
+    Number(item.unit_price) + (operation.kind === 'return' ? 0 : item.bottle_unit_price ?? 0)
+  ), 0);
   const returned = (operation.returnItems||[]).reduce((sum,item)=>sum+item.quantity*item.unit_price,0);
   const bottles = operation.bottles.reduce((sum,item)=>sum+item.quantity*item.unit_price,0);
   const total = Number(((operation.kind==='return'?-sold:sold)-returned-bottles-(operation.discountAmount||0)).toFixed(2));

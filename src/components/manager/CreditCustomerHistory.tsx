@@ -29,7 +29,7 @@ interface Purchase {
   kind: string;
   status: string;
   total: number;
-  sale_transaction_items: Array<{ id: string; quantity: number; unit_price: number; line_type: string; products: { name: string } | null }>;
+  sale_transaction_items: Array<{ id: string; quantity: number; unit_price: number; bottle_unit_price: number; line_type: string; products: { name: string } | null }>;
   sale_transaction_payments: Array<{ id: string; method: string; amount: number }>;
 }
 
@@ -62,7 +62,7 @@ export function CreditCustomerHistory({ customer, onClose, onSaved }: {
     const load = async () => {
       if (tab === 'purchases') {
         const { data, error } = await supabase.from('sale_transactions')
-          .select('id,sale_date,kind,status,total,sale_transaction_items(id,quantity,unit_price,line_type,products(name)),sale_transaction_payments(id,method,amount)')
+          .select('id,sale_date,kind,status,total,sale_transaction_items(id,quantity,unit_price,bottle_unit_price,line_type,products(name)),sale_transaction_payments(id,method,amount)')
           .eq('credit_customer_id', customer.id).order('sale_date', { ascending: false })
           .order('id', { ascending: false }).range(from, to).overrideTypes<Purchase[], { merge: false }>();
         if (error) throw error;
@@ -129,7 +129,8 @@ export function CreditCustomerHistory({ customer, onClose, onSaved }: {
           {purchases.slice(0, pageSize).map(purchase => <details key={purchase.id} className="rounded-md border p-3">
             <summary className="cursor-pointer">{purchase.sale_date} · {readable(purchase.kind)} · {purchase.status} · <strong>{money(purchase.total)}</strong></summary>
             <ul className="mt-2 divide-y text-sm">{purchase.sale_transaction_items.map(line => <li className="py-2" key={line.id}>
-              {line.products?.name ?? 'Product'} · {line.quantity} × {money(line.unit_price)}{line.line_type === 'return' ? ' returned' : ''}
+              {line.products?.name ?? 'Product'} · {line.quantity} × {money(line.unit_price - line.bottle_unit_price)}{line.line_type === 'return' ? ' returned' : ''}
+              {line.bottle_unit_price > 0 && <div className="pl-3">Bottle charge · {line.quantity} × {money(line.bottle_unit_price)}</div>}
             </li>)}</ul>
             {purchase.sale_transaction_payments.length > 0 && <p className="mt-2 text-sm">{purchase.sale_transaction_payments.map(payment => `${payment.method.toUpperCase()} ${money(payment.amount)}`).join(' · ')}</p>}
           </details>)}

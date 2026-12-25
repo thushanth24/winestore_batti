@@ -24,8 +24,8 @@ export function RegisterKeypad({
   label: string;
   onKey: (key: string) => void;
   onClear: () => void;
-  onConfirm: () => void;
-  confirmLabel: string;
+  onConfirm?: () => void;
+  confirmLabel?: string;
   digitsDisabled?: boolean;
   confirmDisabled?: boolean;
   integerOnly?: boolean;
@@ -50,10 +50,12 @@ export function RegisterKeypad({
           </Button>
         ))}
       </div>
-      <Button type="button" className="h-12 w-full gap-2 rounded-xl bg-gradient-to-r from-indigo-700 to-violet-700 text-base font-bold text-white hover:from-indigo-800 hover:to-violet-800"
-        disabled={confirmDisabled} onClick={onConfirm}>
-        <Barcode /> {confirmLabel}
-      </Button>
+      {onConfirm && (
+        <Button type="button" className="h-12 w-full gap-2 rounded-xl bg-gradient-to-r from-indigo-700 to-violet-700 text-base font-bold text-white hover:from-indigo-800 hover:to-violet-800"
+          disabled={confirmDisabled} onClick={onConfirm}>
+          <Barcode /> {confirmLabel}
+        </Button>
+      )}
     </section>
   );
 }

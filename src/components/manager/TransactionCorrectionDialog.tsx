@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { drawerBusinessDate } from '@/lib/cashierDrawerDate';
 import { formatCash } from '@/lib/dailyCashWorksheet';
@@ -21,8 +21,8 @@ export type CorrectionDrawer = {
 const methods = { cash: 'Cash', seylan: 'Seylan card', dfcc: 'DFCC card', credit: 'Credit' };
 type Method = keyof typeof methods;
 type LineType = 'sale' | 'return';
-type Product = { id: string; name: string; price: number; sku: string };
-type Item = { id: string; product_id: string; quantity: number; unit_price: number; line_type: LineType; products: { name: string } | null };
+type Product = { id: string; name: string; price: number; sku: string; pos_bottle_unit_price: number };
+type Item = { id: string; product_id: string; quantity: number; unit_price: number; bottle_unit_price: number; line_type: LineType; products: { name: string } | null };
 type Bottle = { id: string; type: string; unit: string; quantity: number; unit_price: number };
 type Payment = { method: Method; amount: number };
 type Customer = { id: string; name: string };
@@ -74,7 +74,7 @@ export function TransactionCorrectionDialog({ transaction, drawers, onClose, onS
     setLoading(true);
     setError('');
     void supabase.from('sale_transactions').select(
-      'gross_total,return_total,bottle_credit,discount_amount,cash_received,total,credit_customer:credit_customers(id,name),sale_transaction_items(id,product_id,quantity,unit_price,line_type,products(name)),sale_transaction_bottles(id,type,unit,quantity,unit_price),sale_transaction_payments(method,amount)',
+      'gross_total,return_total,bottle_credit,discount_amount,cash_received,total,credit_customer:credit_customers(id,name),sale_transaction_items(id,product_id,quantity,unit_price,bottle_unit_price,line_type,products(name)),sale_transaction_bottles(id,type,unit,quantity,unit_price),sale_transaction_payments(method,amount)',
     ).eq('id', transaction.id).single().overrideTypes<Details, { merge: false }>().then(({ data, error: failure }) => {
       if (!active) return;
       if (failure) setError(failure.message);
@@ -114,7 +114,7 @@ export function TransactionCorrectionDialog({ transaction, drawers, onClose, onS
     if (action !== 'edit' || !productQuery.trim()) return;
     let active = true;
     const timer = window.setTimeout(async () => {
-      const { data, error: failure } = await supabase.from('products').select('id,name,price,sku')
+      const { data, error: failure } = await supabase.from('products').select('id,name,price,sku,pos_bottle_unit_price')
         .ilike('name', '%' + productQuery.trim() + '%').order('name').limit(12);
       if (!active) return;
       if (failure) setLookupError(failure.message);
@@ -151,8 +151,10 @@ export function TransactionCorrectionDialog({ transaction, drawers, onClose, onS
 
   function addItem(product: Product) {
     const match = items.find(item => item.product_id === product.id && item.line_type === lineType);
+    const bottleUnitPrice = lineType === 'sale' ? product.pos_bottle_unit_price : 0;
     setItems(match ? items.map(item => item.id === match.id ? { ...item, quantity: item.quantity + 1 } : item)
-      : [...items, { id: crypto.randomUUID(), product_id: product.id, quantity: 1, unit_price: product.price,
+      : [...items, { id: crypto.randomUUID(), product_id: product.id, quantity: 1,
+        unit_price: (asMoney(product.price) + asMoney(bottleUnitPrice)) / 100, bottle_unit_price: bottleUnitPrice,
         line_type: lineType, products: { name: product.name } }]);
     setProductQuery('');
   }
@@ -174,7 +176,7 @@ export function TransactionCorrectionDialog({ transaction, drawers, onClose, onS
         p_reason: reason.trim(),
         p_drawer_id: cashRequired ? selectedDrawer : null,
         p_replacement: editing ? {
-          items: items.map(({ product_id, quantity, unit_price, line_type }) => ({ product_id, quantity, unit_price, line_type })),
+          items: items.map(({ product_id, quantity, unit_price, bottle_unit_price, line_type }) => ({ product_id, quantity, unit_price, bottle_unit_price, line_type })),
           bottles: bottles.map(({ type, unit, quantity, unit_price }) => ({ type, unit, quantity, unit_price })),
           payments: newPayments,
           discount_amount: Number(discount),
@@ -211,16 +213,28 @@ export function TransactionCorrectionDialog({ transaction, drawers, onClose, onS
             <h3 className="font-semibold">Products sold and returned</h3>
             {shownItems.length ? <Table>
               <TableHeader><TableRow><TableHead>Product</TableHead><TableHead>Type</TableHead><TableHead>Quantity</TableHead><TableHead>Unit price</TableHead><TableHead className="text-right">Line total</TableHead>{editing && <TableHead><span className="sr-only">Actions</span></TableHead>}</TableRow></TableHeader>
-              <TableBody>{shownItems.map(item => <TableRow key={item.id}>
-                <TableCell>{item.products?.name ?? 'Product unavailable'}</TableCell>
-                <TableCell>{item.line_type === 'sale' ? 'Sold' : 'Returned'}</TableCell>
-                <TableCell>{editing ? <Input className="w-20" type="number" min="1" step="1" disabled={posting}
-                  aria-label={(item.products?.name ?? 'Product') + ' ' + item.line_type + ' quantity'} value={item.quantity || ''}
-                  onChange={event => { const quantity = Number(event.target.value); setItems(previous => previous.map(line => line.id === item.id ? { ...line, quantity } : line)); }} /> : item.quantity}</TableCell>
-                <TableCell className="whitespace-nowrap">{formatCash(item.unit_price)}</TableCell>
-                <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCash(asMoney(item.unit_price) * item.quantity / 100)}</TableCell>
-                {editing && <TableCell><Button size="sm" variant="ghost" disabled={posting} onClick={() => setItems(previous => previous.filter(line => line.id !== item.id))}>Remove</Button></TableCell>}
-              </TableRow>)}</TableBody>
+              <TableBody>{shownItems.map(item => {
+                const basePrice = (asMoney(item.unit_price) - asMoney(item.bottle_unit_price)) / 100;
+                return <Fragment key={item.id}>
+                  <TableRow>
+                    <TableCell>{item.products?.name ?? 'Product unavailable'}</TableCell>
+                    <TableCell>{item.line_type === 'sale' ? 'Sold' : 'Returned'}</TableCell>
+                    <TableCell>{editing ? <Input className="w-20" type="number" min="1" step="1" disabled={posting}
+                      aria-label={(item.products?.name ?? 'Product') + ' ' + item.line_type + ' quantity'} value={item.quantity || ''}
+                      onChange={event => { const quantity = Number(event.target.value); setItems(previous => previous.map(line => line.id === item.id ? { ...line, quantity } : line)); }} /> : item.quantity}</TableCell>
+                    <TableCell className="whitespace-nowrap">{formatCash(basePrice)}</TableCell>
+                    <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCash(asMoney(basePrice) * item.quantity / 100)}</TableCell>
+                    {editing && <TableCell><Button size="sm" variant="ghost" disabled={posting} onClick={() => setItems(previous => previous.filter(line => line.id !== item.id))}>Remove</Button></TableCell>}
+                  </TableRow>
+                  {item.bottle_unit_price > 0 && <TableRow className="text-muted-foreground">
+                    <TableCell colSpan={2} className="pl-7">Bottle charge</TableCell>
+                    <TableCell>{item.quantity}</TableCell>
+                    <TableCell>{formatCash(item.bottle_unit_price)}</TableCell>
+                    <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCash(asMoney(item.bottle_unit_price) * item.quantity / 100)}</TableCell>
+                    {editing && <TableCell />}
+                  </TableRow>}
+                </Fragment>;
+              })}</TableBody>
             </Table> : <p className="text-sm text-muted-foreground">No product lines.</p>}
             {editing && <div className="space-y-2">
               <div className="grid grid-cols-[1fr_auto] gap-2">
