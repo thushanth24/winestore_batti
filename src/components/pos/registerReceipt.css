@@ -1,0 +1,115 @@
+.register-receipt {
+  display: none;
+}
+
+@page register-receipt {
+  size: auto;
+  margin: 2mm;
+}
+
+@media print {
+  body:has(> .register-receipt) > :not(.register-receipt) {
+    display: none !important;
+  }
+
+  html:has(> body > .register-receipt),
+  body:has(> .register-receipt) {
+    background: white;
+    margin: 0;
+    overflow: visible;
+  }
+
+  .register-receipt {
+    page: register-receipt;
+    display: block;
+    width: 100%;
+    max-width: 76mm;
+    color: black;
+    font: 8.5pt/1.25 'Courier New', monospace;
+    overflow-wrap: anywhere;
+  }
+
+  .register-receipt header,
+  .register-receipt footer {
+    text-align: center;
+    break-inside: avoid;
+  }
+
+  .register-receipt header {
+    text-transform: uppercase;
+    margin-bottom: 2mm;
+  }
+
+  .register-receipt h1 {
+    font: bold 11pt/1.15 'Courier New', monospace;
+    margin: 0 0 1mm;
+  }
+
+  .register-receipt-meta {
+    break-inside: avoid;
+    margin-bottom: 1mm;
+  }
+
+  .register-receipt-clerk,
+  .register-receipt-total-label {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    column-gap: 1ch;
+  }
+
+  .register-receipt-clerk span:last-child {
+    text-transform: uppercase;
+  }
+
+  .register-receipt table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .register-receipt thead {
+    border-block: 1px dashed black;
+    text-transform: uppercase;
+  }
+
+  .register-receipt th,
+  .register-receipt td {
+    padding: 0.5mm 1ch 0.5mm 0;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .register-receipt th:last-child,
+  .register-receipt td:last-child {
+    padding-right: 0;
+  }
+
+  .register-receipt th:first-child,
+  .register-receipt th:nth-child(n+3),
+  .register-receipt .register-receipt-number {
+    width: 1%;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .register-receipt tbody {
+    break-inside: avoid;
+  }
+
+  .register-receipt-item {
+    text-transform: uppercase;
+  }
+
+  .register-receipt-total {
+    border-top: 1px dashed black;
+    font-weight: bold;
+  }
+
+  .register-receipt-total-label > span:last-child {
+    margin-inline-start: auto;
+  }
+
+  .register-receipt footer {
+    margin-top: 3mm;
+  }
+}

@@ -1,7 +1,9 @@
 import { Fragment } from 'react';
+import { createPortal } from 'react-dom';
 import { Barcode, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { posCardTerminalLabels } from '@/lib/posCardTerminals';
+import './registerReceipt.css';
 
 export interface RegisterLine {
   key: string;
@@ -17,6 +19,8 @@ export interface RegisterReceipt {
   id: string;
   billReference?: string;
   date: string;
+  clerk: string;
+  terminalId: string;
   synced: boolean;
   lines: RegisterLine[];
   payments: { method: string; amount: number }[];
@@ -135,51 +139,92 @@ export function RegisterBillTable({
   );
 }
 
+const receiptDate = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Colombo', day: '2-digit', month: 'short', year: 'numeric',
+});
+
 export function RegisterReceiptPrint({ bill }: { bill: RegisterReceipt }) {
-  return (
-    <section className="hidden max-w-md text-sm text-black print:block">
-      <h1 className="text-lg font-bold">WineStore</h1>
-      {bill.billReference && <div className="font-bold">Bill reference: {bill.billReference}</div>}
-      <div>Transaction reference: {bill.id}</div>
-      <div>{new Date(bill.date).toLocaleString()}</div>
-      {bill.customer && <div>Customer: {bill.customer}</div>}
-      <div>{bill.synced ? 'Transaction recorded' : 'Saved on register · awaiting sync'}</div>
-      <table className="my-3 w-full border-collapse text-left">
-        <thead className="border-b border-black">
-          <tr><th>Item</th><th className="text-right">Qty</th><th className="text-right">Amount (Rs)</th></tr>
+  const isPayout = bill.total < 0;
+  const credit = bill.payments.find(payment => payment.method === 'credit')?.amount ?? 0;
+  const paid = bill.cashTendered ?? Math.abs(bill.total - credit);
+  const balance = bill.cashTendered === null ? credit : bill.cashTendered - bill.total;
+  const quantity = bill.lines.reduce((sum, line) => sum + line.quantity, 0);
+  const totals = [
+    { label: isPayout ? 'Payout Amount' : 'Bill Amount', value: Math.abs(bill.total) },
+    { label: isPayout ? 'Paid Out' : 'Paid Amount', value: paid },
+    ...(!isPayout ? [{ label: 'Balance Amount', value: balance }] : []),
+  ];
+
+  return createPortal(
+    <section className="register-receipt" aria-label="Receipt">
+      <header>
+        <h1>New Palace Liquor Shop</h1>
+        <div>No.39, Trinco Road.</div>
+        <div>Batticaloa.</div>
+        <div>065-2222642</div>
+      </header>
+      <div className="register-receipt-meta">
+        <div>{receiptDate.format(new Date(bill.date)).replace(/\s+/g, '-')}</div>
+        <div className="register-receipt-clerk">
+          <span>M#: {bill.terminalId.slice(0, 8)}</span>
+          <span>Clerk: {bill.clerk}</span>
+        </div>
+        <div>{bill.billReference ? `Bill: ${bill.billReference}` : `Ref: ${bill.id}`}</div>
+        {bill.customer && <div>Customer: {bill.customer}</div>}
+        {!bill.synced && <div>Saved on register · awaiting sync</div>}
+      </div>
+      <table>
+        <thead>
+          <tr><th scope="col">No.</th><th scope="col">Description</th><th scope="col">Qty</th><th scope="col">Amount</th></tr>
         </thead>
-        <tbody>
-          {bill.lines.map(line => (
-            <Fragment key={line.kind + ':' + line.key}>
+        {bill.lines.map((line, index) => (
+          <tbody key={line.kind + ':' + line.key}>
+            <tr>
+              <td className="register-receipt-number">{index + 1}</td>
+              <td className="register-receipt-item">
+                {line.kind === 'return' ? 'Return: ' : ''}{line.name}
+                {line.code && <div>{line.code}</div>}
+              </td>
+              <td className="register-receipt-number">{formatRegisterMoney(line.quantity)}</td>
+              <td className="register-receipt-number">{formatRegisterMoney(lineAmount(line))}</td>
+            </tr>
+            {!!line.bottleUnitPrice && (
               <tr>
-                <td>{line.kind === 'return' ? 'Return: ' : ''}{line.name}</td>
-                <td className="text-right">{line.quantity}</td>
-                <td className="text-right">{formatRegisterMoney(lineAmount(line))}</td>
+                <td />
+                <td className="register-receipt-item">Bottle charge</td>
+                <td className="register-receipt-number">{formatRegisterMoney(line.quantity)}</td>
+                <td className="register-receipt-number">{formatRegisterMoney(line.bottleUnitPrice * line.quantity)}</td>
               </tr>
-              {!!line.bottleUnitPrice && (
-                <tr>
-                  <td className="pl-3">Bottle charge (Rs {formatRegisterMoney(line.bottleUnitPrice)} each)</td>
-                  <td className="text-right">{line.quantity}</td>
-                  <td className="text-right">{formatRegisterMoney(line.bottleUnitPrice * line.quantity)}</td>
-                </tr>
-              )}
-            </Fragment>
+            )}
+          </tbody>
+        ))}
+        <tbody>
+          {bill.discount > 0 && (
+            <tr><td colSpan={3}>Discount</td><td className="register-receipt-number">{formatRegisterMoney(-bill.discount)}</td></tr>
+          )}
+          {bill.payments.map(({ method, amount }) => (
+            <tr key={method}>
+              <td colSpan={3}>*** {amount < 0 ? 'PAID OUT BY ' : ''}
+                {method === 'seylan' || method === 'dfcc' ? posCardTerminalLabels[method] : method.toUpperCase()}
+              </td>
+              <td className="register-receipt-number">{formatRegisterMoney(Math.abs(amount))}</td>
+            </tr>
+          ))}
+          {totals.map(({ label, value }, index) => (
+            <tr key={label} className={index === 0 ? 'register-receipt-total' : undefined}>
+              <td colSpan={3}>
+                <div className="register-receipt-total-label">
+                  {index === 0 && <span>Qty:{formatRegisterMoney(quantity)}</span>}
+                  <span>{label} : LKR</span>
+                </div>
+              </td>
+              <td className="register-receipt-number">{formatRegisterMoney(value)}</td>
+            </tr>
           ))}
         </tbody>
       </table>
-      {bill.discount > 0 && <div>Discount: Rs {formatRegisterMoney(bill.discount)}</div>}
-      <div className="border-t border-black pt-1 font-bold">{bill.total < 0 ? 'Payout' : 'Total'}: Rs {formatRegisterMoney(Math.abs(bill.total))}</div>
-      {bill.payments.map(payment => (
-        <div key={payment.method}>{payment.amount < 0 ? 'Paid out by ' : ''}
-          {payment.method === 'seylan' || payment.method === 'dfcc' ? posCardTerminalLabels[payment.method] : payment.method.toUpperCase()}: Rs {formatRegisterMoney(Math.abs(payment.amount))}
-        </div>
-      ))}
-      {bill.cashTendered !== null && (
-        <>
-          <div>Cash received: Rs {formatRegisterMoney(bill.cashTendered)}</div>
-          <div>Change: Rs {formatRegisterMoney(Math.max(0, bill.cashTendered - bill.total))}</div>
-        </>
-      )}
-    </section>
+      <footer>----THANK YOU COME AGAIN----</footer>
+    </section>,
+    document.body,
   );
 }

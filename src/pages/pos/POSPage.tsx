@@ -35,6 +35,7 @@ import { formatRegisterMoney, RegisterBillTable, RegisterReceiptPrint, type Regi
 import { WINESTORE_RELEASE } from '@/lib/appRelease';
 import { posCardTerminals, posCardTerminalLabels, type POSCardTerminal } from '@/lib/posCardTerminals';
 import { drawerDate } from '@/lib/cashierDrawerDate';
+import { displayName } from '@/lib/displayName';
 import { addDiagnosticBreadcrumb, recordDiagnosticError } from '@/lib/deviceMonitoring';
 import { getDeviceId } from '@/lib/deviceMonitoring';
 import { drawerNeedsClosing, getCachedCashierSession } from '@/hooks/useCashierSession';
@@ -744,13 +745,13 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     : '—';
 
   const rememberSubmittedBill = (
-    result: { id: string; synced: boolean },
+    result: Pick<RegisterReceipt, 'id' | 'date' | 'terminalId' | 'synced'>,
     payments: RegisterReceipt['payments'],
     customerId: string | null,
     cashTendered: number | null = null,
   ) => {
     setLastReceipt({
-      ...result, date: new Date().toISOString(), lines: billLines, payments,
+      ...result, clerk: displayName(profile?.full_name, 'Cashier'), lines: billLines, payments,
       discount: discountAmount, total: cartTotal, cashTendered,
       customer: creditCustomers.find(item => item.id === customerId)?.name ?? null,
     });
@@ -851,7 +852,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         .finally(() => setSyncingQueue(false));
     }
 
-    return { id: operation.id, synced, remaining };
+    return { id: operation.id, date: operation.createdAt, terminalId: activeSession.terminal_id, synced, remaining };
   };
 
   const handleCompleteSale = async ({
