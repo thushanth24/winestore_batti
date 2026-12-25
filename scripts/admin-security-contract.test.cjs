@@ -68,7 +68,8 @@ test('cashier credit collections satisfy ledger and drawer contracts', () => {
 
 test('staff checkout uses the cashier session without asking for manager credentials', () => {
   assert.doesNotMatch(frontend, /Submitted to Manager|Awaiting approval|Send Payout to Manager|approve_pos_checkout|signInWithPassword|Manager approval required/);
-  assert.match(frontend, /lastSubmittedBill\.synced\s*\?\s*'Transaction recorded'\s*:\s*'Saved on register, awaiting sync'/);
+  assert.match(frontend, /title:\s*result\.synced\s*\?[^\r\n]*'Sale completed'\s*:\s*'Bill awaiting sync'/);
+  assert.match(frontend, /rememberSubmittedBill\(result, settlement, selectedCustomerId, effectiveCashAmount\);\s*clearCart\(\);/);
   assert.match(checkout, /cashier_id = auth\.uid\(\) AND terminal_id = p_terminal_id AND status = 'active' FOR UPDATE/);
   assert.match(checkout, /public\.pos_complete_operation_internal\(/);
   assert.doesNotMatch(checkout, /FROM public\.pos_checkout_approvals/);

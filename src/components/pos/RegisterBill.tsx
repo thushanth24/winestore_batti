@@ -18,6 +18,7 @@ export interface RegisterReceipt {
   payments: { method: string; amount: number }[];
   discount: number;
   total: number;
+  cashTendered: number | null;
   customer: string | null;
 }
 
@@ -129,6 +130,12 @@ export function RegisterReceiptPrint({ bill }: { bill: RegisterReceipt }) {
       {bill.payments.map(payment => (
         <div key={payment.method}>{payment.amount < 0 ? 'Paid out by ' : ''}{payment.method.toUpperCase()}: Rs {formatRegisterMoney(Math.abs(payment.amount))}</div>
       ))}
+      {bill.cashTendered !== null && (
+        <>
+          <div>Cash received: Rs {formatRegisterMoney(bill.cashTendered)}</div>
+          <div>Change: Rs {formatRegisterMoney(Math.max(0, bill.cashTendered - bill.total))}</div>
+        </>
+      )}
     </section>
   );
 }

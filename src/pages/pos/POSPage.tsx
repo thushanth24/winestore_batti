@@ -107,7 +107,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const [returnCart, setReturnCart] = useState<CartLine[]>([]);
   const [damageCart, setDamageCart] = useState<CartLine[]>([]);
   const [entryMode, setEntryMode] = useState<'sale' | 'return' | 'damage'>('sale');
-  const [lastSubmittedBill, setLastSubmittedBill] = useState<RegisterReceipt | null>(null);
+  const [lastReceipt, setLastReceipt] = useState<RegisterReceipt | null>(null);
   const [loading, setLoading] = useState(true);
   const [catalogRefreshFailed, setCatalogRefreshFailed] = useState(false);
   const [charging, setCharging] = useState(false);
@@ -368,7 +368,6 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   };
 
   const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setLastSubmittedBill(null);
     setScanMessage('');
     const value = event.target.value;
     const previousScan = scanCompleteRef.current;
@@ -377,7 +376,6 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   };
 
   const editCodeOnKeypad = (key: string) => {
-    setLastSubmittedBill(null);
     setScanMessage('');
     const previousScan = scanCompleteRef.current;
     scanCompleteRef.current = false;
@@ -430,7 +428,6 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   };
 
   const addToCart = (product: Product) => {
-    setLastSubmittedBill(null);
     const returnedQuantity = returnCart.find((line) => line.product.id === product.id)?.quantity || 0;
     const otherOutgoingQuantity = entryMode === 'damage'
       ? cart.find((line) => line.product.id === product.id)?.quantity || 0
@@ -522,7 +519,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
 
   const clearCart = () => {
     resetRegisterPanel();
-    setLastSubmittedBill(null);
+    clearSearch();
     setSelectedBillLine(null);
     setCart([]);
     setReturnCart([]);
@@ -530,8 +527,10 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setEntryMode('sale');
     setDiscount('');
     setSaleType('cash');
+    setPaymentMethod('cash');
     setCreditMode('full');
     setCreditPortion('');
+    setCreditRemainderMethod('cash');
     setCreditCustomerId('');
     setBottleQuantities({});
     setBottlePriceOverrides({});
@@ -614,8 +613,6 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         const draft: ParkedBill = { id: crypto.randomUUID(), savedAt: new Date().toISOString(), cart, returnCart, bottleQuantities, bottlePriceOverrides, discount, creditCustomerId, saleType, paymentMethod, creditMode, creditRemainderMethod };
         await updateParkedBills(bills => [draft, ...bills]);
         clearCart();
-        setPaymentMethod('cash');
-        setCreditCustomerId('');
         toast({ title: 'Bill held', description: 'Open Held Bills on this register to resume it.' });
       }
     } catch (error) {
@@ -666,15 +663,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         kind: 'bottle' as const, unitPrice: bottle.unit_price, quantity: bottle.quantity,
       })),
     ];
-  const visibleLines = lastSubmittedBill?.lines ?? billLines;
-  const selectedLine = lastSubmittedBill ? null : billLines.find(line => selectedBillLine === line.kind + ':' + line.key);
+  const selectedLine = billLines.find(line => selectedBillLine === line.kind + ':' + line.key);
   const customer = creditCustomers.find(item => item.id === creditCustomerId);
-  const billPaid = lastSubmittedBill?.payments
-    .filter(payment => payment.method !== 'credit')
-    .reduce((sum, payment) => sum + Math.abs(payment.amount), 0) ?? 0;
-  const billBalance = lastSubmittedBill
-    ? lastSubmittedBill.payments.filter(payment => payment.method === 'credit').reduce((sum, payment) => sum + payment.amount, 0)
-    : Math.max(0, cartTotal);
 
   const adjustBillLine = (line: RegisterLine, delta: number) => {
     if (line.kind === 'bottle') {
@@ -697,13 +687,13 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     result: { id: string; synced: boolean },
     payments: RegisterReceipt['payments'],
     customerId: string | null,
+    cashTendered: number | null = null,
   ) => {
-    setLastSubmittedBill({
+    setLastReceipt({
       ...result, date: new Date().toISOString(), lines: billLines, payments,
-      discount: discountAmount, total: cartTotal,
+      discount: discountAmount, total: cartTotal, cashTendered,
       customer: creditCustomers.find(item => item.id === customerId)?.name ?? null,
     });
-    setSelectedBillLine(null);
   };
 
   const applyLocalStockMovement = (
@@ -875,19 +865,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
             : `Saved on this register. ${result.remaining} queued.`,
           duration: 1200,
         });
-        rememberSubmittedBill(result, settlement, selectedCustomerId);
-        resetRegisterPanel();
-        setCart([]);
-        setReturnCart([]);
-        setEntryMode('sale');
-        setDiscount('');
-        setSaleType('cash');
-        setPaymentMethod('cash');
-        setCreditCustomerId('');
-        setCreditMode('full');
-        setCreditPortion('');
-        setBottleQuantities({});
-        setBottlePriceOverrides({});
+        rememberSubmittedBill(result, settlement, selectedCustomerId, effectiveCashAmount);
+        clearCart();
         return;
     } catch (error: unknown) {
       void recordDiagnosticError(error, { source: 'pos-credit-sale', queueCount: queuedCount }).catch(() => undefined);
@@ -952,9 +931,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         duration: 1200,
       });
       rememberSubmittedBill(result, [{ method: 'cash', amount: -bottleCredit }], null);
-      resetRegisterPanel();
-      setBottleQuantities({});
-      setBottlePriceOverrides({});
+      clearCart();
     } catch (error: unknown) {
       toast({ title: 'Payout failed', description: error instanceof Error ? error.message : String(error), variant: 'destructive' });
     } finally {
@@ -1001,7 +978,10 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
 
   const checkoutMethod: CheckoutMethod = saleType === 'credit' ? 'credit' : paymentMethod;
   const tendered = Number(entryDraft);
-  const cashDifference = Math.round((tendered - payableAmount) * 100) / 100;
+  const billPaid = registerPanel !== 'payment' ? 0
+    : checkoutMethod === 'cash' ? tendered : checkoutMethod === 'split' ? splitCashAmount : 0;
+  const changeDue = registerPanel === 'payment' && checkoutMethod === 'cash'
+    ? Math.max(0, Math.round((tendered - payableAmount) * 100) / 100) : 0;
   const validTender = isNumberDraft(entryDraft) && tendered >= payableAmount && tendered <= MAX_CASH_TENDER;
   const checkoutReady = !needsClosing && !charging && hasBill && payableAmount > 0 &&
     (checkoutMethod === 'cash' ? validTender : isOnline && (checkoutMethod === 'credit'
@@ -1161,53 +1141,41 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                   <Receipt className="h-[18px] w-[18px]" />
                 </span>
                 <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
-                  {lastSubmittedBill ? 'Last transaction' : entryMode === 'damage' ? 'Record damage' : returnCart.length > 0 ? 'Sale and returns' : 'Current bill'}
+                  {entryMode === 'damage' ? 'Record damage' : returnCart.length > 0 ? 'Sale and returns' : 'Current bill'}
                 </h1>
               </div>
-              {lastSubmittedBill ? (
-                <Badge variant="outline" className={lastSubmittedBill.synced ? 'border-emerald-200 bg-emerald-100 text-emerald-900' : 'border-amber-200 bg-amber-100 text-amber-950'}>
-                  <span className={lastSubmittedBill.synced ? 'mr-1.5 h-1.5 w-1.5 rounded-full bg-emerald-600' : 'mr-1.5 h-1.5 w-1.5 rounded-full bg-amber-600'} aria-hidden="true" />
-                  {lastSubmittedBill.synced ? 'Transaction recorded' : 'Saved on register, awaiting sync'}
-                </Badge>
-              ) : (
-                <Badge variant="outline" className={
-                  entryMode === 'damage' ? 'border-rose-200 bg-rose-50 text-rose-900'
-                    : entryMode === 'return' ? 'border-amber-200 bg-amber-50 text-amber-950'
-                    : 'border-indigo-200 bg-indigo-50 text-indigo-900'
-                }>{entryMode === 'damage' ? 'Damage mode' : entryMode === 'return' ? 'Return mode' : 'Sale mode'}</Badge>
-              )}
+              <Badge variant="outline" className={
+                entryMode === 'damage' ? 'border-rose-200 bg-rose-50 text-rose-900'
+                  : entryMode === 'return' ? 'border-amber-200 bg-amber-50 text-amber-950'
+                  : 'border-indigo-200 bg-indigo-50 text-indigo-900'
+              }>{entryMode === 'damage' ? 'Damage mode' : entryMode === 'return' ? 'Return mode' : 'Sale mode'}</Badge>
             </div>
             <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
               {[
-                { label: 'Bill reference', icon: Hash, tone: 'border-slate-200 bg-slate-50 text-slate-600', value: lastSubmittedBill ? lastSubmittedBill.id.slice(0, 8).toUpperCase() : 'New bill' },
-                { label: 'Customer', icon: UserRound, tone: 'border-violet-100 bg-violet-50 text-violet-700', value: (lastSubmittedBill ? lastSubmittedBill.customer : customer?.name) || 'Walk-in' },
-                { label: 'Quantity', icon: Layers3, tone: 'border-sky-100 bg-sky-50 text-sky-800', value: visibleLines.reduce((sum, line) => sum + line.quantity, 0).toLocaleString() },
-                { label: entryMode === 'damage' && !lastSubmittedBill ? 'Damage value' : 'Total',
+                { label: 'Bill reference', icon: Hash, tone: 'border-slate-200 bg-slate-50 text-slate-600', value: 'New bill' },
+                { label: 'Customer', icon: UserRound, tone: 'border-violet-100 bg-violet-50 text-violet-700', value: customer?.name || 'Walk-in' },
+                { label: 'Quantity', icon: Layers3, tone: 'border-sky-100 bg-sky-50 text-sky-800', value: billLines.reduce((sum, line) => sum + line.quantity, 0).toLocaleString() },
+                { label: entryMode === 'damage' ? 'Damage value' : 'Total',
                   icon: Wallet, tone: 'border-indigo-700 bg-gradient-to-br from-indigo-700 to-violet-700 text-white', emphasized: true,
-                  value: 'Rs ' + formatMoney(lastSubmittedBill?.total ?? (entryMode === 'damage' ? damageTotal : cartTotal)) },
-                { label: (lastSubmittedBill?.total ?? 0) < 0 ? 'Paid out' : 'Paid', icon: CheckCircle2, tone: 'border-emerald-100 bg-emerald-50 text-emerald-800',
-                  value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(billPaid) },
-                { label: !lastSubmittedBill && refundDue && entryMode !== 'damage' ? 'Payout due' : 'Balance',
-                  icon: Scale, tone: 'border-amber-100 bg-amber-50 text-amber-800',
-                  value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(!lastSubmittedBill && refundDue ? Math.abs(cartTotal) : billBalance) },
+                  value: 'Rs ' + formatMoney(entryMode === 'damage' ? damageTotal : cartTotal) },
+                { label: 'Paid', icon: CheckCircle2, tone: 'border-emerald-100 bg-emerald-50 text-emerald-800',
+                  value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(billPaid), live: true },
+                { label: 'Balance', icon: Scale, tone: 'border-amber-100 bg-amber-50 text-amber-800',
+                  value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(changeDue), live: true },
               ].map(stat => (
                 <div key={stat.label} className={`min-w-0 rounded-xl border px-2.5 py-2.5 ${stat.tone}`}>
                   <dt className={`flex items-center gap-1.5 text-xs font-semibold ${stat.emphasized ? 'text-indigo-100' : ''}`}>
                     <stat.icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {stat.label}
                   </dt>
-                  <dd className={`mt-1 truncate text-[0.94rem] font-bold tabular-nums ${stat.emphasized ? 'text-white' : 'text-slate-950'}`} title={stat.value}>{stat.value}</dd>
+                  <dd className={`mt-1 truncate text-[0.94rem] font-bold tabular-nums ${stat.emphasized ? 'text-white' : 'text-slate-950'}`}
+                    title={stat.value} aria-live={stat.live ? 'polite' : undefined}>{stat.value}</dd>
                 </div>
               ))}
             </dl>
-            {(lastSubmittedBill?.discount ?? discountAmount) > 0 && (
-              <p className="mt-2 text-sm font-medium text-slate-600">Discount: Rs {formatMoney(lastSubmittedBill?.discount ?? discountAmount)}</p>
+            {discountAmount > 0 && (
+              <p className="mt-2 text-sm font-medium text-slate-600">Discount: Rs {formatMoney(discountAmount)}</p>
             )}
-            {lastSubmittedBill && lastSubmittedBill.payments.length > 0 && (
-              <p className="mt-2 text-sm text-slate-600">
-                {lastSubmittedBill.payments.map(payment => payment.method.toUpperCase() + ' Rs ' + formatMoney(Math.abs(payment.amount))).join(' · ')}
-              </p>
-            )}
-            {!lastSubmittedBill && customer && (
+            {customer && (
               <p className="mt-2 text-sm text-slate-600">
                 Credit balance: Rs {formatMoney(Number(customer.outstanding_balance))}
                 {customer.credit_limit !== null && <> · Limit: Rs {formatMoney(Number(customer.credit_limit))}</>}
@@ -1216,10 +1184,10 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
           </div>
 
           <RegisterBillTable
-            lines={visibleLines}
+            lines={billLines}
             selectedKey={selectedBillLine}
             onSelect={line => setSelectedBillLine(line.kind + ':' + line.key)}
-            onAdjust={lastSubmittedBill ? undefined : adjustBillLine}
+            onAdjust={adjustBillLine}
             busy={registerBusy || registerEntryOpen}
             emptyMessage={loading ? 'Loading item data…' : 'Scan a barcode or enter an SKU to add an item.'}
           />
@@ -1283,11 +1251,6 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                             <Button type="button" key={note} variant="outline" size="sm" disabled={charging} onClick={() => setEntryDraft(String(note))}>Rs {note.toLocaleString()}</Button>
                           ))}
                         </div>
-                        {entryDraft !== '' && (
-                          <p className={cashDifference < 0 ? 'text-sm font-semibold text-red-700' : 'text-sm font-semibold text-emerald-800'} aria-live="polite">
-                            {cashDifference < 0 ? 'Still needed' : 'Change due'}: Rs {formatMoney(Math.abs(cashDifference))}
-                          </p>
-                        )}
                       </>
                     )}
                     {checkoutMethod === 'credit' && creditMode === 'partial' && creditRemainder !== null && (
@@ -1383,18 +1346,15 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
               <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-amber-200 bg-amber-50 px-3 text-amber-900 hover:border-amber-400 hover:bg-amber-100 hover:text-amber-950" disabled={!hasBill || entryMode === 'damage' || registerBusy || registerEntryOpen || changingParkedBill} onClick={() => void changeParkedBill()}><Pause /> Hold bill</Button>
               <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-sky-200 bg-sky-50 px-3 text-sky-900 hover:border-sky-400 hover:bg-sky-100 hover:text-sky-950" disabled={registerBusy || registerEntryOpen} onClick={() => setParkedOpen(true)}><Receipt /> Recall ({parkedBills.length})</Button>
               <Button type="button" variant="outline" className={`gap-1.5 rounded-lg border-orange-200 px-3 hover:border-orange-400 hover:bg-orange-100 hover:text-orange-950 ${entryMode === 'return' ? 'bg-orange-200 text-orange-950' : 'bg-orange-50 text-orange-900'}`} aria-pressed={entryMode === 'return'} disabled={entryMode === 'damage' || registerBusy || registerEntryOpen} onClick={() => {
-                setLastSubmittedBill(null);
                 setEntryMode(mode => mode === 'return' ? 'sale' : 'return');
                 clearSearch();
               }}><Undo2 /> {entryMode === 'return' ? 'Back to sale' : 'Returns'}</Button>
               <Button type="button" variant="outline" className={`gap-1.5 rounded-lg border-rose-200 px-3 hover:border-rose-400 hover:bg-rose-100 hover:text-rose-950 ${entryMode === 'damage' ? 'bg-rose-200 text-rose-950' : 'bg-rose-50 text-rose-900'}`} aria-pressed={entryMode === 'damage'} disabled={registerBusy || registerEntryOpen} onClick={() => {
-                setLastSubmittedBill(null);
                 setEntryMode(mode => mode === 'damage' ? 'sale' : 'damage');
                 clearSearch();
               }}><TriangleAlert /> {entryMode === 'damage' ? 'Back to sale' : 'Damage'}</Button>
               <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-teal-200 bg-teal-50 px-3 text-teal-900 hover:border-teal-400 hover:bg-teal-100 hover:text-teal-950" aria-pressed={registerPanel === 'bottles'} disabled={!bottlePrices.length || entryMode === 'damage' || registerBusy} onClick={() => {
                 if (registerPanel === 'bottles') return;
-                setLastSubmittedBill(null);
                 openRegisterPanel('bottles');
               }}><Recycle /> Empty bottles</Button>
               <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-violet-200 bg-violet-50 px-3 text-violet-900 hover:border-violet-400 hover:bg-violet-100 hover:text-violet-950" aria-pressed={registerPanel === 'discount'} disabled={totalBeforeDiscount <= 0.01 || entryMode === 'damage' || registerBusy}
@@ -1402,11 +1362,11 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 <BadgePercent /> Discount
               </Button>
               <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-rose-200 bg-white px-3 text-rose-900 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-950" disabled={registerBusy || registerEntryOpen || !selectedLine} onClick={voidSelectedLine}><X /> Void item</Button>
-              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-rose-200 bg-white px-3 text-rose-900 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-950" disabled={registerBusy || registerEntryOpen || (!hasDraft && !lastSubmittedBill)} onClick={() => { clearCart(); clearSearch(); }}>
+              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-rose-200 bg-white px-3 text-rose-900 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-950" disabled={registerBusy || registerEntryOpen || !hasDraft} onClick={clearCart}>
                 <Trash2 /> Clear bill
               </Button>
-              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-indigo-200 bg-indigo-50 px-3 text-indigo-900 hover:border-indigo-400 hover:bg-indigo-100 hover:text-indigo-950" disabled={!lastSubmittedBill} onClick={() => window.print()}>
-                <Printer /> Print
+              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-indigo-200 bg-indigo-50 px-3 text-indigo-900 hover:border-indigo-400 hover:bg-indigo-100 hover:text-indigo-950" disabled={!lastReceipt} onClick={() => window.print()}>
+                <Printer /> Print last receipt
               </Button>
             </div>
           </div>
@@ -1489,7 +1449,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       </Dialog>
 
     </div>
-    {lastSubmittedBill && <RegisterReceiptPrint bill={lastSubmittedBill} />}
+    {lastReceipt && <RegisterReceiptPrint bill={lastReceipt} />}
     </>
   );
 }
