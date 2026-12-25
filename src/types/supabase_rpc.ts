@@ -294,6 +294,9 @@ declare module '@supabase/supabase-js' {
     rpc<T = unknown>(fn: 'reconcile_cashier_session', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
     rpc<T = boolean>(fn: 'manager_catalog_unlocked'): Promise<PostgrestSingleResponse<T>>;
     rpc<T = string>(fn: 'unlock_manager_catalog', params: { p_pin: string }): Promise<PostgrestSingleResponse<T>>;
+    rpc<T = number>(fn: 'record_manual_sales', params: Record<string, unknown>): Promise<PostgrestSingleResponse<T>>;
+    rpc<T = unknown>(fn: 'get_restorable_manual_sales', params: { p_date: string }): Promise<PostgrestSingleResponse<T>>;
+    rpc<T = number>(fn: 'restore_manual_sales', params: Record<string, unknown>): Promise<PostgrestSingleResponse<T>>;
     rpc<T = unknown>(fn: 'reverse_completed_transaction', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;
     rpc<T = string>(fn: 'correct_pos_transaction', params: Record<string, unknown>): Promise<PostgrestSingleResponse<T>>;
     rpc<T = unknown>(fn: 'configure_audit_retention', params: Record<string, unknown>): Promise<PostgrestResponse<T>>;

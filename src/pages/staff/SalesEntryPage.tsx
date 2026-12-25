@@ -1,6 +1,5 @@
 import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
-import { useState, useEffect, useCallback } from 'react';
-import { useAuth } from '@/hooks/useAuth';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import '@/types/supabase_rpc'; // Import RPC type definitions
 import { Button } from '@/components/ui/button';
@@ -52,7 +51,6 @@ export default function SalesEntryPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const { user } = useAuth();
   const { toast } = useToast();
 
   const {
@@ -191,84 +189,33 @@ export default function SalesEntryPage() {
     };
   }, [hasUnsavedChanges]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const submission = useRef<{ id: string; payload: string }>();
+  const submittingSale = useRef(false);
+  const handleSubmit = async () => {
+    if (submittingSale.current || !selectedDate) return;
+    const items = saleEntries.filter(entry => entry.quantity_sold > 0)
+      .map(entry => ({ product_id: entry.product_id, quantity: entry.quantity_sold }));
+    if (!items.length) return;
+
+    const payload = JSON.stringify([selectedDate, items]);
+    if (submission.current?.payload !== payload) submission.current = { id: crypto.randomUUID(), payload };
+    submittingSale.current = true;
     setSubmitting(true);
-    
     try {
-      if (!selectedDate) {
-        setSubmitting(false);
-        toast({
-          title: 'Date Required',
-          description: 'Please select a date before recording sales',
-          variant: 'destructive',
-        });
-        return;
-      }
-      
-      // Filter out entries with 0 quantity
-      const validEntries = saleEntries.filter(entry => entry.quantity_sold > 0);
-      
-      if (validEntries.length === 0) {
-        throw new Error('Please enter sales quantities for at least one product.');
-      }
-
-      // Prepare sales records with product prices
-      const salesRecords = validEntries.map(entry => {
-        const product = products.find(p => p.id === entry.product_id);
-        if (!product) throw new Error(`Product not found: ${entry.product_id}`);
-        
-        return {
-          product_id: entry.product_id,
-          quantity: entry.quantity_sold,
-          sale_date: selectedDate,
-          revenue: entry.quantity_sold * product.price
-        };
+      const { error } = await supabase.rpc('record_manual_sales', {
+        p_request_id: submission.current.id, p_date: selectedDate, p_items: items,
       });
-
-      // Insert sales records using the database function to bypass RLS
-      const { error } = await supabase.rpc('insert_sales_records', {
-        p_sales_data: salesRecords.map(record => ({
-          product_id: record.product_id,
-          quantity: record.quantity,
-          revenue: record.revenue,
-          sale_date: record.sale_date
-        }))
-      });
-      
       if (error) throw error;
-
-      // Update product stock levels
-      for (const entry of validEntries) {
-        const product = products.find(p => p.id === entry.product_id);
-        if (product) {
-          const newStock = product.current_stock - entry.quantity_sold;
-          const { error: updateError } = await supabase
-            .from('products')
-            .update({ current_stock: newStock })
-            .eq('id', entry.product_id);
-          
-          if (updateError) throw updateError;
-        }
-      }
-
-      toast({
-        title: 'Success',
-        description: `Sales recorded for ${selectedDate}. ${validEntries.length} products updated.`,
-      });
-
-      // Refresh products to show updated stock levels
-      fetchProducts();
-      // Clear the form
+      submission.current = undefined;
       setSaleEntries([]);
-    } catch (error: any) {
-      toast({
-        title: 'Error',
-        description: error.message,
-        variant: 'destructive',
-      });
-    } finally {
-      setSubmitting(false);
       setHasUnsavedChanges(false);
+      toast({ title: 'Sales recorded', description: `Stock updated for ${items.length} products.` });
+      void fetchProducts();
+    } catch (failure) {
+      toast({ title: 'Could not record sales', description: (failure as { message?: string }).message, variant: 'destructive' });
+    } finally {
+      submittingSale.current = false;
+      setSubmitting(false);
     }
   };
 

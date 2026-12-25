@@ -48,7 +48,7 @@ interface NavigationItem {
 
 const navigationGroups: { label: string; items: string[] }[] = [
   { label: 'Products & Stock', items: ['/dashboard/products', '/dashboard/categories', '/dashboard/stock-update', '/dashboard/stock-overview', '/dashboard/damages', '/dashboard/price-import'] },
-  { label: 'Finance & Reports', items: ['/dashboard/tax', '/dashboard/payroll', '/dashboard/day-closing', '/dashboard/reports', '/dashboard/other-income', '/dashboard/other-expenses', '/dashboard/damage-reports', '/dashboard/cashier-sessions', '/dashboard/transaction-corrections'] },
+  { label: 'Finance & Reports', items: ['/dashboard/tax', '/dashboard/payroll', '/dashboard/day-closing', '/dashboard/reports', '/dashboard/other-income', '/dashboard/other-expenses', '/dashboard/damage-reports', '/dashboard/sales-entry', '/dashboard/restore-sales', '/dashboard/cashier-sessions', '/dashboard/transaction-corrections'] },
   { label: 'Administration', items: ['/dashboard/staff-attendance', '/dashboard/device-health', '/dashboard/settings', '/dashboard/users', '/dashboard/audit-logs'] },
 ];
 
@@ -62,6 +62,8 @@ const navigationItems: NavigationItem[] = [
   { icon: Recycle, label: 'Bottles', href: '/dashboard/bottles' },
   { icon: AlertTriangle, label: 'Report Damage', href: '/dashboard/damages' },
   { icon: BarChart3, label: 'Store Reports', href: '/dashboard/reports' },
+  { icon: Receipt, label: 'Manual Sales Entry', href: '/dashboard/sales-entry' },
+  { icon: Recycle, label: 'Restore Sales', href: '/dashboard/restore-sales' },
   { icon: Wallet, label: 'Other Income', href: '/dashboard/other-income', roles: ['manager', 'admin', 'super_admin'] },
   { icon: Receipt, label: 'Other Expenses', href: '/dashboard/other-expenses', roles: ['manager', 'admin', 'super_admin'] },
   { icon: AlertTriangle, label: 'Damage Reports', href: '/dashboard/damage-reports' },
