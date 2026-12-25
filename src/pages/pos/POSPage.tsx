@@ -476,18 +476,24 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
     return manualProducts;
   }, [manualProducts, imageGroup]);
 
-  // Only offer category chips that actually have products in the open group —
-  // an empty category is a dead tap on the POS screen.
+  // Show one chip per subcategory name, even when several main categories use it.
   const visibleCategories = useMemo(() => {
     const present = new Set(groupProducts.map((p) => p.category_id));
-    return categories.filter((c) => present.has(c.id));
+    const groups = new Map<string, { name: string; categoryIds: Set<string> }>();
+    for (const category of categories) {
+      if (!present.has(category.id)) continue;
+      const key = 'subcategory:' + category.name.trim().toLowerCase();
+      const group = groups.get(key) ?? { name: category.name, categoryIds: new Set<string>() };
+      group.categoryIds.add(category.id);
+      groups.set(key, group);
+    }
+    return groups;
   }, [categories, groupProducts]);
 
   const filteredProducts = useMemo(() => {
     let result = groupProducts;
-    if (selectedCategory !== 'all') {
-      result = result.filter((p) => p.category_id === selectedCategory);
-    }
+    const category = visibleCategories.get(selectedCategory);
+    if (category) result = result.filter(product => category.categoryIds.has(product.category_id ?? ''));
     if (searchTerm) {
       const term = searchTerm.toLowerCase();
       result = result.filter(
@@ -498,7 +504,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
       );
     }
     return result;
-  }, [groupProducts, selectedCategory, searchTerm]);
+  }, [groupProducts, selectedCategory, searchTerm, visibleCategories]);
 
   useEffect(() => {
     let active = true;
@@ -532,7 +538,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
   // leaving an empty grid with no chip highlighted.
   useEffect(() => {
     if (selectedCategory === 'all') return;
-    if (!visibleCategories.some((c) => c.id === selectedCategory)) {
+    if (!visibleCategories.has(selectedCategory)) {
       setSelectedCategory('all');
     }
   }, [visibleCategories, selectedCategory]);
@@ -1328,14 +1334,14 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
             >
               All
             </Button>
-            {visibleCategories.map((c) => (
+            {Array.from(visibleCategories, ([key, category]) => (
               <Button
-                key={c.id}
-                variant={selectedCategory === c.id ? 'default' : 'outline'}
-                onClick={() => setSelectedCategory(c.id)}
+                key={key}
+                variant={selectedCategory === key ? 'default' : 'outline'}
+                onClick={() => setSelectedCategory(key)}
                 className="h-12 shrink-0 whitespace-nowrap rounded-full px-6 text-base"
               >
-                {c.name}
+                {category.name}
               </Button>
             ))}
           </div>

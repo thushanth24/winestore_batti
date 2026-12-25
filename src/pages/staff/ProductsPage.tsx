@@ -35,6 +35,7 @@ interface Product {
 interface Category {
   id: string;
   name: string;
+  main_category_id: string | null;
 }
 
 const PRODUCT_IMAGE_BUCKET = 'bar-products';
@@ -44,11 +45,15 @@ export default function ProductsPage() {
   const { compact, pageSize } = useDashboardPageSize(10, 360, 88, 190);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [mainCategories, setMainCategories] = useState<{ id: string; name: string }[]>([]);
+  const [categoriesReady, setCategoriesReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [barcodeFilter, setBarcodeFilter] = useState<'all' | 'with' | 'without'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [mainFilter, setMainFilter] = useState('all');
+  const [formMain, setFormMain] = useState('none');
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [formData, setFormData] = useState(EMPTY_PRODUCT_FORM);
   const [imageFile, setImageFile] = useState<File | null>(null);
@@ -58,6 +63,17 @@ export default function ProductsPage() {
   const importInputRef = useRef<HTMLInputElement>(null);
   const { user } = useAuth();
   const { toast } = useToast();
+  const categoryById = new Map(categories.map(category => [category.id, category]));
+  const mainById = new Map(mainCategories.map(category => [category.id, category.name]));
+  const mainIdFor = (categoryId: string | null) => categoryById.get(categoryId ?? '')?.main_category_id ?? 'none';
+  const categoryLabel = (category: Category) => {
+    const mainName = mainById.get(category.main_category_id ?? '');
+    return mainName ? mainName + ' / ' + category.name : category.name;
+  };
+  const productCategoryLabel = (product: Product) => {
+    const category = categoryById.get(product.category_id ?? '');
+    return category ? categoryLabel(category) : product.categories?.name || 'Uncategorized';
+  };
 
   // Bulk-add products from a price list Excel file: name, category and price come
   // from the file; everything else is optional and left empty. Existing products
@@ -82,17 +98,27 @@ export default function ProductsPage() {
         return;
       }
 
-      // Find or create each category by name.
-      const catByName = new Map(categories.map((c) => [norm(c.name), c.id]));
-      for (const cat of Array.from(new Set(unique.map((r) => r.category)))) {
-        if (!catByName.has(norm(cat))) {
+      const { data: currentCategories, error: categoryError } = await supabase.from('categories').select('id, name');
+      if (categoryError) throw categoryError;
+      const neededCategories = new Map(unique.map(row => [norm(row.category), row.category]));
+      const catByName = new Map<string, string>();
+      for (const category of currentCategories) {
+        const key = norm(category.name);
+        if (!neededCategories.has(key)) continue;
+        if (catByName.has(key)) {
+          throw new Error('More than one subcategory is named ' + category.name + '. Choose the main category in Products.');
+        }
+        catByName.set(key, category.id);
+      }
+      for (const [key, cat] of neededCategories) {
+        if (!catByName.has(key)) {
           const { data: newCat, error } = await supabase
             .from('categories')
             .insert([{ name: cat }])
             .select('id')
             .single();
           if (error) throw error;
-          catByName.set(norm(cat), newCat.id);
+          catByName.set(key, newCat.id);
         }
       }
 
@@ -118,6 +144,7 @@ export default function ProductsPage() {
       });
       fetchProducts();
       fetchCategories();
+      fetchCategories();
     } catch (error: any) {
       toast({ title: 'Import failed', description: error.message, variant: 'destructive' });
     } finally {
@@ -137,6 +164,7 @@ export default function ProductsPage() {
       barcodeFilter === 'all' ||
       (barcodeFilter === 'with' ? !!product.barcode : !product.barcode)
     ) &&
+    (mainFilter === 'all' || mainIdFor(product.category_id) === mainFilter) &&
     (categoryFilter === 'all' || product.category_id === categoryFilter)
   );
 
@@ -177,20 +205,24 @@ export default function ProductsPage() {
 
   const fetchCategories = async () => {
     try {
-      const { data, error } = await supabase
-        .from('categories')
-        .select('id, name')
-        .order('name');
-
-      if (error) throw error;
-      setCategories(data || []);
+      const [sub, main] = await Promise.all([
+        supabase.from('categories').select('id, name, main_category_id').order('name').order('main_category_id'),
+        supabase.from('main_categories').select('id, name').order('name'),
+      ]);
+      if (sub.error) throw sub.error;
+      if (main.error) throw main.error;
+      setCategories(sub.data ?? []);
+      setMainCategories(main.data ?? []);
+      setCategoriesReady(true);
     } catch (error) {
       console.error('Error fetching categories:', error);
+      toast({ title: 'Could not load product categories', variant: 'destructive' });
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (formMain !== 'none' && formData.category_id === 'none') return;
 
     try {
       let imageUrl = formData.image_url || null;
@@ -275,6 +307,7 @@ export default function ProductsPage() {
 
   const openEditDialog = (product: Product) => {
     setEditingProduct(product);
+    setFormMain(mainIdFor(product.category_id));
     setFormData({
       name: product.name,
       sku: product.sku,
@@ -291,6 +324,7 @@ export default function ProductsPage() {
 
   const openCreateDialog = () => {
     setEditingProduct(null);
+    setFormMain('none');
     setFormData(EMPTY_PRODUCT_FORM);
     setImageFile(null);
     setImagePreview(null);
@@ -358,15 +392,27 @@ export default function ProductsPage() {
           </div>
           <div className="mt-3 flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
             <div className="w-full sm:w-56">
-              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                <SelectTrigger className="w-full bg-white/20 border-white/30 text-white focus:ring-white/70">
-                  <SelectValue placeholder="Filter by category" />
+              <Select value={mainFilter} onValueChange={value => { setMainFilter(value); setCategoryFilter('all'); }}>
+                <SelectTrigger aria-label="Filter by main category" className="w-full bg-white/20 border-white/30 text-white focus:ring-white/70">
+                  <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Categories</SelectItem>
-                  {categories.map((category) => (
+                  <SelectItem value="all">All main categories</SelectItem>
+                  <SelectItem value="none">No main category</SelectItem>
+                  {mainCategories.map(category => <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="w-full sm:w-56">
+              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                <SelectTrigger aria-label="Filter by subcategory" className="w-full bg-white/20 border-white/30 text-white focus:ring-white/70">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All subcategories</SelectItem>
+                  {categories.filter(category => mainFilter === 'all' || mainIdFor(category.id) === mainFilter).map(category => (
                     <SelectItem key={category.id} value={category.id}>
-                      {category.name}
+                      {mainFilter === 'all' ? categoryLabel(category) : category.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -409,13 +455,14 @@ export default function ProductsPage() {
           <DialogTrigger asChild>
             <Button
               onClick={openCreateDialog}
+              disabled={!categoriesReady}
               className="w-full sm:w-auto bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-semibold shadow-md transition-all hover:scale-105"
             >
               <Plus className="mr-2 h-5 w-5" />
               Add New Product
             </Button>
           </DialogTrigger>
-          <DialogContent className="sm:max-w-[500px] rounded-xl border-0 shadow-2xl bg-gradient-to-b from-white to-gray-50">
+          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[500px] rounded-xl border-0 shadow-2xl bg-gradient-to-b from-white to-gray-50">
             <DialogHeader>
               <DialogTitle className="text-2xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
                 {editingProduct ? 'Edit Product' : 'Add New Product'}
@@ -461,24 +508,33 @@ export default function ProductsPage() {
                 )}
                 <Input id="image" type="file" accept="image/*" onChange={handleImageChange} />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="category">Category</Label>
-                <Select 
-                  value={formData.category_id} 
-                  onValueChange={(value) => setFormData({ ...formData, category_id: value })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select category (optional)" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No Category</SelectItem>
-                    {categories.map((category) => (
-                      <SelectItem key={category.id} value={category.id}>
-                        {category.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="product-main-category">Main category</Label>
+                  <Select value={formMain} onValueChange={value => {
+                    setFormMain(value);
+                    setFormData(data => ({ ...data, category_id: 'none' }));
+                  }}>
+                    <SelectTrigger id="product-main-category"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">No main category</SelectItem>
+                      {mainCategories.map(category => <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="product-subcategory">Subcategory</Label>
+                  <Select value={formData.category_id === 'none' && formMain !== 'none' ? '' : formData.category_id}
+                    onValueChange={value => setFormData(data => ({ ...data, category_id: value }))}>
+                    <SelectTrigger id="product-subcategory"><SelectValue placeholder="Select subcategory" /></SelectTrigger>
+                    <SelectContent>
+                      {formMain === 'none' && <SelectItem value="none">No subcategory</SelectItem>}
+                      {categories.filter(category => mainIdFor(category.id) === formMain).map(category => (
+                        <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="price">Price</Label>
@@ -498,7 +554,7 @@ export default function ProductsPage() {
                 </div>
                 <Switch id="product-active" checked={formData.is_active} onCheckedChange={is_active => setFormData(data => ({ ...data, is_active }))} />
               </div>
-              <Button type="submit" className="w-full" disabled={uploadingImage}>
+              <Button type="submit" className="w-full" disabled={uploadingImage || (formMain !== 'none' && formData.category_id === 'none')}>
                 {uploadingImage ? 'Uploading image...' : editingProduct ? 'Update Product' : 'Create Product'}
               </Button>
             </form>
@@ -516,7 +572,7 @@ export default function ProductsPage() {
                   <TableHead className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">Name</TableHead>
                   <TableHead className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">Price</TableHead>
                   <TableHead className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">Stock</TableHead>
-                  <TableHead className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">Category</TableHead>
+                  <TableHead className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">Main category / Subcategory</TableHead>
                   <TableHead className="px-3 sm:px-6 py-3 text-right text-xs font-medium text-gray-700 uppercase tracking-wider">Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -553,7 +609,7 @@ export default function ProductsPage() {
                         {product.current_stock} in stock
                       </span>
                       <span className="px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full bg-purple-100 text-purple-800">
-                        {product.categories?.name || 'Uncategorized'}
+                        {productCategoryLabel(product)}
                       </span>
                     </div>
                   </TableCell>
@@ -569,7 +625,7 @@ export default function ProductsPage() {
                   </TableCell>
                   <TableCell className="px-6 py-4 whitespace-nowrap hidden sm:table-cell">
                     <span className="px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full bg-purple-100 text-purple-800">
-                      {product.categories?.name || 'Uncategorized'}
+                      {productCategoryLabel(product)}
                     </span>
                   </TableCell>
                   <TableCell className="px-4 sm:px-6 py-3 whitespace-nowrap text-right text-sm font-medium">
@@ -577,6 +633,7 @@ export default function ProductsPage() {
                       variant="outline"
                       size="sm"
                       onClick={() => openEditDialog(product)}
+                      disabled={!categoriesReady}
                       className="w-full sm:w-auto justify-center text-blue-600 hover:text-white hover:bg-blue-600 border-blue-200 hover:border-blue-600 transition-colors"
                     >
                       <Edit className="h-4 w-4 sm:mr-1" />
