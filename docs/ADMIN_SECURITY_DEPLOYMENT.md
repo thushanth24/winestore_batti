@@ -8,6 +8,12 @@ The configured `bar_new` database and deployed `pin-login` function currently us
 
 The later six-digit staff-only migrations and Edge Function source below are not the current live PIN contract. Their security contract tests check those source files, not the deployed database. If deploying that newer backend, update the frontend PIN policy and PIN management permissions together with it.
 
+## Provision two staff accounts, one manager, and one admin
+
+Set the four `WINESTORE_*_PIN` values in the local `.env` to distinct four-digit PINs. Run `npm run accounts:provision` to preview the configured accounts, then `npm run accounts:provision -- --apply` to create missing profiles and set the PINs. On PowerShell systems that block `npm.ps1`, use `npm.cmd` in place of `npm`.
+
+The command uses the Supabase project and management token in `.env`. The optional `SEED_*_EMAIL` and `SEED_*_USER_ID` settings identify existing accounts. Leave the second staff account's identity unset to use `staff2.seed@winestore.app`. The live system also uses the applied PIN as the account's Supabase Auth password.
+
 ## Mandatory environment gate
 
 ### Targeted cashier-session repair (2026-12-04)

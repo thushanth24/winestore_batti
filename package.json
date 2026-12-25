@@ -11,6 +11,7 @@
     "demo:generate": "node scripts/generate-demo-history.cjs",
     "demo:seed": "node scripts/apply-demo-history.cjs",
     "demo:seed:dry-run": "node scripts/apply-demo-history.cjs --dry-run",
+    "accounts:provision": "node scripts/provision-pin-accounts.cjs",
     "lint": "eslint .",
     "test:security": "node --test scripts/admin-security-contract.test.cjs",
     "preview": "vite preview"
