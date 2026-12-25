@@ -212,6 +212,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
   const [entryMode, setEntryMode] = useState<'sale' | 'return' | 'damage'>('sale');
   const [lastSubmittedBill, setLastSubmittedBill] = useState<LastSubmittedBill | null>(null);
   const [loading, setLoading] = useState(true);
+  const [catalogRefreshFailed, setCatalogRefreshFailed] = useState(false);
   const [charging, setCharging] = useState(false);
   const [saleType, setSaleType] = useState<'cash' | 'credit'>('cash');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'split'>('cash');
@@ -271,7 +272,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
       if (cachedProducts) setProducts(cachedProducts);
       if (cachedCategories) setCategories(cachedCategories);
       if (cachedPrices) setBottlePrices(cachedPrices);
-      setLoading(false);
+      if (cachedProducts?.length || !navigator.onLine) setLoading(false);
 
       if (navigator.onLine) {
         fetchProducts();
@@ -281,7 +282,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
       }
     }).catch((error) => {
       console.error('Could not read the offline POS cache:', error);
-      if (!disposed) setLoading(false);
+      if (disposed) return;
+      if (!navigator.onLine) setLoading(false);
       if (navigator.onLine) {
         fetchProducts();
         fetchCategories();
@@ -396,6 +398,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
         current_stock: product.current_stock + (queuedStockDeltas.get(product.id) || 0),
       }));
       setProducts(nextProducts);
+      setCatalogRefreshFailed(false);
       if (refreshDraft) {
         const productsById = new Map(nextProducts.map(product => [product.id, product]));
         const refreshLines = (lines: typeof cart) => lines.map(line => ({
@@ -407,11 +410,10 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
       setPOSCache('products', nextProducts).catch(console.error);
     } catch (error) {
       console.error('Error fetching products:', error);
-      const cachedProducts = await getPOSCache<Product[]>('products');
-      if (cachedProducts) {
-        setProducts(cachedProducts);
-      } else {
-        toast({ title: 'Error', description: 'No cached products are available', variant: 'destructive' });
+      setCatalogRefreshFailed(true);
+      const cachedProducts = await getPOSCache<Product[]>('products').catch(() => null);
+      if (cachedProducts?.length) {
+        setProducts(current => current.length ? current : cachedProducts);
       }
     } finally {
       setLoading(false);
@@ -1277,6 +1279,20 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
       <div className="flex flex-1 min-h-0">
         {/* Product browser */}
         <div className="flex-1 flex flex-col min-w-0 p-4 gap-3">
+          {!loading && (catalogRefreshFailed || (!isOnline && products.length === 0)) && (
+            <div role="status" className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+              <span>{!isOnline
+                ? 'Connect to the internet to load products on this register.'
+                : products.length > 0 ? 'Showing saved products. The catalog could not refresh.' : 'The catalog could not load.'}</span>
+              <Button type="button" size="sm" variant="outline" disabled={!isOnline} onClick={() => {
+                setLoading(true);
+                void fetchProducts();
+                void fetchCategories();
+              }}>
+                Retry catalog
+              </Button>
+            </div>
+          )}
           {imageGroup === null ? (
             <div className="grid flex-1 grid-cols-2 gap-4">
               <button
@@ -1289,7 +1305,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
                 </span>
                 <span className="text-3xl font-bold text-slate-900">Bottle Gallery</span>
                 <Badge className="bg-emerald-100 px-4 py-1 text-base text-emerald-700 hover:bg-emerald-100">
-                  {productsWithImages.length} items
+                  {loading ? 'Loading…' : products.length === 0 && (catalogRefreshFailed || !isOnline)
+                    ? 'Catalog unavailable' : `${productsWithImages.length} items`}
                 </Badge>
               </button>
 
@@ -1303,7 +1320,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
                 </span>
                 <span className="text-3xl font-bold text-slate-900">Full Catalog</span>
                 <Badge className="bg-slate-200 px-4 py-1 text-base text-slate-700 hover:bg-slate-200">
-                  {catalogProducts.length} items
+                  {loading ? 'Loading…' : products.length === 0 && (catalogRefreshFailed || !isOnline)
+                    ? 'Catalog unavailable' : `${catalogProducts.length} items`}
                 </Badge>
               </button>
             </div>
@@ -1343,7 +1361,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
               <div className="text-center text-slate-400 py-12">Loading products...</div>
             ) : filteredProducts.length === 0 ? (
               <div className="text-center text-slate-400 py-12">
-                {imageGroup === 'with' && productsWithImages.length === 0
+                {products.length === 0 && (catalogRefreshFailed || !isOnline) ? 'Catalog unavailable.'
+                  : imageGroup === 'with' && productsWithImages.length === 0
                   ? 'No products with photos yet. Browse the Full Catalog.'
                   : 'No products found.'}
               </div>
