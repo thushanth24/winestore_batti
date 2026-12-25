@@ -204,7 +204,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
   // null = the two entry cards are showing; otherwise the grid for that group.
   const [productGrid, setProductGrid] = useState<StaffPOSGrid | null>(null);
   const [productPage, setProductPage] = useState(1);
-  const [imageGroup, setImageGroup] = useState<'with' | 'without' | null>(null);
+  const [imageGroup, setImageGroup] = useState<'with' | 'all' | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
   const [returnCart, setReturnCart] = useState<CartLine[]>([]);
@@ -456,25 +456,17 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
     }
   };
 
-  // Only products without a barcode belong in the manual touch grid.
-  // Barcoded products remain in `products` so findByScan can add them, but
-  // they cannot be selected manually from the tiles.
-  const manualProducts = useMemo(
-    () => products.filter(product => !product.barcode?.trim() && (entryMode !== 'sale' || product.is_active !== false)),
+  const catalogProducts = useMemo(
+    () => products.filter(product => entryMode !== 'sale' || product.is_active !== false),
     [products, entryMode]
   );
 
-  const withImageCount = useMemo(
-    () => manualProducts.filter((product) => !!product.image_url).length,
-    [manualProducts]
+  const productsWithImages = useMemo(
+    () => catalogProducts.filter(product => !!product.image_url),
+    [catalogProducts]
   );
-  const withoutImageCount = manualProducts.length - withImageCount;
 
-  const groupProducts = useMemo(() => {
-    if (imageGroup === 'with') return manualProducts.filter((p) => !!p.image_url);
-    if (imageGroup === 'without') return manualProducts.filter((p) => !p.image_url);
-    return manualProducts;
-  }, [manualProducts, imageGroup]);
+  const groupProducts = imageGroup === 'with' ? productsWithImages : catalogProducts;
 
   // Show one chip per subcategory name, even when several main categories use it.
   const visibleCategories = useMemo(() => {
@@ -543,7 +535,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
     }
   }, [visibleCategories, selectedCategory]);
 
-  const openImageGroup = (group: 'with' | 'without') => {
+  const openImageGroup = (group: 'with' | 'all') => {
     setImageGroup(group);
     setSelectedCategory('all');
   };
@@ -1157,7 +1149,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
           <Input
             ref={searchInputRef}
             autoFocus
-            placeholder="Scan product barcode..."
+            placeholder="Scan barcode or search products"
             value={searchTerm}
             onChange={handleSearchChange}
             onKeyDown={handleSearchKeyDown}
@@ -1297,13 +1289,13 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
                 </span>
                 <span className="text-3xl font-bold text-slate-900">Bottle Gallery</span>
                 <Badge className="bg-emerald-100 px-4 py-1 text-base text-emerald-700 hover:bg-emerald-100">
-                  {withImageCount} items
+                  {productsWithImages.length} items
                 </Badge>
               </button>
 
               <button
                 type="button"
-                onClick={() => openImageGroup('without')}
+                onClick={() => openImageGroup('all')}
                 className="flex flex-col items-center justify-center gap-4 rounded-2xl border-2 border-slate-200 bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:border-slate-400 hover:shadow-md active:translate-y-0 active:scale-[0.99]"
               >
                 <span className="flex h-24 w-24 items-center justify-center rounded-full bg-slate-100 text-slate-600">
@@ -1311,7 +1303,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
                 </span>
                 <span className="text-3xl font-bold text-slate-900">Full Catalog</span>
                 <Badge className="bg-slate-200 px-4 py-1 text-base text-slate-700 hover:bg-slate-200">
-                  {withoutImageCount} items
+                  {catalogProducts.length} items
                 </Badge>
               </button>
             </div>
@@ -1350,7 +1342,11 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
             {loading ? (
               <div className="text-center text-slate-400 py-12">Loading products...</div>
             ) : filteredProducts.length === 0 ? (
-              <div className="text-center text-slate-400 py-12">No manual products found</div>
+              <div className="text-center text-slate-400 py-12">
+                {imageGroup === 'with' && productsWithImages.length === 0
+                  ? 'No products with photos yet. Browse the Full Catalog.'
+                  : 'No products found.'}
+              </div>
             ) : (
               <div
                 className={`grid gap-3 pb-4 ${productGrid ? '' : 'grid-cols-3 2xl:grid-cols-4'}`}
@@ -1359,10 +1355,19 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
                 {pageProducts.map((product) => {
                   const inCart = cartQuantityFor(product.id);
                   const outOfStock = product.current_stock <= 0;
+                  const requiresScan = !!product.barcode?.trim();
                   return (
                     <button
                       key={product.id}
-                      onClick={() => addToCart(product)}
+                      type="button"
+                      onClick={() => {
+                        if (requiresScan) {
+                          searchInputRef.current?.focus();
+                          searchInputRef.current?.select();
+                        } else {
+                          addToCart(product);
+                        }
+                      }}
                       disabled={outOfStock}
                       className={`text-left rounded-xl border p-3 bg-white shadow-sm transition-all active:scale-95 ${
                         outOfStock
@@ -1390,6 +1395,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false }: { ca
                       </div>
                       <div className="mt-1 flex items-center justify-between">
                         <span className="text-base font-bold text-emerald-700">Rs{formatMoney(product.price)}</span>
+                        {requiresScan && <span className="text-xs text-slate-500">Scan barcode</span>}
                         {inCart > 0 && (
                           <Badge className="bg-emerald-600 hover:bg-emerald-600">{inCart}</Badge>
                         )}
