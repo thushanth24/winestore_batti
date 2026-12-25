@@ -161,6 +161,19 @@ html {
 }
 
 @layer components {
+  .register-actions button {
+    @apply h-auto min-h-12 min-w-0 gap-1.5 whitespace-normal rounded-md border-indigo-200 bg-gradient-to-b from-white to-indigo-100 px-2 py-2 text-center text-sm font-bold leading-tight text-slate-900 shadow-sm sm:min-h-14;
+    @apply hover:border-indigo-400 hover:from-indigo-50 hover:to-indigo-200 hover:text-indigo-950 focus-visible:ring-indigo-500 disabled:opacity-60;
+  }
+
+  .register-actions button[aria-pressed="true"] {
+    @apply border-indigo-500 from-indigo-100 to-indigo-200 text-indigo-950 ring-1 ring-inset ring-indigo-400;
+  }
+
+  .register-actions button svg {
+    @apply text-indigo-700;
+  }
+
   .store-metric {
     border-radius: 1.5rem;
     box-shadow: 0 20px 42px -30px rgb(16 44 57 / 0.45);

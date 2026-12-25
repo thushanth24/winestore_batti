@@ -14,7 +14,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useToast } from '@/hooks/use-toast';
 import {
   BadgePercent, Banknote, Barcode, CheckCircle2, CloudOff, CreditCard, Hash, Layers3,
-  LogOut, Minus, Pause, Plus, Printer, Receipt, Recycle, RefreshCw, Scale, ShoppingCart, Split,
+  LogOut, Minus, Pause, Plus, Printer, Receipt, Recycle, RefreshCw, Scale, Split,
   Trash2, TriangleAlert, Undo2, UserRound, Wallet, X,
 } from 'lucide-react';
 import {
@@ -1019,6 +1019,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const keypadConfirmDisabled = drawerPanel ? !drawerPanel.canSubmit : registerPanel === 'payment' ? !checkoutReady
     : registerPanel === 'discount' || registerPanel === 'bottles' ? charging
     : !searchTerm.trim() || loading || charging || needsClosing;
+  const registerActions = cashDrawerAction?.(hasDraft || registerBusy, resetRegisterPanel, registerBusy || registerPanel !== null);
+  const drawerActionsBelowBill = profile?.role === 'staff';
 
   const renderNumberField = (field: RegisterNumberField, id: string) => (
     <div className="space-y-1.5">
@@ -1035,97 +1037,6 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   return (
     <>
     <div className="flex min-h-dvh w-full flex-col bg-gradient-to-br from-sky-50 via-slate-100 to-indigo-100/80 text-slate-900 lg:h-dvh lg:overflow-hidden print:hidden">
-      {/* Header */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-indigo-700/50 bg-gradient-to-r from-[#101a34] via-[#1b2754] to-[#342768] px-3 py-2.5 text-white shadow-lg shadow-indigo-950/10 sm:gap-4 sm:px-5">
-        <div className="flex shrink-0 items-center gap-3 2xl:gap-4">
-          <div className="flex items-center gap-2.5">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-violet-300/20 text-sky-200 ring-1 ring-inset ring-white/25 sm:h-10 sm:w-10">
-              <ShoppingCart className="h-5 w-5" />
-            </span>
-            <div className="flex flex-wrap items-baseline gap-x-2">
-              <span className="text-lg font-bold leading-none tracking-tight sm:text-xl">WineStore</span>
-              <span className="text-xs font-semibold tabular-nums text-sky-200">POS - {WINESTORE_RELEASE}</span>
-            </div>
-          </div>
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button type="button" variant="outline" className="h-9 shrink-0 gap-2 rounded-xl border-white/20 bg-white/5 px-2.5 text-white hover:border-white/40 hover:bg-white/20 hover:text-white sm:px-3" aria-label="Log out of POS">
-                <LogOut className="h-4 w-4" />
-                <span className="hidden sm:inline">Log out</span>
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent className="!w-[min(900px,calc(100vw-2rem))] !max-w-none gap-8 p-8 sm:gap-10 sm:p-14">
-              <AlertDialogHeader className="space-y-4">
-                <AlertDialogTitle className="text-2xl sm:text-3xl">Log out of this register?</AlertDialogTitle>
-                <AlertDialogDescription className="text-base leading-relaxed sm:text-lg">
-                  {hasDraft || registerEntryOpen
-                    ? 'The current unfinished sale will be lost. Saved offline transactions will stay on this device and sync when it is online.'
-                    : 'You will return to the PIN sign-in screen. Saved offline transactions will stay on this device.'}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter className="gap-4 sm:gap-6">
-                <AlertDialogCancel className="h-16 min-w-48 px-8 text-lg">Keep working</AlertDialogCancel>
-                <AlertDialogAction className="h-16 min-w-40 px-8 text-lg" onClick={() => void signOut()}>Log out</AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-        </div>
-        <div className="ml-auto flex min-w-0 items-center gap-1.5 text-sm sm:gap-2.5">
-          {isOnline && queuedCount === 0 && !queueError && (
-            <span className="hidden items-center gap-2 rounded-full border border-emerald-300/25 bg-emerald-300/10 px-3 py-1.5 text-xs font-semibold text-emerald-100 sm:inline-flex">
-              <span className="h-2 w-2 rounded-full bg-emerald-300" aria-hidden="true" /> Online
-            </span>
-          )}
-          {(!isOnline || queuedCount > 0 || queueError) && (
-            <button
-              type="button"
-              className={`flex items-center gap-2 rounded-full px-3 py-1.5 font-semibold ${
-                queueError
-                  ? 'bg-red-500/20 text-red-200'
-                  : isOnline
-                    ? 'bg-amber-500/20 text-amber-200'
-                    : 'bg-slate-700 text-white'
-              }`}
-              onClick={async () => {
-                if (!navigator.onLine || syncingQueue) return;
-                setSyncingQueue(true);
-                const result = await syncPOSOperations();
-                setSyncingQueue(false);
-                setQueuedCount(result.remaining);
-                setHeldCount(result.held);
-                setQueueError(result.lastError);
-                if (result.synced > 0) fetchProducts();
-              }}
-              title={queueError || (isOnline ? 'Sync saved transactions now' : 'Transactions will sync after reconnecting')}
-            >
-              {syncingQueue ? (
-                <RefreshCw className="h-4 w-4 animate-spin" />
-              ) : (
-                <CloudOff className="h-4 w-4" />
-              )}
-              <span>
-                {!isOnline
-                  ? 'Offline'
-                  : syncingQueue
-                    ? 'Syncing'
-                    : heldCount > 0
-                      ? `${queuedCount - heldCount} queued · ${heldCount} held`
-                      : `${queuedCount} queued`}
-              </span>
-            </button>
-          )}
-          <div className="flex min-w-0 items-center gap-2 rounded-full bg-white/10 p-1 ring-1 ring-inset ring-white/15 sm:pr-3">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-violet-300/20 text-violet-100">
-              <UserRound className="h-4 w-4" />
-            </div>
-            <span className="hidden max-w-28 truncate font-medium text-white sm:inline 2xl:max-w-52" title={profile?.full_name}>{profile?.full_name}</span>
-          </div>
-          <AppUpdateButton
-            hasUnsavedWork={hasDraft || registerEntryOpen}
-            className="border-white/20 bg-white/5 text-white hover:border-white/40 hover:bg-white/20 hover:text-white"
-          />
-        </div>
-      </header>
       {needsClosing && (
         <p role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-900">
           Close the previous day’s drawer and enter the counted cash before starting today’s sales.
@@ -1136,19 +1047,68 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         <section aria-label="Current bill" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-[0_16px_40px_-24px_rgba(30,41,59,0.42)]">
           <div className="border-b border-indigo-100/80 bg-gradient-to-br from-white via-white to-indigo-50/70 px-3 pb-3 pt-3 sm:px-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-indigo-100 text-indigo-700">
                   <Receipt className="h-[18px] w-[18px]" />
                 </span>
-                <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
-                  {entryMode === 'damage' ? 'Record damage' : returnCart.length > 0 ? 'Sale and returns' : 'Current bill'}
-                </h1>
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                  <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
+                    {entryMode === 'damage' ? 'Record damage' : returnCart.length > 0 ? 'Sale and returns' : 'Current bill'}
+                  </h1>
+                  {profile?.full_name && <span className="min-w-0 break-words text-xs font-medium text-slate-600">{profile.full_name}</span>}
+                  <span className="whitespace-nowrap text-xs tabular-nums text-slate-600">Version {WINESTORE_RELEASE}</span>
+                </div>
               </div>
-              <Badge variant="outline" className={
-                entryMode === 'damage' ? 'border-rose-200 bg-rose-50 text-rose-900'
-                  : entryMode === 'return' ? 'border-amber-200 bg-amber-50 text-amber-950'
-                  : 'border-indigo-200 bg-indigo-50 text-indigo-900'
-              }>{entryMode === 'damage' ? 'Damage mode' : entryMode === 'return' ? 'Return mode' : 'Sale mode'}</Badge>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline" className={
+                  entryMode === 'damage' ? 'border-rose-200 bg-rose-50 text-rose-900'
+                    : entryMode === 'return' ? 'border-amber-200 bg-amber-50 text-amber-950'
+                    : 'border-indigo-200 bg-indigo-50 text-indigo-900'
+                }>{entryMode === 'damage' ? 'Damage mode' : entryMode === 'return' ? 'Return mode' : 'Sale mode'}</Badge>
+                {isOnline && queuedCount === 0 && !queueError && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" aria-hidden="true" /> Online
+                  </span>
+                )}
+                {(!isOnline || queuedCount > 0 || queueError) && (
+                  <button
+                    type="button"
+                    className={`flex items-center gap-2 rounded-full px-2.5 py-1.5 text-xs font-semibold ${
+                      queueError
+                        ? 'bg-red-100 text-red-800'
+                        : isOnline
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-slate-100 text-slate-700'
+                    }`}
+                    onClick={async () => {
+                      if (!navigator.onLine || syncingQueue) return;
+                      setSyncingQueue(true);
+                      const result = await syncPOSOperations();
+                      setSyncingQueue(false);
+                      setQueuedCount(result.remaining);
+                      setHeldCount(result.held);
+                      setQueueError(result.lastError);
+                      if (result.synced > 0) fetchProducts();
+                    }}
+                    title={queueError || (isOnline ? 'Sync saved transactions now' : 'Transactions will sync after reconnecting')}
+                  >
+                    {syncingQueue ? (
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CloudOff className="h-4 w-4" />
+                    )}
+                    <span>
+                      {!isOnline
+                        ? 'Offline'
+                        : syncingQueue
+                          ? 'Syncing'
+                          : heldCount > 0
+                            ? `${queuedCount - heldCount} queued · ${heldCount} held`
+                            : `${queuedCount} queued`}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
             <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
               {[
@@ -1192,7 +1152,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
             emptyMessage={loading ? 'Loading item data…' : 'Scan a barcode or enter an SKU to add an item.'}
           />
 
-          <div className="shrink-0 space-y-3 border-t border-indigo-100 bg-slate-50/70 p-3 sm:px-4">
+          <div className="shrink-0 space-y-3 border-t border-indigo-100 bg-slate-50/70 p-3 sm:px-4 lg:max-h-[65dvh] lg:overflow-y-auto">
             {!loading && (catalogRefreshFailed || (!isOnline && products.length === 0)) && (
               <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
                 <span>{!isOnline ? 'Reconnect to load item data.' : products.length > 0 ? 'Using saved item data. Refresh failed.' : 'Item data could not load.'}</span>
@@ -1342,32 +1302,34 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
             </form>
             )}
 
-            <div className="flex flex-wrap gap-1.5 sm:gap-2" role="group" aria-label="Bill actions">
-              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-amber-200 bg-amber-50 px-3 text-amber-900 hover:border-amber-400 hover:bg-amber-100 hover:text-amber-950" disabled={!hasBill || entryMode === 'damage' || registerBusy || registerEntryOpen || changingParkedBill} onClick={() => void changeParkedBill()}><Pause /> Hold bill</Button>
-              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-sky-200 bg-sky-50 px-3 text-sky-900 hover:border-sky-400 hover:bg-sky-100 hover:text-sky-950" disabled={registerBusy || registerEntryOpen} onClick={() => setParkedOpen(true)}><Receipt /> Recall ({parkedBills.length})</Button>
-              <Button type="button" variant="outline" className={`gap-1.5 rounded-lg border-orange-200 px-3 hover:border-orange-400 hover:bg-orange-100 hover:text-orange-950 ${entryMode === 'return' ? 'bg-orange-200 text-orange-950' : 'bg-orange-50 text-orange-900'}`} aria-pressed={entryMode === 'return'} disabled={entryMode === 'damage' || registerBusy || registerEntryOpen} onClick={() => {
+            <div className="register-actions grid auto-rows-fr grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6" role="group" aria-label="Register actions">
+              <Button type="button" variant="outline" disabled={!hasBill || entryMode === 'damage' || registerBusy || registerEntryOpen || changingParkedBill} onClick={() => void changeParkedBill()}><Pause /> Hold bill</Button>
+              <Button type="button" variant="outline" disabled={registerBusy || registerEntryOpen} onClick={() => setParkedOpen(true)}><Receipt /> Recall ({parkedBills.length})</Button>
+              <Button type="button" variant="outline" aria-pressed={entryMode === 'return'} disabled={entryMode === 'damage' || registerBusy || registerEntryOpen} onClick={() => {
                 setEntryMode(mode => mode === 'return' ? 'sale' : 'return');
                 clearSearch();
               }}><Undo2 /> {entryMode === 'return' ? 'Back to sale' : 'Returns'}</Button>
-              <Button type="button" variant="outline" className={`gap-1.5 rounded-lg border-rose-200 px-3 hover:border-rose-400 hover:bg-rose-100 hover:text-rose-950 ${entryMode === 'damage' ? 'bg-rose-200 text-rose-950' : 'bg-rose-50 text-rose-900'}`} aria-pressed={entryMode === 'damage'} disabled={registerBusy || registerEntryOpen} onClick={() => {
+              <Button type="button" variant="outline" aria-pressed={entryMode === 'damage'} disabled={registerBusy || registerEntryOpen} onClick={() => {
                 setEntryMode(mode => mode === 'damage' ? 'sale' : 'damage');
                 clearSearch();
               }}><TriangleAlert /> {entryMode === 'damage' ? 'Back to sale' : 'Damage'}</Button>
-              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-teal-200 bg-teal-50 px-3 text-teal-900 hover:border-teal-400 hover:bg-teal-100 hover:text-teal-950" aria-pressed={registerPanel === 'bottles'} disabled={!bottlePrices.length || entryMode === 'damage' || registerBusy} onClick={() => {
+              <Button type="button" variant="outline" aria-pressed={registerPanel === 'bottles'} disabled={!bottlePrices.length || entryMode === 'damage' || registerBusy} onClick={() => {
                 if (registerPanel === 'bottles') return;
                 openRegisterPanel('bottles');
               }}><Recycle /> Empty bottles</Button>
-              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-violet-200 bg-violet-50 px-3 text-violet-900 hover:border-violet-400 hover:bg-violet-100 hover:text-violet-950" aria-pressed={registerPanel === 'discount'} disabled={totalBeforeDiscount <= 0.01 || entryMode === 'damage' || registerBusy}
+              <Button type="button" variant="outline" aria-pressed={registerPanel === 'discount'} disabled={totalBeforeDiscount <= 0.01 || entryMode === 'damage' || registerBusy}
                 onClick={() => { if (registerPanel !== 'discount') openRegisterPanel('discount', discountAmount > 0 ? discountAmount.toFixed(2) : ''); }}>
                 <BadgePercent /> Discount
               </Button>
-              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-rose-200 bg-white px-3 text-rose-900 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-950" disabled={registerBusy || registerEntryOpen || !selectedLine} onClick={voidSelectedLine}><X /> Void item</Button>
-              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-rose-200 bg-white px-3 text-rose-900 hover:border-rose-400 hover:bg-rose-50 hover:text-rose-950" disabled={registerBusy || registerEntryOpen || !hasDraft} onClick={clearCart}>
+              <Button type="button" variant="outline" disabled={registerBusy || registerEntryOpen || !selectedLine} onClick={voidSelectedLine}><X /> Void item</Button>
+              <Button type="button" variant="outline" disabled={registerBusy || registerEntryOpen || !hasDraft} onClick={clearCart}>
                 <Trash2 /> Clear bill
               </Button>
-              <Button type="button" variant="outline" className="gap-1.5 rounded-lg border-indigo-200 bg-indigo-50 px-3 text-indigo-900 hover:border-indigo-400 hover:bg-indigo-100 hover:text-indigo-950" disabled={!lastReceipt} onClick={() => window.print()}>
+              <Button type="button" variant="outline" disabled={!lastReceipt} onClick={() => window.print()}>
                 <Printer /> Print last receipt
               </Button>
+              {drawerActionsBelowBill && registerActions?.drawerButtons}
+              {registerActions?.customerButtons}
             </div>
           </div>
         </section>
@@ -1407,9 +1369,11 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 })}
               </div>
             )}
-            <div className="flex flex-wrap gap-2 border-t border-white/15 pt-2.5 [&>button]:rounded-xl [&>button]:px-3 [&>button]:text-slate-900 [&>button]:hover:text-slate-900">
-              {cashDrawerAction?.(hasDraft || registerBusy, resetRegisterPanel)}
-            </div>
+            {!drawerActionsBelowBill && registerActions?.drawerButtons && (
+              <div className="register-actions grid grid-cols-2 gap-2 border-t border-white/15 pt-2.5">
+                {registerActions.drawerButtons}
+              </div>
+            )}
           </section>
 
           <RegisterKeypad
@@ -1424,6 +1388,31 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
             confirmDisabled={keypadConfirmDisabled}
             onConfirm={keypadConfirm}
           />
+          <div className="register-actions grid grid-cols-2 gap-2" role="group" aria-label="Register controls and updates">
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button type="button" variant="outline" aria-label="Log out of POS">
+                  <LogOut className="h-4 w-4" />
+                  Log out
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent className="!w-[min(900px,calc(100vw-2rem))] !max-w-none gap-8 p-8 sm:gap-10 sm:p-14">
+                <AlertDialogHeader className="space-y-4">
+                  <AlertDialogTitle className="text-2xl sm:text-3xl">Log out of this register?</AlertDialogTitle>
+                  <AlertDialogDescription className="text-base leading-relaxed sm:text-lg">
+                    {hasDraft || registerEntryOpen
+                      ? 'The current unfinished sale will be lost. Saved offline transactions will stay on this device and sync when it is online.'
+                      : 'You will return to the PIN sign-in screen. Saved offline transactions will stay on this device.'}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter className="gap-4 sm:gap-6">
+                  <AlertDialogCancel className="h-16 min-w-48 px-8 text-lg">Keep working</AlertDialogCancel>
+                  <AlertDialogAction className="h-16 min-w-40 px-8 text-lg" onClick={() => void signOut()}>Log out</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+            <AppUpdateButton hasUnsavedWork={hasDraft || registerEntryOpen} />
+          </div>
         </aside>
       </main>
 
