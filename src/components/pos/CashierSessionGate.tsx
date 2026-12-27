@@ -5,7 +5,6 @@ import { drawerNeedsClosing, useCashierSession } from '@/hooks/useCashierSession
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { WalletCards } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { listPOSOperations, withPOSQueueLock } from '@/lib/offlinePos';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -45,8 +44,11 @@ export interface RegisterDrawerPanel {
 }
 
 export type RegisterDrawerActions = (closeDisabled: boolean, beforeOpen: () => void, paymentDisabled: boolean) => {
-  customerButtons: React.ReactNode;
-  drawerButtons: React.ReactNode;
+  payIn: React.ReactNode;
+  payOut: React.ReactNode;
+  customerLookup: React.ReactNode;
+  customerPayment: React.ReactNode;
+  closeDrawer: React.ReactNode;
 };
 
 export function CashierSessionGate({ children }: {
@@ -264,40 +266,48 @@ export function CashierSessionGate({ children }: {
     ),
   } : null;
 
-  const cashMovementOpen = drawerPanelOpen && action !== 'close' && (!dailyDrawer || action !== 'credit_payment');
+  const openMovement = (nextAction: 'cash_in' | 'cash_out' | 'credit_payment', beforeOpen: () => void) => {
+    beforeOpen();
+    if (!drawerPanelOpen || action !== nextAction) selectAction(nextAction);
+    setDrawerPanelOpen(true);
+  };
 
   return <><Dialog open={lookupOpen} onOpenChange={open => {
     setLookupOpen(open);
     if (!open) setCustomerSearch('');
   }}>
     {children((closeDisabled, beforeOpen, paymentDisabled) => ({
-      customerButtons: dailyDrawer && (
-        <div className="col-span-2 grid grid-cols-2 gap-2" role="group" aria-label="Customer credit actions">
-          <DialogTrigger asChild>
-            <Button type="button" variant="outline" disabled={busy} title="Look up customer credit balances">
-              CUSTLUK
-            </Button>
-          </DialogTrigger>
-          <Button type="button" variant="outline" disabled={drawer.needsClosing || busy || paymentDisabled}
-            aria-pressed={drawerPanelOpen && action === 'credit_payment'} title="Record a customer credit payment" onClick={() => {
-              beforeOpen();
-              if (!drawerPanelOpen || action !== 'credit_payment') selectAction('credit_payment');
-              setDrawerPanelOpen(true);
-            }}>
-            CSTPAY
-          </Button>
-        </div>
-      ),
-      drawerButtons: <>
+      payIn: (
         <Button type="button" variant="outline" disabled={drawer.needsClosing || busy}
-          aria-pressed={cashMovementOpen} onClick={() => {
-            beforeOpen();
-            if (!cashMovementOpen) selectAction('cash_in');
-            setDrawerPanelOpen(true);
-          }}>
-          <WalletCards className="h-4 w-4" /> Cash Drawer
+          aria-pressed={drawerPanelOpen && action === 'cash_in'} title="Record cash in"
+          onClick={() => openMovement('cash_in', beforeOpen)}>
+          PAYIN
         </Button>
+      ),
+      payOut: (
+        <Button type="button" variant="outline" disabled={drawer.needsClosing || busy}
+          aria-pressed={drawerPanelOpen && action === 'cash_out'} title="Record cash out"
+          onClick={() => openMovement('cash_out', beforeOpen)}>
+          PAYOUT
+        </Button>
+      ),
+      customerLookup: (
+        <DialogTrigger asChild>
+          <Button type="button" variant="outline" disabled={busy} title="Look up customer credit balances">
+            CUSTLUK
+          </Button>
+        </DialogTrigger>
+      ),
+      customerPayment: (
+        <Button type="button" variant="outline" disabled={drawer.needsClosing || busy || paymentDisabled}
+          aria-pressed={drawerPanelOpen && action === 'credit_payment'} title="Record a customer credit payment"
+          onClick={() => openMovement('credit_payment', beforeOpen)}>
+          CSTPAY
+        </Button>
+      ),
+      closeDrawer: (
         <Button ref={closeDrawerButton} type="button" variant="outline" disabled={closeDisabled || busy}
+          className="register-close-drawer col-span-2"
           aria-haspopup="dialog" aria-expanded={closeOpen}
           title={closeDisabled ? 'Complete, hold, or clear the current bill before closing.' : undefined}
           onClick={() => {
@@ -307,7 +317,7 @@ export function CashierSessionGate({ children }: {
           }}>
           Close Drawer
         </Button>
-      </>,
+      ),
     }), drawer.needsClosing, panel)}
     <DialogContent className="max-w-xl">
       <DialogHeader>

@@ -1,6 +1,6 @@
-import { Fragment } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Barcode, Minus, Plus } from 'lucide-react';
+import { Barcode, ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { posCardTerminalLabels } from '@/lib/posCardTerminals';
 import './registerReceipt.css';
@@ -44,97 +44,144 @@ const adjustmentColors = {
 };
 
 export function RegisterBillTable({
-  lines, selectedKey, onSelect, onAdjust, emptyMessage, busy, discount,
+  lines, selectedKey, onSelect, onAdjust, onVoid, emptyMessage, busy, discount,
 }: {
   lines: RegisterLine[];
   selectedKey: string | null;
   onSelect: (line: RegisterLine) => void;
   onAdjust?: (line: RegisterLine, delta: number) => void;
+  onVoid?: (line: RegisterLine) => void;
   emptyMessage: string;
   busy: boolean;
   discount?: { amount: number; percentage?: number };
 }) {
+  const scrollRegion = useRef<HTMLDivElement>(null);
+  const tableHeader = useRef<HTMLTableSectionElement>(null);
+  const selectedRow = useRef<HTMLTableRowElement>(null);
+  const selectedIndex = lines.findIndex(line => line.kind + ':' + line.key === selectedKey);
+  const previousLine = lines[selectedIndex < 0 ? lines.length - 1 : selectedIndex - 1];
+  const nextLine = lines[selectedIndex + 1];
+  const activeLine = lines[selectedIndex];
+
+  useEffect(() => {
+    const region = scrollRegion.current;
+    const row = selectedRow.current;
+    if (!region || !row) return;
+
+    const regionBounds = region.getBoundingClientRect();
+    const rowBounds = row.getBoundingClientRect();
+    const visibleTop = regionBounds.top + (tableHeader.current?.offsetHeight ?? 0);
+    const visibleBottom = regionBounds.top + region.clientHeight;
+    if (rowBounds.top < visibleTop) {
+      region.scrollTop += rowBounds.top - visibleTop;
+    } else if (rowBounds.bottom > visibleBottom) {
+      region.scrollTop += rowBounds.bottom - visibleBottom;
+    }
+  }, [selectedIndex, selectedKey]);
+
   return (
-    <div className="min-h-48 max-h-[50dvh] flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 lg:max-h-none" role="region" aria-label="Bill items" tabIndex={0}>
-      <table className="w-full text-left text-sm">
-        <thead className="sticky top-0 z-10 bg-indigo-50 text-xs font-semibold text-indigo-950 shadow-[0_1px_0_#e0e7ff]">
-          <tr>
-            <th scope="col" className="hidden px-4 py-2.5 sm:table-cell">#</th>
-            <th scope="col" className="hidden px-2 py-2.5 md:table-cell">Item code</th>
-            <th scope="col" className="px-3 py-2.5">Description</th>
-            <th scope="col" className="hidden px-2 py-2.5 text-right sm:table-cell">Unit price</th>
-            <th scope="col" className="px-2 py-2.5 text-center">Qty</th>
-            <th scope="col" className="px-3 py-2.5 text-right sm:pr-4">Amount</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100 text-slate-800">
-          {lines.map((line, index) => {
-            const key = line.kind + ':' + line.key;
-            const selected = key === selectedKey;
-            return (
-              <Fragment key={key}>
-                <tr className={selected ? 'bg-indigo-50/90' : 'even:bg-slate-50/50 hover:bg-slate-50'}>
-                  <td className="hidden px-4 py-2 tabular-nums text-slate-500 sm:table-cell">{index + 1}</td>
-                  <td className="hidden max-w-40 break-all px-2 py-2 font-mono text-xs text-slate-600 md:table-cell">{line.code || '—'}</td>
-                  <td className="px-3 py-2">
-                    {onAdjust ? (
-                      <button type="button" className={`text-left font-semibold underline-offset-4 hover:underline focus-visible:underline ${selected ? 'text-indigo-800' : 'text-slate-900'}`} aria-pressed={selected} onClick={() => onSelect(line)} disabled={busy}>
-                        {line.name}
-                      </button>
-                    ) : <span className="font-semibold">{line.name}</span>}
-                    {line.kind !== 'sale' && <span className={`mt-0.5 block w-fit rounded-full px-2 py-0.5 text-xs font-medium ${adjustmentColors[line.kind]}`}>{kindLabels[line.kind]}</span>}
-                    <span className="block text-xs tabular-nums text-slate-500 sm:hidden">Rs {formatRegisterMoney(line.unitPrice)} each</span>
-                  </td>
-                  <td className="hidden whitespace-nowrap p-2 text-right tabular-nums sm:table-cell">{formatRegisterMoney(line.unitPrice)}</td>
-                  <td className="p-2 text-center tabular-nums">
-                    <div className="inline-flex items-center gap-1.5">
-                      {onAdjust && <Button size="icon" type="button" variant="outline" className="h-9 w-9 rounded-lg border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-950" disabled={busy} aria-label={'Decrease ' + line.name} onClick={() => onAdjust(line, -1)}><Minus className="h-4 w-4" /></Button>}
-                      <span className="min-w-4 font-semibold">{line.quantity}</span>
-                      {onAdjust && <Button size="icon" type="button" variant="outline" className="h-9 w-9 rounded-lg border-teal-200 bg-teal-50 text-teal-800 hover:border-teal-400 hover:bg-teal-100 hover:text-teal-950" disabled={busy} aria-label={'Increase ' + line.name} onClick={() => onAdjust(line, 1)}><Plus className="h-4 w-4" /></Button>}
-                    </div>
-                  </td>
-                  <td className={`whitespace-nowrap px-3 py-2 text-right font-bold tabular-nums sm:pr-4 ${lineAmount(line) < 0 ? 'text-amber-800' : 'text-slate-900'}`}>{formatRegisterMoney(lineAmount(line))}</td>
-                </tr>
-                {!!line.bottleUnitPrice && (
-                  <tr className="bg-slate-50 text-slate-600">
-                    <td className="hidden sm:table-cell" />
-                    <td className="hidden md:table-cell" />
-                    <td className="py-2 pl-6 pr-3">
-                      Bottle charge
-                      <span className="block text-xs tabular-nums sm:hidden">Rs {formatRegisterMoney(line.bottleUnitPrice)} each</span>
+    <div className="flex min-h-48 max-h-[50dvh] flex-1 lg:max-h-none">
+      <div ref={scrollRegion} className="min-w-0 flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500" role="region" aria-label="Bill items" tabIndex={0}>
+        <table className="w-full text-left text-sm">
+          <thead ref={tableHeader} className="sticky top-0 z-10 bg-indigo-50 text-xs font-semibold text-indigo-950 shadow-[0_1px_0_#e0e7ff]">
+            <tr>
+              <th scope="col" className="hidden px-4 py-2.5 sm:table-cell">#</th>
+              <th scope="col" className="hidden px-2 py-2.5 md:table-cell">Item code</th>
+              <th scope="col" className="px-3 py-2.5">Description</th>
+              <th scope="col" className="hidden px-2 py-2.5 text-right sm:table-cell">Unit price</th>
+              <th scope="col" className="px-2 py-2.5 text-center">Qty</th>
+              <th scope="col" className="px-3 py-2.5 text-right sm:pr-4">Amount</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 text-slate-800">
+            {lines.map((line, index) => {
+              const key = line.kind + ':' + line.key;
+              const selected = key === selectedKey;
+              return (
+                <Fragment key={key}>
+                  <tr ref={selected ? selectedRow : undefined} className={selected ? 'bg-indigo-100' : 'even:bg-slate-50/50 hover:bg-slate-50'}>
+                    <td className="hidden px-4 py-2 tabular-nums text-slate-500 sm:table-cell">{index + 1}</td>
+                    <td className="hidden max-w-40 break-all px-2 py-2 font-mono text-xs text-slate-600 md:table-cell">{line.code || '—'}</td>
+                    <td className="px-3 py-2">
+                      {onAdjust ? (
+                        <button type="button" className={`text-left font-semibold underline-offset-4 hover:underline focus-visible:underline ${selected ? 'text-indigo-800' : 'text-slate-900'}`} aria-pressed={selected} onClick={() => onSelect(line)} disabled={busy}>
+                          {line.name}
+                        </button>
+                      ) : <span className="font-semibold">{line.name}</span>}
+                      {line.kind !== 'sale' && <span className={`mt-0.5 block w-fit rounded-full px-2 py-0.5 text-xs font-medium ${adjustmentColors[line.kind]}`}>{kindLabels[line.kind]}</span>}
+                      <span className="block text-xs tabular-nums text-slate-500 sm:hidden">Rs {formatRegisterMoney(line.unitPrice)} each</span>
                     </td>
-                    <td className="hidden p-2 text-right tabular-nums sm:table-cell">{formatRegisterMoney(line.bottleUnitPrice)}</td>
-                    <td className="p-2 text-center tabular-nums">{line.quantity}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums sm:pr-4">{formatRegisterMoney(line.bottleUnitPrice * line.quantity)}</td>
+                    <td className="hidden whitespace-nowrap p-2 text-right tabular-nums sm:table-cell">{formatRegisterMoney(line.unitPrice)}</td>
+                    <td className="p-2 text-center tabular-nums">
+                      <div className="inline-flex items-center gap-1.5">
+                        {onAdjust && <Button size="icon" type="button" variant="outline" className="h-9 w-9 rounded-lg border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-950" disabled={busy} aria-label={'Decrease ' + line.name} onClick={() => onAdjust(line, -1)}><Minus className="h-4 w-4" /></Button>}
+                        <span className="min-w-4 font-semibold">{line.quantity}</span>
+                        {onAdjust && <Button size="icon" type="button" variant="outline" className="h-9 w-9 rounded-lg border-teal-200 bg-teal-50 text-teal-800 hover:border-teal-400 hover:bg-teal-100 hover:text-teal-950" disabled={busy} aria-label={'Increase ' + line.name} onClick={() => onAdjust(line, 1)}><Plus className="h-4 w-4" /></Button>}
+                      </div>
+                    </td>
+                    <td className={`whitespace-nowrap px-3 py-2 text-right font-bold tabular-nums sm:pr-4 ${lineAmount(line) < 0 ? 'text-amber-800' : 'text-slate-900'}`}>{formatRegisterMoney(lineAmount(line))}</td>
                   </tr>
-                )}
-              </Fragment>
-            );
-          })}
-          {lines.length === 0 && (
-            <tr>
-              <td colSpan={6} className="px-4 py-10 text-center text-slate-600 sm:py-14">
-                <span className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-indigo-100 to-teal-100 text-indigo-700 ring-1 ring-inset ring-indigo-100">
-                  <Barcode className="h-7 w-7" aria-hidden="true" />
-                </span>
-                <span className="font-medium">{emptyMessage}</span>
-              </td>
-            </tr>
+                  {!!line.bottleUnitPrice && (
+                    <tr className="bg-slate-50 text-slate-600">
+                      <td className="hidden sm:table-cell" />
+                      <td className="hidden md:table-cell" />
+                      <td className="py-2 pl-6 pr-3">
+                        Bottle charge
+                        <span className="block text-xs tabular-nums sm:hidden">Rs {formatRegisterMoney(line.bottleUnitPrice)} each</span>
+                      </td>
+                      <td className="hidden p-2 text-right tabular-nums sm:table-cell">{formatRegisterMoney(line.bottleUnitPrice)}</td>
+                      <td className="p-2 text-center tabular-nums">{line.quantity}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums sm:pr-4">{formatRegisterMoney(line.bottleUnitPrice * line.quantity)}</td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+            {lines.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-4 py-10 text-center text-slate-600 sm:py-14">
+                  <span className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-indigo-100 to-teal-100 text-indigo-700 ring-1 ring-inset ring-indigo-100">
+                    <Barcode className="h-7 w-7" aria-hidden="true" />
+                  </span>
+                  <span className="font-medium">{emptyMessage}</span>
+                </td>
+              </tr>
+            )}
+          </tbody>
+          {discount && discount.amount > 0 && (
+            <tfoot className="border-t border-indigo-100 bg-indigo-50 font-semibold text-indigo-950">
+              <tr>
+                <td className="hidden sm:table-cell" />
+                <td className="hidden md:table-cell" />
+                <th scope="row" className="px-3 py-2.5">Discount{discount.percentage !== undefined && ` (${discount.percentage}%)`}</th>
+                <td className="hidden sm:table-cell" />
+                <td />
+                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:pr-4">{formatRegisterMoney(-discount.amount)}</td>
+              </tr>
+            </tfoot>
           )}
-        </tbody>
-        {discount && discount.amount > 0 && (
-          <tfoot className="border-t border-indigo-100 bg-indigo-50 font-semibold text-indigo-950">
-            <tr>
-              <td className="hidden sm:table-cell" />
-              <td className="hidden md:table-cell" />
-              <th scope="row" className="px-3 py-2.5">Discount{discount.percentage !== undefined && ` (${discount.percentage}%)`}</th>
-              <td className="hidden sm:table-cell" />
-              <td />
-              <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:pr-4">{formatRegisterMoney(-discount.amount)}</td>
-            </tr>
-          </tfoot>
-        )}
-      </table>
+        </table>
+      </div>
+      {onVoid && (
+        <div className="flex w-16 shrink-0 flex-col justify-center gap-3 border-l border-indigo-200 bg-gradient-to-b from-slate-50 to-indigo-50/80 p-2 sm:w-24 sm:px-3"
+          role="group" aria-label="Bill item controls">
+          <Button type="button" variant="outline" aria-label="Select previous bill item" title="Select previous bill item"
+            className="h-11 w-full shrink-0 rounded-xl border-indigo-300 bg-indigo-100 p-0 text-indigo-950 shadow-sm hover:border-indigo-500 hover:bg-indigo-200 focus-visible:ring-indigo-500 disabled:border-slate-200 disabled:bg-white disabled:text-slate-500 disabled:opacity-100 sm:h-12"
+            disabled={busy || !previousLine} onClick={() => onSelect(previousLine)}>
+            <ChevronUp className="!h-6 !w-6" aria-hidden="true" />
+          </Button>
+          <Button type="button" variant="outline" title={activeLine ? 'Void ' + activeLine.name : 'Select an item to void'}
+            className="h-[3.25rem] w-full shrink-0 rounded-xl border-rose-300 bg-rose-100 p-0.5 text-xs font-bold leading-none text-rose-950 shadow-sm hover:border-rose-400 hover:bg-rose-200 focus-visible:ring-rose-500 disabled:border-rose-200 disabled:bg-rose-50 disabled:text-rose-700 disabled:opacity-100"
+            disabled={busy || !activeLine} onClick={() => onVoid(activeLine)}>
+            Void
+          </Button>
+          <Button type="button" variant="outline" aria-label="Select next bill item" title="Select next bill item"
+            className="h-11 w-full shrink-0 rounded-xl border-indigo-300 bg-indigo-100 p-0 text-indigo-950 shadow-sm hover:border-indigo-500 hover:bg-indigo-200 focus-visible:ring-indigo-500 disabled:border-slate-200 disabled:bg-white disabled:text-slate-500 disabled:opacity-100 sm:h-12"
+            disabled={busy || !nextLine} onClick={() => onSelect(nextLine)}>
+            <ChevronDown className="!h-6 !w-6" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
