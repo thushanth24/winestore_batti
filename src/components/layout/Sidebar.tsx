@@ -48,7 +48,7 @@ interface NavigationItem {
 
 const navigationGroups: { label: string; items: string[] }[] = [
   { label: 'Products & Stock', items: ['/dashboard/products', '/dashboard/categories', '/dashboard/stock-update', '/dashboard/stock-overview', '/dashboard/damages', '/dashboard/price-import'] },
-  { label: 'Finance & Reports', items: ['/dashboard/tax', '/dashboard/payroll', '/dashboard/day-closing', '/dashboard/reports', '/dashboard/other-income', '/dashboard/other-expenses', '/dashboard/damage-reports', '/dashboard/sales-entry', '/dashboard/restore-sales', '/dashboard/cashier-sessions', '/dashboard/transaction-corrections'] },
+  { label: 'Finance & Reports', items: ['/dashboard/tax', '/dashboard/payroll', '/dashboard/day-closing', '/dashboard/reports', '/dashboard/damage-reports', '/dashboard/sales-entry', '/dashboard/restore-sales', '/dashboard/cashier-sessions', '/dashboard/transaction-corrections'] },
   { label: 'Administration', items: ['/dashboard/staff-attendance', '/dashboard/device-health', '/dashboard/settings', '/dashboard/users', '/dashboard/audit-logs'] },
 ];
 
@@ -64,8 +64,7 @@ const navigationItems: NavigationItem[] = [
   { icon: BarChart3, label: 'Store Reports', href: '/dashboard/reports' },
   { icon: Receipt, label: 'Manual Sales Entry', href: '/dashboard/sales-entry' },
   { icon: Recycle, label: 'Restore Sales', href: '/dashboard/restore-sales' },
-  { icon: Wallet, label: 'Other Income', href: '/dashboard/other-income', roles: ['manager', 'admin', 'super_admin'] },
-  { icon: Receipt, label: 'Other Expenses', href: '/dashboard/other-expenses', roles: ['manager', 'admin', 'super_admin'] },
+  { icon: Wallet, label: 'Safe Money', href: '/dashboard/safe-money', roles: ['manager', 'admin'] },
   { icon: AlertTriangle, label: 'Damage Reports', href: '/dashboard/damage-reports' },
   { icon: FileSpreadsheet, label: 'Price Import', href: '/dashboard/price-import' },
   { icon: Activity, label: 'Device Health', href: '/dashboard/device-health' },
@@ -163,7 +162,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
           </SidebarMenu>
         ) : (
           <>
-            {visibleItems.filter(item => ['/dashboard', '/dashboard/purchases', '/dashboard/bottles'].includes(item.href)).map(item => {
+            {visibleItems.filter(item => ['/dashboard', '/dashboard/purchases', '/dashboard/bottles', '/dashboard/safe-money'].includes(item.href)).map(item => {
               const Icon = item.icon;
               return <SidebarGroup key={item.href} className="p-0"><SidebarMenu><SidebarMenuItem><SidebarMenuButton asChild isActive={location.pathname === item.href} tooltip={item.label} className="h-11 rounded-2xl px-3 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white data-[active=true]:bg-[#e5bf77] data-[active=true]:font-semibold data-[active=true]:text-[#102c39]"><Link to={item.href}><span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/10"><Icon className="size-[18px]" aria-hidden="true" /></span><span>{item.label}</span></Link></SidebarMenuButton></SidebarMenuItem></SidebarMenu></SidebarGroup>;
             })}

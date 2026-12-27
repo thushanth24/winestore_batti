@@ -1,30 +1,14 @@
-import { Fragment, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { supabase } from '@/integrations/supabase/client';
+import {
+  downloadItemMovementReport, itemMovementHeaders as headers, quantityColumns, type ItemMovement,
+} from '@/lib/itemMovementExport';
 
-const quantityColumns = [
-  ['last_received', 'Last Rec'],
-  ['opening', 'Op Balance'],
-  ['received', 'Received'],
-  ['issue', 'Issue'],
-  ['transfer', 'Transfer'],
-  ['adjustment', 'Adjustment'],
-  ['closing', 'Closing'],
-] as const;
-
-type Quantity = typeof quantityColumns[number][0];
-type ItemMovement = Record<Quantity, number> & {
-  id: string;
-  item_ref: string;
-  description: string;
-  packing: string;
-  item_group: string;
-};
 type Report = { available_from: string | null; rows: ItemMovement[] | null };
-const headers = ['Item Ref', 'Description', 'Packing', ...quantityColumns.map(([, label]) => label)];
 
 export function ItemMovementReport() {
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Colombo' }).format(new Date());
@@ -33,7 +17,7 @@ export function ItemMovementReport() {
   const [report, setReport] = useState<Report | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<'xlsx' | 'pdf' | null>(null);
 
   const groups = new Map<string, ItemMovement[]>();
   const totals = quantityColumns.map(() => 0);
@@ -62,36 +46,16 @@ export function ItemMovementReport() {
     }
   }
 
-  async function exportExcel() {
-    const reportFrom = from;
-    const reportTo = to;
-    setExporting(true);
+  async function exportReport(format: 'xlsx' | 'pdf') {
+    if (!report?.rows?.length || exporting) return;
+    setExporting(format);
     setError('');
     try {
-      const xlsx = await import('xlsx');
-      const rows: (string | number)[][] = [
-        ['Item Movement Report By Group'],
-        ['Location', 'All'],
-        ['Date', reportFrom, 'To', reportTo],
-        headers,
-        ['', '', '', ...quantityColumns.map(() => 'Quantity')],
-      ];
-      for (const [group, items] of groups) {
-        rows.push(['', group]);
-        for (const row of items) {
-          rows.push([row.item_ref, row.description, row.packing, ...quantityColumns.map(([key]) => row[key])]);
-        }
-      }
-      rows.push(['Total', '', '', ...totals]);
-      const sheet = xlsx.utils.aoa_to_sheet(rows);
-      sheet['!cols'] = [{ wch: 14 }, { wch: 44 }, { wch: 10 }, ...quantityColumns.map(() => ({ wch: 13 }))];
-      const workbook = xlsx.utils.book_new();
-      xlsx.utils.book_append_sheet(workbook, sheet, 'Item Movement');
-      xlsx.writeFile(workbook, `item-movement-${reportFrom}-to-${reportTo}.xlsx`);
+      await downloadItemMovementReport(format, from, to, report.rows);
     } catch {
-      setError('The Excel file could not be downloaded.');
+      setError(`The ${format === 'xlsx' ? 'Excel' : 'PDF'} file could not be downloaded.`);
     } finally {
-      setExporting(false);
+      setExporting(null);
     }
   }
 
@@ -102,16 +66,19 @@ export function ItemMovementReport() {
         <form onSubmit={loadReport} className="flex flex-wrap items-end gap-3">
           <Label className="grid gap-1.5">Location<Input value="All" readOnly className="w-24" /></Label>
           <Label className="grid gap-1.5">Date
-            <Input type="date" required max={to} value={from} disabled={busy || exporting}
+            <Input type="date" required max={to} value={from} disabled={busy || !!exporting}
               onChange={event => { setFrom(event.target.value); setReport(null); setError(''); }} />
           </Label>
           <Label className="grid gap-1.5">To
-            <Input type="date" required min={from} max={today} value={to} disabled={busy || exporting}
+            <Input type="date" required min={from} max={today} value={to} disabled={busy || !!exporting}
               onChange={event => { setTo(event.target.value); setReport(null); setError(''); }} />
           </Label>
-          <Button type="submit" disabled={busy || exporting}>{busy ? 'Loading…' : 'Run report'}</Button>
-          <Button type="button" variant="outline" onClick={exportExcel} disabled={!report?.rows?.length || exporting}>
-            {exporting ? 'Downloading…' : 'Download Excel'}
+          <Button type="submit" disabled={busy || !!exporting}>{busy ? 'Loading…' : 'Run report'}</Button>
+          <Button type="button" variant="outline" onClick={() => void exportReport('xlsx')} disabled={!report?.rows?.length || !!exporting}>
+            {exporting === 'xlsx' ? 'Downloading…' : 'Download Excel'}
+          </Button>
+          <Button type="button" variant="outline" onClick={() => void exportReport('pdf')} disabled={!report?.rows?.length || !!exporting}>
+            {exporting === 'pdf' ? 'Downloading…' : 'Download PDF'}
           </Button>
         </form>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -126,6 +93,9 @@ export function ItemMovementReport() {
         {!!report?.rows?.length && <>
           <p className="text-sm text-muted-foreground">
             Last Rec is the latest receipt quantity before the start date. Transfers are zero because inventory is tracked across one combined location.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Excel and PDF follow the workbook’s product order. Quantities are blank for products without a unique catalog match.
           </p>
           <div className="overflow-x-auto rounded-md border">
             <table aria-label="Item movement report by group" className="w-full min-w-[64rem] text-sm">

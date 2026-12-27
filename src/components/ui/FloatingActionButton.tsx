@@ -6,8 +6,6 @@ import {
   Tag, 
   BarChart3, 
   AlertTriangle,
-  Wallet,
-  Receipt,
   X,
   Package as BottleIcon
 } from 'lucide-react';
@@ -40,22 +38,6 @@ const actionItems = [
     icon: BarChart3,
     href: '/dashboard/stock-overview',
     color: 'bg-purple-500 hover:bg-purple-600',
-    iconColor: 'text-white'
-  },
-  {
-    id: 'other-income',
-    label: 'Other Income',
-    icon: Wallet,
-    href: '/dashboard/other-income',
-    color: 'bg-orange-500 hover:bg-orange-600',
-    iconColor: 'text-white'
-  },
-  {
-    id: 'other-expenses',
-    label: 'Other Expenses',
-    icon: Receipt,
-    href: '/dashboard/other-expenses',
-    color: 'bg-rose-500 hover:bg-rose-600',
     iconColor: 'text-white'
   },
   {

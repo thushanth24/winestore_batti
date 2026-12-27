@@ -5,12 +5,16 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { supabase } from '@/integrations/supabase/client';
-import { summarizeMonthlyStock, type StockItem } from '@/lib/monthlyStockSummary';
+import {
+  licenceClasses, monthlySheetNames, summarizeMonthlyStock, type MonthlyStockReport, type StockItem,
+} from '@/lib/monthlyStockSummary';
+import { downloadMonthlyStockWorkbook, monthLabel } from '@/lib/monthlyStockWorkbook';
 
 type MovementResult = { available_from: string | null; rows: StockItem[] | null };
-type Summary = ReturnType<typeof summarizeMonthlyStock> & { from: string; to: string; partial: boolean };
 const litres = new Intl.NumberFormat('en-LK', { maximumFractionDigits: 3 });
-const sheetNames = ['MALT', 'ARRACK', 'SUM', 'SUMMARY'] as const;
+const summaryGroups = [
+  ['Particulars', 1], ['Malt Liquors', 1], ['Wines', 2], ['Spirit', 6], ['Royal Sake', 1], ['Vodka', 1], ['Arrack', 1],
+] as const;
 
 async function loadMovements(from: string, to: string) {
   const { data, error } = await supabase.rpc('get_item_movement_report', { p_from: from, p_to: to });
@@ -21,7 +25,7 @@ async function loadMovements(from: string, to: string) {
 export function MonthlyStockSummary() {
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Colombo' }).format(new Date());
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [summary, setSummary] = useState<Summary | null>(null);
+  const [summary, setSummary] = useState<MonthlyStockReport | null>(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -63,26 +67,7 @@ export function MonthlyStockSummary() {
     setExporting(true);
     setError('');
     try {
-      const xlsx = await import('xlsx');
-      const workbook = xlsx.utils.book_new();
-      for (const name of sheetNames) {
-        const rows: (string | number)[][] = [
-          ['New Palace Liquor Shop'], ['Excise Station – Batticaloa'],
-          ['Monthly Stock Summary', month], ['Period', summary.from, 'To', summary.to],
-          ['Unit', 'Litres'],
-        ];
-        if (summary.partial) rows.push(['Partial month']);
-        if (summary.skipped.length) rows.push(['Incomplete totals', `${summary.skipped.length} items need a bottle size or category`]);
-        rows.push([], ...summary.sheets[name]);
-        if (name === 'SUMMARY' && summary.skipped.length) {
-          rows.push([], ['Items excluded', 'Item description', 'Catalogue category']);
-          rows.push(...summary.skipped.map(item => [item.item_ref, item.description, item.item_group]));
-        }
-        const sheet = xlsx.utils.aoa_to_sheet(rows);
-        sheet['!cols'] = [{ wch: 42 }, ...Array.from({ length: 12 }, () => ({ wch: 18 }))];
-        xlsx.utils.book_append_sheet(workbook, sheet, name);
-      }
-      xlsx.writeFile(workbook, `monthly-stock-summary-${month}.xlsx`);
+      await downloadMonthlyStockWorkbook(month, summary);
     } catch {
       setError('The Excel workbook could not be downloaded.');
     } finally {
@@ -117,26 +102,54 @@ export function MonthlyStockSummary() {
               {summary.skipped.map(item => <li key={item.item_ref}>{item.item_ref} · {item.description} · {item.item_group}</li>)}
             </ul>
           </details>}
-          <Tabs defaultValue="SUMMARY">
+          <Tabs defaultValue="MALT">
             <TabsList className="h-auto flex-wrap justify-start">
-              {sheetNames.map(name => <TabsTrigger key={name} value={name}>{name}</TabsTrigger>)}
+              {monthlySheetNames.map(name => <TabsTrigger key={name} value={name}>{name}</TabsTrigger>)}
             </TabsList>
-            {sheetNames.map(name => {
-              const [heading, ...rows] = summary.sheets[name];
-              return <TabsContent key={name} value={name} className="overflow-x-auto rounded-md border">
-                <table aria-label={`${name} monthly stock summary`} className="w-full text-sm">
-                  <thead className="bg-muted">
-                    <tr>{heading.map((label, index) => <th key={index} scope="col" className="p-2 text-left">{label}</th>)}</tr>
-                  </thead>
-                  <tbody>{rows.map((row, index) => <tr key={index} className="border-t">
-                    <th scope="row" className="p-2 text-left font-medium">{row[0]}</th>
-                    {row.slice(1).map((value, column) => (
-                      <td key={column} className={`whitespace-nowrap p-2 ${typeof value === 'number' ? 'text-right tabular-nums' : ''}`}>
-                        {typeof value === 'number' ? litres.format(value) : value}
-                      </td>
-                    ))}
-                  </tr>)}</tbody>
-                </table>
+            {monthlySheetNames.map(name => {
+              const [heading, second, ...remaining] = summary.sheets[name];
+              const rows = name === 'SUMMARY' ? remaining : [second, ...remaining];
+              return <TabsContent key={name} value={name} className="space-y-3 rounded-md border p-3">
+                <div className="text-center">
+                  <h3 className="font-semibold">
+                    {name === 'MALT' ? 'NEW PALACE LIQUOR SHOP' : 'ARRACK MONTHLY SUMMARY FOR RECEIVED AND SOLD'}
+                  </h3>
+                  <p className="text-sm">{name === 'MALT' ? 'BATTICALOA' : 'EXCISE STATION - BATTICALOA'}</p>
+                  <p className="text-sm">
+                    {name !== 'MALT' && 'New Palace Liquor Shop · '}{monthLabel(month)} {month.slice(0, 4)}
+                  </p>
+                </div>
+                <div className="overflow-x-auto">
+                  <table aria-label={`${name} monthly stock summary`} className="w-full text-sm">
+                    <thead className="bg-muted">
+                      {name === 'SUM' ? <>
+                        <tr>{summaryGroups.map(([label, span]) => (
+                          <th key={label} colSpan={span} rowSpan={span === 1 ? 2 : 1}
+                            scope={span === 1 ? 'col' : 'colgroup'} className="p-2 text-left">{label}</th>
+                        ))}</tr>
+                        <tr>{heading.slice(2, 10).map(label => <th key={label} scope="col" className="p-2 text-left">{label}</th>)}</tr>
+                      </> : name === 'SUMMARY' ? <>
+                        <tr>
+                          <th scope="col" rowSpan={2} className="p-2 text-left">{heading[0]}</th>
+                          {licenceClasses.map(([label]) => (
+                            <th key={label} scope="colgroup" colSpan={2} className="p-2 text-left">{label}</th>
+                          ))}
+                        </tr>
+                        <tr>{second.slice(1).map((label, index) => <th key={index} scope="col" className="p-2 text-left">{label}</th>)}</tr>
+                      </> : <tr>{heading.map((label, index) => (
+                        <th key={index} scope="col" className="p-2 text-left">{label}</th>
+                      ))}</tr>}
+                    </thead>
+                    <tbody>{rows.map((row, index) => <tr key={index} className="border-t">
+                      <th scope="row" className="p-2 text-left font-medium">{row[0]}</th>
+                      {row.slice(1).map((value, column) => (
+                        <td key={column} className={`whitespace-nowrap p-2 ${typeof value === 'number' ? 'text-right tabular-nums' : ''}`}>
+                          {typeof value === 'number' ? litres.format(value) : value}
+                        </td>
+                      ))}
+                    </tr>)}</tbody>
+                  </table>
+                </div>
               </TabsContent>;
             })}
           </Tabs>

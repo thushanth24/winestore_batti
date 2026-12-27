@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -9,16 +9,14 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/useAuth';
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { DashboardFormRows } from '@/components/layout/DashboardFormRows';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DashboardPagination } from '@/components/layout/DashboardPagination';
 import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { usePagination } from '@/hooks/usePagination';
+import { purchasingToday as colomboToday, readAllPurchasingRows as readAll } from '@/lib/purchasing';
 
 interface Supplier { id: string; name: string }
 interface Product { id: string; name: string; sku: string }
-interface OrderLine { product_id: string; quantity: number; received_quantity: number; unit_cost: number; products: Product | null }
-interface Order { id: string; order_number: number; order_date: string; suppliers: Supplier | null; supplier_purchase_order_lines: OrderLine[] }
 interface Payment { payment_date: string; method: string; amount: number; reference: string | null }
 interface Invoice {
   id: string;
@@ -30,32 +28,27 @@ interface Invoice {
   subtotal: number;
   vat_total: number;
   total_amount: number;
+  payment_terms: 'credit' | 'cash' | null;
+  remarks: string | null;
+  comments: string | null;
+  invoice_discount: number;
+  other_cost: number;
   suppliers: Supplier | null;
   supplier_purchase_orders: { order_number: number } | null;
-  supplier_invoice_lines: Array<{ product_id: string; products: Product | null; quantity: number; unit_cost: number; vat_amount: number }>;
+  supplier_invoice_lines: Array<{ product_id: string; products: Product | null; quantity: number; free_quantity: number;
+    unit_cost: number; discount_percent: number; net_amount: number | null; vat_amount: number }>;
   supplier_invoice_payments: Payment[];
 }
 
 const selectClass = 'flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm';
 const money = new Intl.NumberFormat('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const unitCost = new Intl.NumberFormat('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 const amt = (value: number) => `Rs ${money.format(value)}`;
-const colomboToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Colombo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const paidFor = (invoice: Invoice) => Math.round(invoice.supplier_invoice_payments.reduce((sum, payment) => sum + Number(payment.amount) * 100, 0)) / 100;
 const balanceFor = (invoice: Invoice) => Math.round((Number(invoice.total_amount) - paidFor(invoice)) * 100) / 100;
 const statusFor = (invoice: Invoice) => balanceFor(invoice) <= 0 ? 'Paid' : paidFor(invoice) > 0 ? 'Part paid' : 'Unpaid';
 const value = (form: FormData, key: string) => String(form.get(key) ?? '').trim();
 const message = (error: unknown) => (error as { message?: string })?.message || 'Please try again.';
-
-async function readAll<T>(fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
-  const rows: T[] = [];
-  for (let from = 0; ; from += 200) {
-    const { data, error } = await fetchPage(from, from + 199);
-    if (error) throw error;
-    const page = data ?? [];
-    rows.push(...page);
-    if (page.length < 200) return rows;
-  }
-}
 
 function monthEnd(month: string) {
   const [year, number] = month.split('-').map(Number);
@@ -72,31 +65,20 @@ export default function SupplierPurchasingPage() {
   const { toast } = useToast();
   const { profile } = useAuth();
   const canRecordPayment = profile?.role === 'admin' || profile?.role === 'super_admin';
-  const [tab, setTab] = useState('orders');
-  const [receiptStep, setReceiptStep] = useState('details');
-  const [receiptError, setReceiptError] = useState('');
-  const [supplierId, setSupplierId] = useState('');
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [orders, setOrders] = useState<Order[]>([]);
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(params.get('tab') === 'supplier' ? 'supplier' : 'register');
   const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [orderId, setOrderId] = useState('');
-  const [productQuery, setProductQuery] = useState('');
-  const [lines, setLines] = useState<Array<{ productId: string; quantity: string; cost: string }>>([]);
-  const [month, setMonth] = useState(() => colomboToday().slice(0, 7));
+  const [month, setMonth] = useState(() => {
+    const requested = params.get('month');
+    return requested && /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) ? requested : colomboToday().slice(0, 7);
+  });
   const [reload, setReload] = useState(0);
-  const [loading, setLoading] = useState(true);
   const [reportLoading, setReportLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
   const [reportError, setReportError] = useState('');
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
   const attempts = useRef<Record<string, { fingerprint: string; id: string }>>({});
-  const selectedOrder = orders.find(order => order.id === orderId);
-  const outstandingLines = selectedOrder?.supplier_purchase_order_lines.filter(line => line.quantity > line.received_quantity) ?? [];
   const { pageSize } = useDashboardPageSize(12, 475, 70, 125);
-  const { pageSize: formPageSize } = useDashboardPageSize(5, 480, 95, 230);
-  const ordersPage = usePagination({ data: orders, itemsPerPage: pageSize });
   const invoicesPage = usePagination({ data: invoices, itemsPerPage: pageSize });
 
   const monthlyAmounts = invoices.reduce((sum, invoice) => ({
@@ -105,34 +87,15 @@ export default function SupplierPurchasingPage() {
   }), { subtotal: 0, vat: 0, total: 0, paid: 0, balance: 0 });
 
   useEffect(() => {
-    let mounted = true;
-    setLoading(true);
-    setLoadError('');
-    void Promise.all([
-      readAll<Supplier>((from, to) => supabase.from('suppliers').select('id,name').order('name').order('id').range(from, to)),
-      readAll<Product>((from, to) => supabase.from('products').select('id,name,sku').order('id').range(from, to)),
-      readAll<Order>((from, to) => supabase.from('supplier_purchase_orders')
-        .select('id,order_number,order_date,suppliers(id,name),supplier_purchase_order_lines(product_id,quantity,received_quantity,unit_cost,products(id,name,sku))')
-        .order('order_number', { ascending: false }).range(from, to).overrideTypes<Order[], { merge: false }>()),
-    ]).then(([nextSuppliers, nextProducts, nextOrders]) => {
-      if (!mounted) return;
-      setSuppliers(nextSuppliers);
-      setProducts(nextProducts);
-      setOrders(nextOrders);
-    }).catch(error => { if (mounted) setLoadError(message(error)); })
-      .finally(() => { if (mounted) setLoading(false); });
-    return () => { mounted = false; };
-  }, [reload]);
-
-  useEffect(() => {
     if (!month) return;
     let mounted = true;
     setReportLoading(true);
     setReportError('');
     void readAll<Invoice>((from, to) => supabase.from('supplier_invoices')
-      .select('id,book_number,invoice_number,invoice_date,received_date,due_date,subtotal,vat_total,total_amount,suppliers(id,name),supplier_purchase_orders(order_number),supplier_invoice_lines(product_id,quantity,unit_cost,vat_amount,products(id,name,sku)),supplier_invoice_payments(payment_date,method,amount,reference)')
+      .select('id,book_number,invoice_number,invoice_date,received_date,due_date,subtotal,vat_total,total_amount,payment_terms,remarks,comments,invoice_discount,other_cost,suppliers(id,name),supplier_purchase_orders(order_number),supplier_invoice_lines(product_id,quantity,free_quantity,unit_cost,discount_percent,net_amount,vat_amount,products(id,name,sku)),supplier_invoice_payments(payment_date,method,amount,reference)')
       .gte('invoice_date', `${month}-01`).lt('invoice_date', monthEnd(month))
-      .order('invoice_date').order('id').range(from, to).overrideTypes<Invoice[], { merge: false }>())
+      .order('invoice_date').order('id').order('line_position', { referencedTable: 'supplier_invoice_lines', nullsFirst: false })
+      .range(from, to).overrideTypes<Invoice[], { merge: false }>())
       .then(rows => { if (mounted) setInvoices(rows); })
       .catch(error => { if (mounted) setReportError(message(error)); })
       .finally(() => { if (mounted) setReportLoading(false); });
@@ -166,70 +129,11 @@ export default function SupplierPurchasingPage() {
     const element = event.currentTarget;
     const data = new FormData(element);
     void run('Supplier added', async () => {
-      const { data: supplier, error } = await supabase.from('suppliers').insert({
+      const { error } = await supabase.from('suppliers').insert({
         name: value(data, 'name'), phone: value(data, 'phone') || null, email: value(data, 'email') || null,
-      }).select('id').single();
+      });
       if (error) throw error;
       element.reset();
-      setSupplierId(supplier.id);
-    });
-  };
-
-  const createOrder = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const payload = { p_supplier_id: supplierId, p_order_date: value(data, 'date'),
-      p_items: lines.map(line => ({ product_id: line.productId, quantity: Number(line.quantity), unit_cost: Number(line.cost) })) };
-    void run('Purchase order created', async () => {
-      const id = idFor('order', payload);
-      const { error } = await supabase.rpc('create_supplier_purchase_order', { p_id: id, ...payload });
-      if (error) throw error;
-      delete attempts.current.order;
-      setLines([]);
-      setOrderId(id);
-      setReceiptError('');
-      setReceiptStep('details');
-      setTab('receive');
-    });
-  };
-
-  const revealInvalidReceiptField = (event: FormEvent, step: string) => {
-    const input = event.target;
-    if (receiptStep === step || !(input instanceof HTMLInputElement)) return;
-    event.preventDefault();
-    if (input.form?.querySelector(':invalid') !== input) return;
-    setReceiptStep(step);
-    requestAnimationFrame(() => {
-      if (input.getClientRects().length) input.reportValidity();
-    });
-  };
-
-  const receiveOrder = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const payload = {
-      p_order_id: orderId, p_book_number: value(data, 'book'), p_invoice_number: value(data, 'invoice'),
-      p_invoice_date: value(data, 'invoiceDate'), p_received_date: value(data, 'receivedDate'), p_due_date: value(data, 'due') || null,
-      p_items: outstandingLines.map(line => ({ product_id: line.product_id, quantity: Number(value(data, `qty-${line.product_id}`)),
-        unit_cost: Number(value(data, `cost-${line.product_id}`)), vat_amount: Number(value(data, `vat-${line.product_id}`)) })).filter(line => line.quantity > 0),
-    };
-    if (payload.p_items.length === 0) {
-      setReceiptStep('items');
-      setReceiptError('Enter a received quantity greater than zero for at least one product.');
-      return;
-    }
-
-    setReceiptError('');
-    void run('Invoice saved and stock received', async () => {
-      const { error } = await supabase.rpc('receive_supplier_invoice', { p_id: idFor('receive', payload), ...payload });
-      if (error) {
-        setReceiptError(message(error));
-        throw error;
-      }
-      delete attempts.current.receive;
-      setMonth(payload.p_invoice_date.slice(0, 7));
-      setOrderId('');
-      setTab('register');
     });
   };
 
@@ -264,17 +168,13 @@ export default function SupplierPurchasingPage() {
 
   return <div className="space-y-3 px-2 sm:px-6 lg:px-8">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-semibold">Supplier Purchasing</h1>
-      <Button asChild variant="outline"><Link to="/dashboard/purchases">Quick Stock Receipt</Link></Button>
+      <h1 className="text-2xl font-semibold">Supplier Invoices</h1>
+      <Button asChild variant="outline"><Link to="/dashboard/purchases">Add Purchase</Link></Button>
     </div>
-    {loadError && <p role="alert" className="text-destructive">Purchasing records could not be loaded. {loadError} <Button variant="link" onClick={() => setReload(number => number + 1)}>Retry</Button></p>}
     <Tabs value={tab} onValueChange={setTab}>
       <TabsList className="h-auto flex-wrap justify-start">
-        <TabsTrigger value="orders">New order</TabsTrigger>
-        <TabsTrigger value="history">Order history</TabsTrigger>
-        <TabsTrigger value="supplier">Add supplier</TabsTrigger>
-        <TabsTrigger value="receive">Receive &amp; invoice</TabsTrigger>
         <TabsTrigger value="register">Invoice register</TabsTrigger>
+        <TabsTrigger value="supplier">Add supplier</TabsTrigger>
       </TabsList>
 
       <TabsContent value="supplier">
@@ -287,100 +187,6 @@ export default function SupplierPurchasingPage() {
           </form>
         </CardContent></Card>
       </TabsContent>
-      <TabsContent value="orders" forceMount className="data-[state=inactive]:hidden">
-        <h2 className="mb-4 font-display text-2xl font-semibold">New Purchase Order</h2>
-        <form className="space-y-4" onSubmit={createOrder}>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4">
-            <Label className="grid min-w-0 gap-1.5">Supplier<select className={`${selectClass} h-11`} value={supplierId} onChange={event => setSupplierId(event.target.value)} required>
-              <option value="">Select supplier</option>{suppliers.map(supplier => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
-            </select></Label>
-            <Label className="grid min-w-0 gap-1.5">Order date<Input name="date" type="date" defaultValue={colomboToday()} required /></Label>
-          </div>
-          <Label className="grid min-w-0 gap-1.5">Find a product<Input value={productQuery} onChange={event => setProductQuery(event.target.value)} placeholder="Search by name or SKU" /></Label>
-          {productQuery.trim() && <div className="flex flex-wrap gap-2">
-            {products.filter(product => `${product.name} ${product.sku}`.toLowerCase().includes(productQuery.trim().toLowerCase()) && !lines.some(line => line.productId === product.id))
-              .slice(0, 8).map(product => <Button key={product.id} type="button" variant="outline" onClick={() => { setLines(previous => [...previous, { productId: product.id, quantity: '1', cost: '' }]); setProductQuery(''); }}>{product.name} · {product.sku}</Button>)}
-          </div>}
-          <DashboardFormRows rows={lines} pageSize={formPageSize} rowKey={line => line.productId}>
-            {line => <div key={line.productId} className="grid grid-cols-2 items-end gap-2 rounded-lg border p-3 sm:grid-cols-[2fr_1fr_1fr_auto]">
-            <p>{products.find(product => product.id === line.productId)?.name}</p>
-            <Label className="grid min-w-0 gap-1.5">Quantity<Input type="number" required min="1" step="1" value={line.quantity} onChange={event => setLines(previous => previous.map(row => row.productId === line.productId ? { ...row, quantity: event.target.value } : row))} /></Label>
-            <Label className="grid min-w-0 gap-1.5">Unit cost before VAT<Input type="number" required min="0" step="0.01" value={line.cost} onChange={event => setLines(previous => previous.map(row => row.productId === line.productId ? { ...row, cost: event.target.value } : row))} /></Label>
-            <Button type="button" variant="outline" onClick={() => setLines(previous => previous.filter(row => row.productId !== line.productId))}>Remove</Button>
-          </div>}
-          </DashboardFormRows>
-          <Button type="submit" disabled={busy || loading || !lines.length}>Create Purchase Order</Button>
-        </form>
-      </TabsContent>
-      <TabsContent value="history">
-        <Card><CardHeader><CardTitle>Order History</CardTitle></CardHeader><CardContent className="space-y-2">
-          {loading && <p role="status">Loading purchase orders…</p>}
-          {!loading && !orders.length && <p className="text-muted-foreground">No purchase orders yet.</p>}
-          {ordersPage.currentData.map(order => {
-            const canReceive = order.supplier_purchase_order_lines.some(line => line.received_quantity < line.quantity);
-            const partiallyReceived = canReceive && order.supplier_purchase_order_lines.some(line => line.received_quantity > 0);
-            const status = partiallyReceived ? 'Part received' : canReceive ? 'Open' : 'Received';
-            return <Dialog key={order.id}>
-              <DialogTrigger asChild>
-                <Button type="button" variant="outline" className="min-h-10 h-auto w-full justify-start whitespace-normal py-2 text-left">
-                  PO {order.order_number} · {order.suppliers?.name} · {order.order_date} · {status}
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="max-h-[90dvh] max-w-2xl overflow-auto">
-                <DialogHeader><DialogTitle>PO {order.order_number} · {order.suppliers?.name}</DialogTitle><DialogDescription>{order.order_date} · {status}</DialogDescription></DialogHeader>
-              <ul className="my-3 divide-y">{order.supplier_purchase_order_lines.map(line => <li key={line.product_id} className="py-2">
-                {line.products?.name ?? 'Product'} · {line.received_quantity} of {line.quantity} received · Unit cost {amt(Number(line.unit_cost))}
-              </li>)}</ul>
-              {canReceive && <DialogClose asChild><Button type="button" variant="outline" onClick={() => { setOrderId(order.id); setReceiptError(''); setReceiptStep('details'); setTab('receive'); }}>Receive Stock</Button></DialogClose>}
-              </DialogContent>
-            </Dialog>;
-          })}
-          <DashboardPagination page={ordersPage} />
-        </CardContent></Card>
-      </TabsContent>
-
-      <TabsContent value="receive" forceMount className="data-[state=inactive]:hidden">
-        <Card><CardHeader className="p-3"><CardTitle>Receive Against a Purchase Order</CardTitle></CardHeader><CardContent className="space-y-3 p-3 pt-0">
-          <Label>Purchase order<select className={selectClass} value={orderId} onChange={event => { setOrderId(event.target.value); setReceiptError(''); setReceiptStep('details'); }}>
-            <option value="">Select an open order</option>
-            {orders.filter(order => order.supplier_purchase_order_lines.some(line => line.quantity > line.received_quantity)).map(order =>
-              <option key={order.id} value={order.id}>PO {order.order_number} · {order.suppliers?.name} · {order.order_date}</option>)}
-          </select></Label>
-          {selectedOrder && outstandingLines.length > 0 && <form key={selectedOrder.id} onSubmit={receiveOrder} onChange={() => setReceiptError('')} className="space-y-3">
-            <Tabs value={receiptStep} onValueChange={setReceiptStep}>
-              <TabsList>
-                <TabsTrigger value="details">Invoice details</TabsTrigger>
-                <TabsTrigger value="items">Received products</TabsTrigger>
-              </TabsList>
-              <TabsContent value="details" forceMount className="data-[state=inactive]:hidden" onInvalidCapture={event => revealInvalidReceiptField(event, 'details')}>
-            <div className="grid grid-cols-2 gap-2 xl:grid-cols-3">
-              <Label>Book number<Input name="book" required /></Label>
-              <Label>Invoice number<Input name="invoice" required /></Label>
-              <Label>Invoice date<Input name="invoiceDate" type="date" defaultValue={colomboToday()} required /></Label>
-              <Label>Received date<Input name="receivedDate" type="date" min={selectedOrder.order_date} max={colomboToday()} defaultValue={colomboToday()} required /></Label>
-              <Label>Payment due date<Input name="due" type="date" /></Label>
-            </div>
-              </TabsContent>
-              <TabsContent value="items" forceMount className="data-[state=inactive]:hidden" onInvalidCapture={event => revealInvalidReceiptField(event, 'items')}>
-            <DashboardFormRows rows={outstandingLines} pageSize={formPageSize} rowKey={line => line.product_id}>
-              {line => <div key={line.product_id} className="grid grid-cols-2 items-end gap-2 rounded-md border p-2 sm:grid-cols-[2fr_1fr_1fr_1fr]">
-              <p>{line.products?.name}<span className="block text-sm text-muted-foreground">{line.quantity - line.received_quantity} left to receive</span></p>
-              <Label>Received quantity<Input name={`qty-${line.product_id}`} type="number" step="1" min="0" max={line.quantity - line.received_quantity} defaultValue="0" required /></Label>
-              <Label>Invoice unit cost before VAT<Input name={`cost-${line.product_id}`} type="number" min="0" step="0.01" defaultValue={Number(line.unit_cost)} required /></Label>
-              <Label>VAT for this line<Input name={`vat-${line.product_id}`} type="number" min="0" step="0.01" defaultValue="0" required /></Label>
-            </div>}
-            </DashboardFormRows>
-              </TabsContent>
-            </Tabs>
-            {receiptError && <p role="alert" className="text-sm text-destructive">{receiptError}</p>}
-            {receiptStep === 'details'
-              ? <Button type="button" variant="outline" onClick={() => setReceiptStep('items')}>Enter received products</Button>
-              : <Button type="submit" disabled={busy || loading}>Receive Stock &amp; Save Invoice</Button>}
-          </form>}
-          {!loading && !orders.some(order => order.supplier_purchase_order_lines.some(line => line.quantity > line.received_quantity)) && <p className="text-muted-foreground">No open purchase orders.</p>}
-        </CardContent></Card>
-      </TabsContent>
-
       <TabsContent value="register">
         <Card><CardHeader><CardTitle>Monthly Invoice Register</CardTitle></CardHeader><CardContent className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -472,18 +278,32 @@ export default function SupplierPurchasingPage() {
                       <section className="space-y-2" aria-label="Invoice details">
                         <h3 className="font-semibold text-slate-900">Invoice details</h3>
                         <p className="text-sm text-slate-600">
-                          Book {invoice.book_number} · PO {invoice.supplier_purchase_orders?.order_number ?? '—'} · Received {invoice.received_date}
+                          {invoice.supplier_purchase_orders ? `Book ${invoice.book_number} · PO ${invoice.supplier_purchase_orders.order_number}` : `GRN ${invoice.book_number}`}
+                          {' · Received '}{invoice.received_date}
+                          {invoice.payment_terms && ` · ${invoice.payment_terms === 'credit' ? 'Credit' : 'Cash'} terms`}
                           {invoice.due_date && ` · Due ${invoice.due_date}`}
                         </p>
+                        {invoice.remarks && <p className="text-sm">Remarks · {invoice.remarks}</p>}
+                        {invoice.comments && <p className="whitespace-pre-wrap text-sm">Comments · {invoice.comments}</p>}
                         <ul className="divide-y rounded-xl border border-slate-200 px-3 text-sm">
                           {invoice.supplier_invoice_lines.map((line) => (
                             <li className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2" key={line.product_id}>
                               <span className="font-medium">{line.products?.name ?? 'Product'}</span>
-                              <span className="text-slate-600">{line.quantity} × {amt(Number(line.unit_cost))} · VAT {amt(Number(line.vat_amount))}</span>
+                              <span className="text-slate-600">
+                                {line.quantity} × Rs {unitCost.format(Number(line.unit_cost))}
+                                {line.free_quantity > 0 && ` · ${line.free_quantity} free`}
+                                {line.discount_percent > 0 && ` · ${line.discount_percent}% discount`}
+                                {line.net_amount !== null && ` · Net ${amt(Number(line.net_amount))}`}
+                                {' · VAT '}{amt(Number(line.vat_amount))}
+                              </span>
                             </li>
                           ))}
                         </ul>
-                        <p className="text-sm text-slate-600">Pre-VAT {amt(Number(invoice.subtotal))} · VAT {amt(Number(invoice.vat_total))}</p>
+                        <p className="text-sm text-slate-600">
+                          {invoice.invoice_discount > 0 && `Invoice discount ${amt(Number(invoice.invoice_discount))} · `}
+                          {invoice.other_cost > 0 && `Other costs ${amt(Number(invoice.other_cost))} · `}
+                          Pre-VAT {amt(Number(invoice.subtotal))} · VAT {amt(Number(invoice.vat_total))}
+                        </p>
                       </section>
 
                       {invoice.supplier_invoice_payments.length > 0 && (

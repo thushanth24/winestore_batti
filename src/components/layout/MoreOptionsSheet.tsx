@@ -88,13 +88,13 @@ export function MoreOptionsSheet({ isOpen, onClose }: MoreOptionsSheetProps) {
       { icon: Wallet, label: 'Cashier Sessions', href: '/dashboard/cashier-sessions' },
       { icon: Receipt, label: 'Corrections', href: '/dashboard/transaction-corrections' },
       { icon: CalendarClock, label: 'Staff Attendance', href: '/dashboard/staff-attendance' },
-      { icon: Wallet, label: 'Other Income', href: '/dashboard/other-income' },
-      { icon: Receipt, label: 'Other Expenses', href: '/dashboard/other-expenses' },
+      { icon: Wallet, label: 'Safe Money', href: '/dashboard/safe-money' },
     ];
     let items = [...staffItems];
 
     if (profile?.role === 'admin' || profile?.role === 'super_admin') {
       items = [...items, ...adminItems,
+        ...(profile.role === 'admin' ? [{ icon: Wallet, label: 'Safe Money', href: '/dashboard/safe-money' }] : []),
         { icon: Users, label: 'User Management', href: '/dashboard/users' },
         { icon: Shield, label: 'Audit Logs', href: '/dashboard/audit-logs' }];
     }

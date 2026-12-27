@@ -29,8 +29,7 @@ const SalesEntryPage = lazy(() => import("@/pages/staff/SalesEntryPage"));
 const ReportsPage = lazy(() => import("@/pages/admin/ReportsPage"));
 const StockOverviewPage = lazy(() => import("@/pages/admin/StockOverviewPage"));
 const DamageReportsPage = lazy(() => import("@/pages/admin/DamageReportsPage"));
-const OtherIncomePage = lazy(() => import("@/pages/admin/OtherIncomePage"));
-const OtherExpensePage = lazy(() => import("@/pages/admin/OtherExpensePage"));
+const SafeMoneyPage = lazy(() => import("@/pages/management/SafeMoneyPage"));
 const CategoriesPage = lazy(() => import("@/pages/admin/CategoriesPage"));
 const UserManagementPage = lazy(() => import("@/pages/admin/UserManagementPage"));
 const SettingsPage = lazy(() => import("@/pages/admin/SettingsPage"));
@@ -131,12 +130,16 @@ const router = createBrowserRouter([
     element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper><DamageReportsPage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
+    path: "/dashboard/safe-money",
+    element: <ProtectedRoute allowedRoles={['manager', 'admin']}><DashboardLayoutWrapper><SafeMoneyPage /></DashboardLayoutWrapper></ProtectedRoute>,
+  },
+  {
     path: "/dashboard/other-income",
-    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><OtherIncomePage /></DashboardLayoutWrapper></ProtectedRoute>,
+    element: <Navigate to="/dashboard/safe-money?tab=deposit" replace />,
   },
   {
     path: "/dashboard/other-expenses",
-    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><OtherExpensePage /></DashboardLayoutWrapper></ProtectedRoute>,
+    element: <Navigate to="/dashboard/safe-money?tab=withdrawal" replace />,
   },
   {
     path: "/dashboard/categories",

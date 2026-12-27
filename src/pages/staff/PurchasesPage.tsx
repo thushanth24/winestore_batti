@@ -1,17 +1,19 @@
 import { DashboardPagination } from '@/components/layout/DashboardPagination';
 import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { usePagination } from '@/hooks/usePagination';
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useRef } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { PurchaseGrn } from '@/components/manager/PurchaseGrn';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Loader2, Package, Plus, ShoppingCart, Trash2, Edit2 } from 'lucide-react';
+import { Loader2, Package, ShoppingCart, Edit2 } from 'lucide-react';
 
 interface Product {
   id: string;
@@ -47,6 +49,27 @@ interface PurchaseEntry {
 }
 
 export default function PurchasesPage() {
+  const [params] = useSearchParams();
+  const [mode, setMode] = useState(params.get('mode') === 'quick' ? 'quick' : 'grn');
+  const [openedQuick, setOpenedQuick] = useState(mode === 'quick');
+
+  return <section className="mx-auto w-full max-w-[96rem] space-y-4">
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-2xl font-semibold">Add Purchase</h1>
+      <Button asChild variant="outline"><Link to="/dashboard/supplier-purchasing">Supplier Invoices</Link></Button>
+    </header>
+    <Tabs value={mode} onValueChange={value => { setMode(value); if (value === 'quick') setOpenedQuick(true); }}>
+      <TabsList>
+        <TabsTrigger value="grn">Purchase GRN</TabsTrigger>
+        <TabsTrigger value="quick">Quick stock receipt</TabsTrigger>
+      </TabsList>
+      <TabsContent value="grn" forceMount className="data-[state=inactive]:hidden"><PurchaseGrn /></TabsContent>
+      {openedQuick && <TabsContent value="quick" forceMount className="data-[state=inactive]:hidden"><QuickStockReceipt /></TabsContent>}
+    </Tabs>
+  </section>;
+}
+
+function QuickStockReceipt() {
   const { pageSize } = useDashboardPageSize(12, 480, 84, 175);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -431,13 +454,6 @@ export default function PurchasesPage() {
 
   return (
     <div className="w-full space-y-3">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-3 p-3 md:p-4 bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg text-white shadow-sm">
-        <div className="w-full sm:w-auto">
-          <h1 className="text-lg sm:text-xl md:text-2xl font-semibold tracking-tight break-words">Purchase Management</h1>
-        </div>
-        <Button asChild variant="secondary"><Link to="/dashboard/supplier-purchasing">Supplier Orders & Invoices</Link></Button>
-      </div>
-
       <Card className="border shadow-sm overflow-hidden">
 
         <CardContent className="p-3">
