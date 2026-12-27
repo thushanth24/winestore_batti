@@ -610,7 +610,7 @@ export interface DayClosingData {
   /** Optional display label for a multi-day report; single-day reports use date. */
   dateLabel?: string;
   managerName?: string;
-  paymentTotals: { cash: number; seylan: number; dfcc: number; credit: number };
+  paymentTotals: { cash: number; seylan: number; dfcc: number; credit: number; bank_transfer: number };
   products: DayClosingProduct[];
   /** Confirmed returns for the day. Quantities and revenue are positive magnitudes. */
   returns: DayClosingProduct[];
@@ -671,7 +671,8 @@ export const generateDayClosingPDF = (data: DayClosingData): jsPDF => {
     - data.expenseTotal;
   const collectedSeylan = data.paymentTotals.seylan;
   const collectedDfcc = data.paymentTotals.dfcc;
-  const moneyReceived = collectedCash + collectedSeylan + collectedDfcc;
+  const collectedBankTransfer = data.paymentTotals.bank_transfer;
+  const moneyReceived = collectedCash + collectedSeylan + collectedDfcc + collectedBankTransfer;
 
   const dateLabel = data.dateLabel || (data.date
     ? new Date(data.date).toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
@@ -717,7 +718,7 @@ export const generateDayClosingPDF = (data: DayClosingData): jsPDF => {
   };
 
   // --- Panel A: money collected by method -----------------------------------
-  const panelAHeight = 47;
+  const panelAHeight = 55;
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.3);
   doc.roundedRect(margin, y, contentWidth, panelAHeight, 2, 2, 'S');
@@ -725,11 +726,12 @@ export const generateDayClosingPDF = (data: DayClosingData): jsPDF => {
   kv('Cash sales', data.paymentTotals.cash, 0, y + 15);
   kv('Seylan sales', collectedSeylan, 1, y + 15);
   kv('DFCC sales', collectedDfcc, 0, y + 23);
-  kv('Credit collected', data.creditCollectedTotal, 1, y + 23);
-  kv('Other income', data.otherIncomeTotal, 0, y + 31);
-  kv('Expenses deducted', data.expenseTotal, 1, y + 31);
+  kv('Bank transfer', collectedBankTransfer, 1, y + 23);
+  kv('Credit collected', data.creditCollectedTotal, 0, y + 31);
+  kv('Other income', data.otherIncomeTotal, 1, y + 31);
+  kv('Expenses deducted', data.expenseTotal, 0, y + 39);
   // Highlighted total-received bar.
-  const barTop = y + 35;
+  const barTop = y + 43;
   doc.setFillColor(30, 41, 59);
   doc.roundedRect(margin + 3, barTop, contentWidth - 6, 9, 1.5, 1.5, 'F');
   doc.setTextColor(255, 255, 255);

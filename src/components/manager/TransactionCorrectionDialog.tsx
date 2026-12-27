@@ -18,7 +18,7 @@ export type CorrectionDrawer = {
   terminal: { label: string | null } | null;
 };
 
-const methods = { cash: 'Cash', seylan: 'Seylan card', dfcc: 'DFCC card', credit: 'Credit' };
+const methods = { cash: 'Cash', seylan: 'Seylan card', dfcc: 'DFCC card', bank_transfer: 'Bank transfer', credit: 'Credit' };
 type Method = keyof typeof methods;
 type LineType = 'sale' | 'return';
 type Product = { id: string; name: string; price: number; sku: string; pos_bottle_unit_price: number };
@@ -145,6 +145,7 @@ export function TransactionCorrectionDialog({ transaction, drawers, onClose, onS
     && validMoney(Number(discount)) && Number(discount) >= 0
     && (Number(discount) === 0 || asMoney(Number(discount)) < draftSale - draftReturn - draftBottle)
     && allocated === draftTotal && newPayments.every(payment => validMoney(payment.amount) && Math.sign(payment.amount) === Math.sign(draftTotal))
+    && (!Number(payments.bank_transfer) || (draftTotal > 0 && !Number(payments.credit)))
     && (draftTotal >= 0 || (newPayments.length === 1 && newPayments[0].method !== 'credit'))
     && (!Number(payments.credit) || !!customer)
     && (!(Number(payments.cash) > 0 && tender !== '') || (validMoney(Number(tender)) && Number(tender) >= Number(payments.cash)));

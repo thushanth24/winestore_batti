@@ -217,7 +217,7 @@ export async function fetchDayClosingReportData(
     }
   });
   const damages = Array.from(damagesByProduct.values());
-  const paymentTotals: DayClosingData['paymentTotals'] = { cash: 0, seylan: 0, dfcc: 0, credit: 0 };
+  const paymentTotals: DayClosingData['paymentTotals'] = { cash: 0, seylan: 0, dfcc: 0, credit: 0, bank_transfer: 0 };
   payments.forEach((payment) => {
     if (payment.method in paymentTotals) {
       paymentTotals[payment.method as PaymentMethod] += Number(payment.amount);

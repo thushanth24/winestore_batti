@@ -52,18 +52,6 @@ interface BottleStockSummary {
   totalValue: number;
 }
 
-// Keep in sync with public.bottle_prices (see 20260726000000_replace_bottle_price_list.sql),
-// which is what the POS bottle picker reads.
-const BOTTLE_TYPES: BottleType[] = [
-  { id: 'lion', name: 'Lion', unit: 'Bottle', price: 100 },
-  { id: 'va_royal', name: 'VA Royal', unit: 'Bottle', price: 60 },
-  { id: 'dcsl_750', name: 'DCSL 750', unit: 'Bottle', price: 60 },
-  { id: 'heineken', name: 'Heineken', unit: 'Bottle', price: 100 },
-  { id: 'gal', name: 'Gal', unit: 'Bottle', price: 20 },
-  { id: 'dcsl_500', name: 'DCSL 500', unit: 'Bottle', price: 30 },
-  { id: 'gl_180', name: 'GL 180', unit: 'Bottle', price: 8 },
-];
-
 export default function BottlesPage() {
   const { profile } = useAuth();
   const { toast } = useToast();
@@ -99,6 +87,8 @@ export default function BottlesPage() {
   const fetchBottles = async () => {
     try {
       setLoading(true);
+      const { data: bottlePrices, error: priceError } = await supabase.rpc('pos_get_bottle_prices');
+      if (priceError) throw priceError;
       
       // public.bottles is the canonical bottle stock ledger. POS approvals
       // write add rows here, and admin removals/write-offs write clear rows.
@@ -129,14 +119,14 @@ export default function BottlesPage() {
       ledgerRows.forEach(bottle => {
         // Physical stock is one balance per bottle type/unit. Historical price
         // changes must not split the same bottle into multiple stock rows.
-        const listedBottle = BOTTLE_TYPES.find(item =>
-          item.name.toLowerCase() === bottle.type.toLowerCase() &&
+        const listedBottle = (bottlePrices ?? []).find(item =>
+          item.type.toLowerCase() === bottle.type.toLowerCase() &&
           item.unit.toLowerCase() === bottle.unit.toLowerCase()
         );
         if (!listedBottle) return;
 
         const key = `${bottle.type}_${bottle.unit}`.toLowerCase();
-        const displayPrice = listedBottle.price;
+        const displayPrice = Number(listedBottle.price);
         
         if (!summaryMap.has(key)) {
           summaryMap.set(key, {

@@ -47,7 +47,7 @@ type Report = {
   credit_collections: number;
   safe_cash: number | null;
   next_day_pay_in: number | null;
-  counters: { counter: string; cash: number; card: number }[];
+  counters: { counter: string; cash: number; card: number; bank_transfer?: number }[];
   drawers: Drawer[];
   drawer_pay_ins?: Record<string, { coins: number; notes: number; total: number }> | null;
   cash_distribution?: CashDistribution | null;
@@ -63,7 +63,7 @@ const time = (value: string) => new Intl.DateTimeFormat('en-LK', {
 }).format(new Date(value));
 const cash = (value: number | null | undefined) => value == null
   ? 'Unrecorded' : 'Rs ' + value.toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const paymentLabels: Record<string, string> = { cash: 'Cash', seylan: 'Seylan card', dfcc: 'DFCC card', credit: 'Credit sales (net)' };
+const paymentLabels: Record<string, string> = { cash: 'Cash', seylan: 'Seylan card', dfcc: 'DFCC card', bank_transfer: 'Bank transfer', credit: 'Credit sales (net)' };
 
 function withDisplayNames(report: Report): Report {
   return {
@@ -207,7 +207,10 @@ export default function DayClosingPage() {
         for (const [label, value] of Object.entries(report.expenses)) line(label + ': ' + cash(value));
       }
       line('Counter payments', true);
-      for (const counter of report.counters) line(counter.counter + ' | Cash ' + cash(counter.cash) + ' | Card ' + cash(counter.card));
+      for (const counter of report.counters) {
+        line(counter.counter + ' | Cash ' + cash(counter.cash) + ' | Card ' + cash(counter.card)
+          + (counter.bank_transfer ? ' | Bank transfer ' + cash(counter.bank_transfer) : ''));
+      }
       if (!report.counters.length) line('No counter payments recorded.');
       line('Drawer reconciliation', true);
       for (const row of report.drawers) {
@@ -322,7 +325,9 @@ export default function DayClosingPage() {
               {visible.counters.length ? <ul className="divide-y">
                 {visible.counters.map((counter, index) => <li key={index} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
                   <span className="font-medium">{counter.counter}</span>
-                  <span>Cash {cash(counter.cash)} · Card {cash(counter.card)}</span>
+                  <span>Cash {cash(counter.cash)} · Card {cash(counter.card)}
+                    {Boolean(counter.bank_transfer) && <> · Bank transfer {cash(counter.bank_transfer)}</>}
+                  </span>
                 </li>)}
               </ul> : <p className="text-sm text-muted-foreground">No counter payments.</p>}
             </CardContent>

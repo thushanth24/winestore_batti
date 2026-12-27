@@ -33,6 +33,7 @@ async function loadCreditCustomers(signal: AbortSignal) {
 }
 
 export interface RegisterDrawerPanel {
+  action: 'cash_in' | 'cash_out' | 'credit_payment';
   content: React.ReactNode;
   field: RegisterNumberField | null;
   label: string;
@@ -150,6 +151,10 @@ export function CashierSessionGate({ children }: {
     setError(null);
     setAmount('');
     setReason('');
+    if (nextAction === 'credit_payment') {
+      setCustomerId('');
+      setCollectionMethod('cash');
+    }
     if (nextAction !== 'close') return;
 
     setCounts({});
@@ -208,8 +213,9 @@ export function CashierSessionGate({ children }: {
     </div>
   );
 
-  const panel: RegisterDrawerPanel | null = drawerPanelOpen && !closeOpen ? {
-    label: action === 'credit_payment' ? 'Customer credit payment' : 'Cash drawer',
+  const panel: RegisterDrawerPanel | null = drawerPanelOpen && action !== 'close' ? {
+    action,
+    label: action === 'credit_payment' ? 'Customer credit payment' : action === 'cash_in' ? 'Cash in' : 'Cash out',
     field: { label: action === 'credit_payment' ? 'Payment amount' : 'Drawer amount', value: amount, onChange: setAmount },
     confirmLabel: action === 'credit_payment' ? 'Record payment' : 'Record movement',
     canSubmit,
@@ -218,24 +224,7 @@ export function CashierSessionGate({ children }: {
     close: () => { if (!busy) setDrawerPanelOpen(false); },
     content: (
       <>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Drawer activity">
-          {(['cash_in', 'cash_out', 'credit_payment'] as const).map(value => (
-            <Button key={value} type="button" variant={action === value ? 'default' : 'outline'} aria-pressed={action === value}
-              disabled={busy} onClick={() => { if (action !== value) selectAction(value); }}>
-              {value === 'cash_in' ? 'Cash in' : value === 'cash_out' ? 'Cash out' : 'Credit payment'}
-            </Button>
-          ))}
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="cash-drawer-amount">Amount</Label>
-            <Input id="cash-drawer-amount" inputMode="decimal" value={amount} disabled={busy}
-              onChange={event => { if (isNumberDraft(event.target.value)) setAmount(event.target.value); }} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="cash-drawer-reason">{action === 'credit_payment' ? 'Note (optional)' : 'Reason'}</Label>
-            <Input id="cash-drawer-reason" value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
-          </div>
+        <div className="grid gap-2 sm:grid-cols-2">
           {action === 'credit_payment' && (
             <>
               <div className="space-y-1.5">
@@ -257,6 +246,15 @@ export function CashierSessionGate({ children }: {
               </div>
             </>
           )}
+          <div className="space-y-1">
+            <Label htmlFor="cash-drawer-amount">Amount</Label>
+            <Input id="cash-drawer-amount" inputMode="decimal" value={amount} disabled={busy}
+              onChange={event => { if (isNumberDraft(event.target.value)) setAmount(event.target.value); }} />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="cash-drawer-reason">{action === 'credit_payment' ? 'Note (optional)' : 'Reason'}</Label>
+            <Input id="cash-drawer-reason" value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
+          </div>
         </div>
         {action === 'credit_payment' && (customerLoadError || (!loadingCustomers && !payableCustomers.length && (
           <p role="status" className="text-sm text-muted-foreground">No customers with an outstanding balance.</p>
@@ -300,7 +298,7 @@ export function CashierSessionGate({ children }: {
       ),
       customerPayment: (
         <Button type="button" variant="outline" disabled={drawer.needsClosing || busy || paymentDisabled}
-          aria-pressed={drawerPanelOpen && action === 'credit_payment'} title="Record a customer credit payment"
+          aria-haspopup="dialog" aria-expanded={drawerPanelOpen && action === 'credit_payment'} title="Record a customer credit payment"
           onClick={() => openMovement('credit_payment', beforeOpen)}>
           CSTPAY
         </Button>

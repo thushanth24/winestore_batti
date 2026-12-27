@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Barcode, ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -44,13 +44,14 @@ const adjustmentColors = {
 };
 
 export function RegisterBillTable({
-  lines, selectedKey, onSelect, onAdjust, onVoid, emptyMessage, busy, discount,
+  lines, selectedKey, onSelect, onAdjust, onVoid, onVoidDiscount, emptyMessage, busy, discount,
 }: {
   lines: RegisterLine[];
   selectedKey: string | null;
-  onSelect: (line: RegisterLine) => void;
+  onSelect: (key: string) => void;
   onAdjust?: (line: RegisterLine, delta: number) => void;
   onVoid?: (line: RegisterLine) => void;
+  onVoidDiscount?: () => void;
   emptyMessage: string;
   busy: boolean;
   discount?: { amount: number; percentage?: number };
@@ -58,10 +59,28 @@ export function RegisterBillTable({
   const scrollRegion = useRef<HTMLDivElement>(null);
   const tableHeader = useRef<HTMLTableSectionElement>(null);
   const selectedRow = useRef<HTMLTableRowElement>(null);
-  const selectedIndex = lines.findIndex(line => line.kind + ':' + line.key === selectedKey);
-  const previousLine = lines[selectedIndex < 0 ? lines.length - 1 : selectedIndex - 1];
-  const nextLine = lines[selectedIndex + 1];
-  const activeLine = lines[selectedIndex];
+  const visibleDiscount = discount && discount.amount > 0 ? discount : null;
+  const discountLabel = visibleDiscount?.percentage === undefined ? 'Discount' : `Discount (${visibleDiscount.percentage}%)`;
+  const discountKey = 'discount';
+  const discountSelected = selectedKey === discountKey;
+  const canSelectItems = Boolean(onAdjust || onVoid);
+  const selectableRows = lines.map(line => ({
+    key: line.kind + ':' + line.key,
+    name: line.name,
+    onRemove: onVoid ? () => onVoid(line) : undefined,
+  }));
+  if (visibleDiscount && onVoidDiscount) {
+    selectableRows.push({ key: discountKey, name: 'discount', onRemove: onVoidDiscount });
+  }
+  const selectedIndex = selectableRows.findIndex(row => row.key === selectedKey);
+  const previousRow = selectableRows[selectedIndex < 0 ? selectableRows.length - 1 : selectedIndex - 1];
+  const nextRow = selectableRows[selectedIndex + 1];
+  const activeRow = selectableRows[selectedIndex];
+
+  const selectRowOnClick = (event: MouseEvent<HTMLTableRowElement>, key: string) => {
+    if (busy || (event.target instanceof Element && event.target.closest('button'))) return;
+    onSelect(key);
+  };
 
   useEffect(() => {
     const region = scrollRegion.current;
@@ -83,7 +102,7 @@ export function RegisterBillTable({
     <div className="flex min-h-48 max-h-[50dvh] flex-1 lg:max-h-none">
       <div ref={scrollRegion} className="min-w-0 flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500" role="region" aria-label="Bill items" tabIndex={0}>
         <table className="w-full text-left text-sm">
-          <thead ref={tableHeader} className="sticky top-0 z-10 bg-indigo-50 text-xs font-semibold text-indigo-950 shadow-[0_1px_0_#e0e7ff]">
+          <thead ref={tableHeader} className="sticky top-0 z-10 bg-slate-800 text-xs font-semibold text-white shadow-[0_1px_0_#334155]">
             <tr>
               <th scope="col" className="hidden px-4 py-2.5 sm:table-cell">#</th>
               <th scope="col" className="hidden px-2 py-2.5 md:table-cell">Item code</th>
@@ -97,14 +116,17 @@ export function RegisterBillTable({
             {lines.map((line, index) => {
               const key = line.kind + ':' + line.key;
               const selected = key === selectedKey;
+              const rowInteraction = canSelectItems && !busy ? (selected ? 'cursor-pointer' : 'cursor-pointer hover:bg-indigo-50') : '';
               return (
                 <Fragment key={key}>
-                  <tr ref={selected ? selectedRow : undefined} className={selected ? 'bg-indigo-100' : 'even:bg-slate-50/50 hover:bg-slate-50'}>
+                  <tr ref={selected ? selectedRow : undefined}
+                    className={`${selected ? 'bg-indigo-100 shadow-[inset_4px_0_0_#4f46e5]' : 'even:bg-slate-50/50'} ${rowInteraction}`}
+                    onClick={canSelectItems ? event => selectRowOnClick(event, key) : undefined}>
                     <td className="hidden px-4 py-2 tabular-nums text-slate-500 sm:table-cell">{index + 1}</td>
                     <td className="hidden max-w-40 break-all px-2 py-2 font-mono text-xs text-slate-600 md:table-cell">{line.code || '—'}</td>
                     <td className="px-3 py-2">
-                      {onAdjust ? (
-                        <button type="button" className={`text-left font-semibold underline-offset-4 hover:underline focus-visible:underline ${selected ? 'text-indigo-800' : 'text-slate-900'}`} aria-pressed={selected} onClick={() => onSelect(line)} disabled={busy}>
+                      {canSelectItems ? (
+                        <button type="button" className={`text-left font-semibold underline-offset-4 hover:underline focus-visible:underline ${selected ? 'text-indigo-800' : 'text-slate-900'}`} aria-pressed={selected} onClick={() => onSelect(key)} disabled={busy}>
                           {line.name}
                         </button>
                       ) : <span className="font-semibold">{line.name}</span>}
@@ -122,7 +144,9 @@ export function RegisterBillTable({
                     <td className={`whitespace-nowrap px-3 py-2 text-right font-bold tabular-nums sm:pr-4 ${lineAmount(line) < 0 ? 'text-amber-800' : 'text-slate-900'}`}>{formatRegisterMoney(lineAmount(line))}</td>
                   </tr>
                   {!!line.bottleUnitPrice && (
-                    <tr className="bg-slate-50 text-slate-600">
+                    <tr className={`${selected ? 'bg-indigo-100' : 'bg-slate-50'} text-slate-600 ${rowInteraction}`}
+                      title={canSelectItems ? 'Select ' + line.name : undefined}
+                      onClick={canSelectItems ? event => selectRowOnClick(event, key) : undefined}>
                       <td className="hidden sm:table-cell" />
                       <td className="hidden md:table-cell" />
                       <td className="py-2 pl-6 pr-3">
@@ -148,36 +172,45 @@ export function RegisterBillTable({
               </tr>
             )}
           </tbody>
-          {discount && discount.amount > 0 && (
+          {visibleDiscount && (
             <tfoot className="border-t border-indigo-100 bg-indigo-50 font-semibold text-indigo-950">
-              <tr>
+              <tr ref={discountSelected ? selectedRow : undefined}
+                className={`${discountSelected ? 'bg-indigo-200 shadow-[inset_4px_0_0_#4f46e5]' : 'hover:bg-indigo-100'} ${onVoidDiscount && !busy ? 'cursor-pointer' : ''}`}
+                onClick={onVoidDiscount ? event => selectRowOnClick(event, discountKey) : undefined}>
                 <td className="hidden sm:table-cell" />
                 <td className="hidden md:table-cell" />
-                <th scope="row" className="px-3 py-2.5">Discount{discount.percentage !== undefined && ` (${discount.percentage}%)`}</th>
+                <th scope="row" className="px-3 py-2.5">
+                  {onVoidDiscount ? (
+                    <button type="button" className="font-semibold underline-offset-4 hover:underline focus-visible:underline"
+                      aria-pressed={discountSelected} disabled={busy} onClick={() => onSelect(discountKey)}>
+                      {discountLabel}
+                    </button>
+                  ) : discountLabel}
+                </th>
                 <td className="hidden sm:table-cell" />
                 <td />
-                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:pr-4">{formatRegisterMoney(-discount.amount)}</td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:pr-4">{formatRegisterMoney(-visibleDiscount.amount)}</td>
               </tr>
             </tfoot>
           )}
         </table>
       </div>
-      {onVoid && (
+      {(onVoid || onVoidDiscount) && (
         <div className="flex w-16 shrink-0 flex-col justify-center gap-3 border-l border-indigo-200 bg-gradient-to-b from-slate-50 to-indigo-50/80 p-2 sm:w-24 sm:px-3"
           role="group" aria-label="Bill item controls">
-          <Button type="button" variant="outline" aria-label="Select previous bill item" title="Select previous bill item"
-            className="h-11 w-full shrink-0 rounded-xl border-indigo-300 bg-indigo-100 p-0 text-indigo-950 shadow-sm hover:border-indigo-500 hover:bg-indigo-200 focus-visible:ring-indigo-500 disabled:border-slate-200 disabled:bg-white disabled:text-slate-500 disabled:opacity-100 sm:h-12"
-            disabled={busy || !previousLine} onClick={() => onSelect(previousLine)}>
+          <Button type="button" variant="outline" aria-label="Select previous bill line" title="Select previous bill line"
+            className="h-11 w-full shrink-0 rounded-xl border-sky-500 bg-sky-300 p-0 text-sky-950 shadow-sm hover:bg-sky-200 hover:text-sky-950 focus-visible:ring-sky-600 disabled:border-slate-200 disabled:bg-white disabled:text-slate-500 disabled:opacity-100 sm:h-12"
+            disabled={busy || !previousRow} onClick={() => onSelect(previousRow.key)}>
             <ChevronUp className="!h-6 !w-6" aria-hidden="true" />
           </Button>
-          <Button type="button" variant="outline" title={activeLine ? 'Void ' + activeLine.name : 'Select an item to void'}
-            className="h-[3.25rem] w-full shrink-0 rounded-xl border-rose-300 bg-rose-100 p-0.5 text-xs font-bold leading-none text-rose-950 shadow-sm hover:border-rose-400 hover:bg-rose-200 focus-visible:ring-rose-500 disabled:border-rose-200 disabled:bg-rose-50 disabled:text-rose-700 disabled:opacity-100"
-            disabled={busy || !activeLine} onClick={() => onVoid(activeLine)}>
+          <Button type="button" variant="outline" title={activeRow ? 'Void ' + activeRow.name : 'Select a line to void'}
+            className="h-[3.25rem] w-full shrink-0 rounded-xl border-rose-500 bg-rose-300 p-0.5 text-xs font-bold leading-none text-rose-950 shadow-sm hover:bg-rose-200 hover:text-rose-950 focus-visible:ring-rose-600 disabled:border-rose-200 disabled:bg-rose-50 disabled:text-rose-700 disabled:opacity-100"
+            disabled={busy || !activeRow?.onRemove} onClick={activeRow?.onRemove}>
             Void
           </Button>
-          <Button type="button" variant="outline" aria-label="Select next bill item" title="Select next bill item"
-            className="h-11 w-full shrink-0 rounded-xl border-indigo-300 bg-indigo-100 p-0 text-indigo-950 shadow-sm hover:border-indigo-500 hover:bg-indigo-200 focus-visible:ring-indigo-500 disabled:border-slate-200 disabled:bg-white disabled:text-slate-500 disabled:opacity-100 sm:h-12"
-            disabled={busy || !nextLine} onClick={() => onSelect(nextLine)}>
+          <Button type="button" variant="outline" aria-label="Select next bill line" title="Select next bill line"
+            className="h-11 w-full shrink-0 rounded-xl border-sky-500 bg-sky-300 p-0 text-sky-950 shadow-sm hover:bg-sky-200 hover:text-sky-950 focus-visible:ring-sky-600 disabled:border-slate-200 disabled:bg-white disabled:text-slate-500 disabled:opacity-100 sm:h-12"
+            disabled={busy || !nextRow} onClick={() => onSelect(nextRow.key)}>
             <ChevronDown className="!h-6 !w-6" aria-hidden="true" />
           </Button>
         </div>
@@ -252,7 +285,8 @@ export function RegisterReceiptPrint({ bill }: { bill: RegisterReceipt }) {
           {bill.payments.map(({ method, amount }) => (
             <tr key={method}>
               <td colSpan={3}>*** {amount < 0 ? 'PAID OUT BY ' : ''}
-                {method === 'seylan' || method === 'dfcc' ? posCardTerminalLabels[method] : method.toUpperCase()}
+                {method === 'seylan' || method === 'dfcc' ? posCardTerminalLabels[method]
+                  : method === 'bank_transfer' ? 'BANK TRANSFER' : method.toUpperCase()}
               </td>
               <td className="register-receipt-number">{formatRegisterMoney(Math.abs(amount))}</td>
             </tr>

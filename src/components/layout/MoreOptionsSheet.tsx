@@ -126,16 +126,16 @@ export function MoreOptionsSheet({ isOpen, onClose }: MoreOptionsSheetProps) {
       
       {/* Bottom Sheet */}
       <div 
-        className="fixed bottom-0 left-0 right-0 bg-white rounded-t-3xl shadow-2xl z-50 transform transition-all duration-300 ease-out max-h-[90vh] overflow-hidden"
+        className="fixed bottom-0 left-0 right-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl transition-all duration-300 ease-out"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         {/* Handle */}
-        <div className="flex justify-center pt-4 pb-3">
+        <div className="flex shrink-0 justify-center pt-4 pb-3">
           <div className="w-10 h-1 bg-gray-400 rounded-full"></div>
         </div>
 
         {/* Header */}
-        <div className="px-6 pb-4">
+        <div className="shrink-0 px-6 pb-4">
           <div className="flex items-center justify-between">
             <h2 className="text-2xl font-bold text-gray-900">More</h2>
             <button
@@ -148,7 +148,7 @@ export function MoreOptionsSheet({ isOpen, onClose }: MoreOptionsSheetProps) {
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto px-6 pb-6">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
           {/* User Profile Section */}
           {profile && (
             <div className="mb-6">

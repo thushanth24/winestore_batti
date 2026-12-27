@@ -76,7 +76,7 @@ export default function TransactionCorrectionsPage() {
                   <TableCell>{row.sale_date}</TableCell>
                   <TableCell className="font-mono text-xs">{row.id.slice(0, 8)}</TableCell>
                   <TableCell>{row.kind}</TableCell>
-                  <TableCell>{row.payment_method || '--'}</TableCell>
+                  <TableCell>{row.payment_method === 'bank_transfer' ? 'Bank transfer' : row.payment_method || '--'}</TableCell>
                   <TableCell>Rs {Number(row.total).toFixed(2)}</TableCell>
                   <TableCell>{row.correction_state}</TableCell>
                   <TableCell><Button size="sm" variant="outline" onClick={() => setTarget(row)}>View transaction</Button></TableCell>

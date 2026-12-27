@@ -24,6 +24,7 @@ export interface OfflinePOSItem {
   quantity: number;
   unit_price: number;
   bottle_unit_price?: number;
+  source_sale_item_id?: string;
 }
 
 export interface OfflinePOSBottle {
@@ -34,7 +35,7 @@ export interface OfflinePOSBottle {
 }
 
 export interface OfflinePOSPayment {
-  method: 'cash' | 'seylan' | 'dfcc' | 'credit';
+  method: 'cash' | 'seylan' | 'dfcc' | 'credit' | 'bank_transfer';
   amount: number;
 }
 
@@ -260,7 +261,7 @@ export function checkoutPayload(operation: OfflinePOSOperation, useQueuedPrice =
     p_client_operation_id: operation.id,
     p_kind: operation.kind,
     p_sale_items: operation.kind === 'return' || operation.kind === 'bottle_purchase' ? [] : items(operation.items),
-    p_return_items: items(operation.kind === 'return' ? operation.items : operation.returnItems || []),
+    p_return_items: items(operation.returnItems?.length ? operation.returnItems : operation.kind === 'return' ? operation.items : []),
     p_bottles: operation.bottles,
     p_payments: operationPayments(operation),
     p_discount_amount: operation.discountAmount || 0,
@@ -292,16 +293,17 @@ export function submitPOSOperation(operation: OfflinePOSOperation): Promise<bool
       throw new Error('This drawer has closed. Open a drawer before completing the bill.');
     }
     const online = navigator.onLine;
-    const requiresConnection = operation.payments.some(payment => payment.method !== 'cash');
+    const isInvoiceRefund = operation.returnItems?.some(item => item.source_sale_item_id);
+    const requiresConnection = isInvoiceRefund || operation.payments.some(payment => payment.method !== 'cash');
     if (!online && requiresConnection) {
-      throw new Error('Reconnect before completing a card or credit bill.');
+      throw new Error(isInvoiceRefund ? 'Reconnect before completing this invoice refund.' : 'Reconnect before completing a card, credit, or bank transfer bill.');
     }
     const waitingForCashier = async () => (await listPOSOperations())
       .some(queued => queued.cashierId === operation.cashierId && !queued.heldAt);
     if (online && await waitingForCashier()) {
       await performSync();
       if (await waitingForCashier()) {
-        if (requiresConnection) throw new Error('Sync this register’s existing bills before completing a card or credit bill.');
+        if (requiresConnection) throw new Error('Sync this register’s existing bills before completing this transaction.');
         await enqueuePOSOperation(operation);
         return false;
       }
