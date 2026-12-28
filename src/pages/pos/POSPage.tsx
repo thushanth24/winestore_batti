@@ -207,6 +207,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const [returnCart, setReturnCart] = useState<RefundLine[]>([]);
   const [refundInvoice, setRefundInvoice] = useState<InvoiceSummary | null>(null);
   const [viewedInvoice, setViewedInvoice] = useState<InvoiceSummary | null>(null);
+  const [invoiceDay, setInvoiceDay] = useState<string | null>(null);
   const [invoiceSearchText, setInvoiceSearchText] = useState('');
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [damageCart, setDamageCart] = useState<CartLine[]>([]);
@@ -256,18 +257,26 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   }, [shortcutDialog, invoiceSearchPending, invoiceSearchTerm]);
 
   const invoices = useQuery({
-    queryKey: ['register-old-invoices', cashierId, invoiceSearch],
+    queryKey: ['register-old-invoices', cashierId, invoiceDay, invoiceSearch],
     enabled: shortcutDialog === 'invoices' && !viewedInvoice && !invoiceSearchPending && isOnline && Boolean(cashierId),
     queryFn: async ({ signal }) => {
       if (!cashierId || (invoiceSearch && !/^[A-Z0-9-]+$/.test(invoiceSearch))) return [];
-      const query = supabase.from('sale_transactions')
-        .select('id,bill_reference,sale_date,total,status,kind,correction_state')
-        .eq('cashier_id', cashierId).in('kind', ['sale', 'return', 'exchange', 'bottle_purchase']);
-      if (invoiceSearch) query.ilike('bill_reference', `%${invoiceSearch}%`);
-      const { data, error } = await query
-        .order('created_at', { ascending: false }).order('id').limit(30).abortSignal(signal);
-      if (error) throw error;
-      return (data ?? []) as InvoiceSummary[];
+      const pageSize = invoiceDay ? 250 : 30;
+      const results: InvoiceSummary[] = [];
+      for (let offset = 0; ; offset += pageSize) {
+        const query = supabase.from('sale_transactions')
+          .select('id,bill_reference,sale_date,total,status,kind,correction_state')
+          .eq('cashier_id', cashierId).in('kind', ['sale', 'return', 'exchange', 'bottle_purchase']);
+        if (invoiceDay) query.eq('sale_date', invoiceDay);
+        if (invoiceSearch) query.ilike('bill_reference', `%${invoiceSearch}%`);
+        const { data, error } = await query
+          .order('created_at', { ascending: false }).order('id')
+          .range(offset, offset + pageSize - 1).abortSignal(signal);
+        if (error) throw error;
+        const page = (data ?? []) as InvoiceSummary[];
+        results.push(...page);
+        if (!invoiceDay || page.length < pageSize) return results;
+      }
     },
     retry: false,
   });
@@ -520,8 +529,9 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     addToCart(match);
   };
 
-  const openInvoicePicker = (invoice: InvoiceSummary | null) => {
+  const openInvoicePicker = (invoice: InvoiceSummary | null, day: string | null = null) => {
     setViewedInvoice(invoice);
+    setInvoiceDay(day);
     setInvoiceSearchText('');
     setInvoiceSearch('');
     setShortcutDialog('invoices');
@@ -706,6 +716,22 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setSelectedCardTerminal(terminal);
   };
 
+  const resetCreditDetails = () => {
+    setCreditCustomerId('');
+    setCreditMode('full');
+    setCreditPortion('');
+    setCreditRemainderMethod('cash');
+  };
+
+  const clearCreditCustomer = () => {
+    resetCreditDetails();
+    if (saleType === 'credit') {
+      if (registerPanel === 'payment') resetRegisterPanel();
+      setSaleType('cash');
+      setPaymentMethod('cash');
+    }
+  };
+
   const clearCart = () => {
     resetRegisterPanel();
     clearSearch();
@@ -718,10 +744,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setDiscount({ mode: 'amount', value: '' });
     setSaleType('cash');
     setPaymentMethod('cash');
-    setCreditMode('full');
-    setCreditPortion('');
-    setCreditRemainderMethod('cash');
-    setCreditCustomerId('');
+    resetCreditDetails();
     setBottleQuantities({});
     setBottlePriceOverrides({});
     setBottleNoBill(false);
@@ -1336,7 +1359,9 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const lookupQuery = lookupTerm.trim().toLowerCase();
   const lookupMatches = lookupOpen ? products.filter(product => (
     (entryMode !== 'sale' || product.is_active !== false) &&
-    (product.sku.toLowerCase().includes(lookupQuery) || product.barcode?.toLowerCase().includes(lookupQuery))
+    (product.name.toLowerCase().includes(lookupQuery) ||
+      product.sku.toLowerCase().includes(lookupQuery) ||
+      product.barcode?.toLowerCase().includes(lookupQuery))
   )).slice(0, 50) : [];
 
   const renderNumberField = (field: RegisterNumberField, id: string, options?: {
@@ -1391,11 +1416,18 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 </div>
               ))}
             </dl>
-            {customer && (
-              <p className="mt-2 text-sm text-slate-600">
-                Credit balance: Rs {formatMoney(Number(customer.outstanding_balance))}
-                {customer.credit_limit !== null && <> · Limit: Rs {formatMoney(Number(customer.credit_limit))}</>}
-              </p>
+            {creditCustomerId && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                {customer && (
+                  <p className="text-sm text-slate-600">
+                    Credit balance: Rs {formatMoney(Number(customer.outstanding_balance))}
+                    {customer.credit_limit !== null && <> · Limit: Rs {formatMoney(Number(customer.credit_limit))}</>}
+                  </p>
+                )}
+                <Button type="button" variant="outline" size="sm" disabled={registerBusy} onClick={clearCreditCustomer}>
+                  <X aria-hidden="true" /> Clear customer
+                </Button>
+              </div>
             )}
           </div>
 
@@ -1564,7 +1596,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 <Button type="button" variant="outline" data-tone="reverse" disabled={billActionsDisabled || !hasDraft} onClick={clearCart}>
                   <Trash2 /> Clear bill
                 </Button>
-                <Button type="button" variant="outline" disabled={loading || needsClosing || billActionsDisabled} title="Find an item by SKU or barcode" onClick={() => {
+                <Button type="button" variant="outline" disabled={loading || needsClosing || billActionsDisabled} title="Find an item by name, SKU, or barcode" onClick={() => {
                   setLookupTerm(searchTerm);
                   setShortcutDialog('plu');
                 }}>PLEU2</Button>
@@ -1578,7 +1610,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 <span className="grid" title="Opening the cash drawer without a sale requires a hardware integration">
                   <Button type="button" variant="outline" disabled aria-label="NOSALE (cash drawer hardware unavailable)">NOSALE</Button>
                 </span>
-                <Button type="button" variant="outline" disabled={registerBusy} title="View recent invoices" onClick={() => openInvoicePicker(null)}>OLDINV</Button>
+                <Button type="button" variant="outline" disabled={registerBusy} title="View your bills for today" onClick={() => openInvoicePicker(null, drawerDate())}>OLDINV</Button>
                 <Button type="button" variant="outline" disabled={!hasBill || entryMode === 'damage' || billActionsDisabled || changingParkedBill} title="Hold the current bill" onClick={() => void changeParkedBill()}>HOLD</Button>
                 {registerActions?.payIn}
                 <Button type="button" variant="outline" disabled={billActionsDisabled} title={`Recall a held bill (${parkedBills.length})`} onClick={() => setParkedOpen(true)}>RECALL</Button>
@@ -1881,11 +1913,11 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       <Dialog open={lookupOpen} onOpenChange={open => { if (!open) setShortcutDialog(null); }}>
         <DialogContent className="max-w-xl" onCloseAutoFocus={focusSearchOnDialogClose}>
           <DialogHeader>
-            <DialogTitle>Item code lookup</DialogTitle>
+            <DialogTitle>Product lookup</DialogTitle>
             <DialogDescription>Select an item to add it to the current bill.</DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label htmlFor="register-lookup">SKU or barcode</Label>
+            <Label htmlFor="register-lookup">Product name, SKU, or barcode</Label>
             <Input id="register-lookup" value={lookupTerm} autoComplete="off" onChange={event => setLookupTerm(event.target.value)} />
           </div>
           <div className="max-h-[50dvh] space-y-1 overflow-y-auto">
@@ -1909,8 +1941,10 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       <Dialog open={shortcutDialog === 'invoices'} onOpenChange={open => { if (!open) setShortcutDialog(null); }}>
         <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-xl" onCloseAutoFocus={focusSearchOnDialogClose}>
           <DialogHeader>
-            <DialogTitle>{viewedInvoice ? `Invoice ${invoiceLabel(viewedInvoice)}` : 'Old invoices'}</DialogTitle>
-            <DialogDescription>{viewedInvoice ? 'Select the items and quantities being returned.' : 'Select the original invoice to start a refund, or search by bill reference.'}</DialogDescription>
+            <DialogTitle>{viewedInvoice ? `Invoice ${invoiceLabel(viewedInvoice)}` : invoiceDay ? "Today's bills" : 'Find refund invoice'}</DialogTitle>
+            <DialogDescription>{viewedInvoice ? 'Select the items and quantities being returned.'
+              : invoiceDay ? `Your synced bills for ${invoiceDay}. Search by bill reference or select a bill to start a refund.`
+              : 'Select the original invoice to start a refund, or search by bill reference.'}</DialogDescription>
           </DialogHeader>
           {!viewedInvoice && (
             <Input type="search" aria-label="Search by bill reference" placeholder="Search by bill reference"
@@ -2008,7 +2042,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
               </div>
             ) : (
               <p role="status" className="text-sm text-muted-foreground">
-                {invoiceSearch ? 'No invoices match this bill reference.' : 'No synced invoices found.'}
+                {invoiceSearch ? 'No invoices match this bill reference.' : invoiceDay ? 'No synced bills for this date.' : 'No synced invoices found.'}
               </p>
             )}
         </DialogContent>
@@ -2031,7 +2065,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
           </Select>
           {!creditCustomers.length && <p role="status" className="text-sm text-muted-foreground">No credit customers available.</p>}
           {creditCustomerId && <Button type="button" variant="outline" onClick={() => {
-            setCreditCustomerId('');
+            clearCreditCustomer();
             setShortcutDialog(null);
           }}>Clear customer</Button>}
         </DialogContent>
