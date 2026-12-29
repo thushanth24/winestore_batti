@@ -9,6 +9,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { listPOSOperations, withPOSQueueLock } from '@/lib/offlinePos';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CashDenominationFields } from '@/components/pos/CashDenominationFields';
+import { CustomerInvoiceHistory } from '@/components/pos/CustomerInvoiceHistory';
 import { formatCash, parseCashCount } from '@/lib/dailyCashWorksheet';
 import { editNumberDraft, isNumberDraft, RegisterKeypad, type RegisterNumberField } from '@/components/pos/RegisterKeypad';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -73,6 +74,7 @@ export function CashierSessionGate({ children }: {
   const [error, setError] = useState<string | null>(null);
   const [lookupOpen, setLookupOpen] = useState(false);
   const [customerSearch, setCustomerSearch] = useState('');
+  const [lookupCustomerId, setLookupCustomerId] = useState<string | null>(null);
   const [customerId, setCustomerId] = useState('');
   const [collectionMethod, setCollectionMethod] = useState<'cash' | 'seylan' | 'dfcc'>('cash');
   const collection = useRef<{ fingerprint: string; id: string } | null>(null);
@@ -92,6 +94,7 @@ export function CashierSessionGate({ children }: {
     retry: false,
   });
   const payableCustomers = customers.filter(customer => Number(customer.outstanding_balance) > 0);
+  const lookupCustomer = customers.find(customer => customer.id === lookupCustomerId);
   const matchingCustomers = customers.filter(customer => customer.name.toLowerCase().includes(customerSearch.trim().toLowerCase()));
 
   const submitOpening = async () => {
@@ -272,7 +275,10 @@ export function CashierSessionGate({ children }: {
 
   return <><Dialog open={lookupOpen} onOpenChange={open => {
     setLookupOpen(open);
-    if (!open) setCustomerSearch('');
+    if (!open) {
+      setCustomerSearch('');
+      setLookupCustomerId(null);
+    }
   }}>
     {children((closeDisabled, beforeOpen, paymentDisabled) => ({
       payIn: (
@@ -291,7 +297,7 @@ export function CashierSessionGate({ children }: {
       ),
       customerLookup: (
         <DialogTrigger asChild>
-          <Button type="button" variant="outline" disabled={busy} title="Look up customer credit balances">
+          <Button type="button" variant="outline" disabled={busy} title="Look up customer balances and invoices">
             CUSTLUK
           </Button>
         </DialogTrigger>
@@ -317,33 +323,42 @@ export function CashierSessionGate({ children }: {
         </Button>
       ),
     }), drawer.needsClosing, panel)}
-    <DialogContent className="max-w-xl">
+    <DialogContent className={`flex max-h-[90dvh] w-[calc(100%-2rem)] flex-col ${lookupCustomer ? 'max-w-3xl' : 'max-w-xl'}`}>
       <DialogHeader>
-        <DialogTitle>Credit customers</DialogTitle>
-        <DialogDescription>View each customer’s outstanding credit balance.</DialogDescription>
+        <DialogTitle>{lookupCustomer?.name ?? 'Credit customers'}</DialogTitle>
+        <DialogDescription>{lookupCustomer
+          ? 'Outstanding balance ' + formatCash(Number(lookupCustomer.outstanding_balance))
+          : 'Select a customer to view their invoices.'}</DialogDescription>
       </DialogHeader>
-      <div className="space-y-1.5">
-        <Label htmlFor="credit-customer-search">Search by name</Label>
-        <Input id="credit-customer-search" value={customerSearch} onChange={event => setCustomerSearch(event.target.value)} />
-      </div>
-      {customerLoadError || (loadingCustomers ? <p role="status" className="text-sm">Loading customer balances...</p>
-        : matchingCustomers.length ? (
-          <div className="max-h-[50dvh] overflow-auto rounded-lg border">
-            <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-slate-100 text-slate-900">
-                <tr><th scope="col" className="p-3 text-left">Customer</th><th scope="col" className="p-3 text-right">Outstanding balance</th></tr>
-              </thead>
-              <tbody className="divide-y">
-                {matchingCustomers.map(customer => (
-                  <tr key={customer.id}>
-                    <td className="p-3">{customer.name}</td>
-                    <td className="whitespace-nowrap p-3 text-right tabular-nums">{formatCash(Number(customer.outstanding_balance))}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {lookupCustomer ? (
+        <>
+          <Button type="button" variant="outline" size="sm" className="self-start" autoFocus
+            onClick={() => setLookupCustomerId(null)}>Back to customers</Button>
+          <CustomerInvoiceHistory key={lookupCustomer.id} customerId={lookupCustomer.id} sessionId={drawer.session.id} />
+        </>
+      ) : (
+        <>
+          <div className="space-y-1.5">
+            <Label htmlFor="credit-customer-search">Search by name</Label>
+            <Input id="credit-customer-search" autoFocus value={customerSearch} onChange={event => setCustomerSearch(event.target.value)} />
           </div>
-        ) : <p role="status" className="text-sm text-muted-foreground">{customers.length ? 'No matching customers.' : 'No active credit customers.'}</p>)}
+          {customerLoadError || (loadingCustomers ? <p role="status" className="text-sm">Loading customer balances…</p>
+            : matchingCustomers.length ? (
+              <ul className="min-h-0 divide-y overflow-y-auto rounded-lg border">
+                {matchingCustomers.map(customer => (
+                  <li key={customer.id}>
+                    <Button type="button" variant="ghost"
+                      className="h-auto min-h-12 w-full justify-between gap-3 whitespace-normal rounded-none px-3 py-2 text-left"
+                      onClick={() => setLookupCustomerId(customer.id)}>
+                      <span>{customer.name}</span>
+                      <span className="shrink-0 text-right tabular-nums">{formatCash(Number(customer.outstanding_balance))}</span>
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-sm text-muted-foreground">{customers.length ? 'No matching customers.' : 'No active credit customers.'}</p>)}
+        </>
+      )}
     </DialogContent>
   </Dialog>
     <Dialog open={closeOpen} onOpenChange={open => { if (!open && !busy) setDrawerPanelOpen(false); }}>

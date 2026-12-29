@@ -1,21 +1,31 @@
--- Run in the Supabase SQL Editor. To list the open staff drawers, run
--- the following SELECT on its own, then set v_requested_drawer below.
--- SELECT p.full_name AS cashier, s.id AS drawer_id, s.opened_at
--- FROM public.cashier_sessions s JOIN public.profiles p ON p.id = s.cashier_id
--- WHERE s.status = 'active' AND p.role = 'staff' AND p.is_active
--- ORDER BY s.opened_at DESC;
+-- Run on the testing database to let staff use their own drawer on any
+-- number of registered devices. Run disable-shared-drawer-test.sql to end testing.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE public.cashier_sessions
   ADD COLUMN IF NOT EXISTS multi_terminal_test_until timestamptz;
 
+CREATE OR REPLACE FUNCTION public.enable_shared_drawer_for_new_staff_session()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = NEW.cashier_id AND role = 'staff' AND is_active
+  ) THEN
+    NEW.multi_terminal_test_until := 'infinity'::timestamptz;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.enable_shared_drawer_for_new_staff_session() FROM PUBLIC, anon, authenticated;
+CREATE OR REPLACE TRIGGER enable_shared_drawer_for_new_staff_session
+  BEFORE INSERT ON public.cashier_sessions
+  FOR EACH ROW EXECUTE FUNCTION public.enable_shared_drawer_for_new_staff_session();
+
 DO $setup$
 DECLARE
-  v_requested_drawer uuid := '18ccd463-7eb9-4ccb-b8a7-648b7ef02d32'; -- Staff 2
-  v_drawer public.cashier_sessions;
-  v_match_count integer;
-  v_candidates text;
   v_rpc record;
   v_source text;
   v_updated text;
@@ -24,24 +34,6 @@ DECLARE
   v_replacement constant text := '\1(\2 OR (\3multi_terminal_test_until > statement_timestamp() AND EXISTS (SELECT 1 FROM public.pos_terminals AS test_terminal WHERE test_terminal.id = p_terminal_id AND test_terminal.last_user_id = auth.uid())))';
   v_check_count integer;
 BEGIN
-  SELECT count(*), string_agg(format('%s (%s)', p.full_name, s.id), E'\n' ORDER BY p.full_name, s.id)
-    INTO v_match_count, v_candidates
-  FROM public.cashier_sessions s JOIN public.profiles p ON p.id = s.cashier_id
-  WHERE s.status = 'active' AND p.role = 'staff' AND p.is_active
-    AND (v_requested_drawer IS NULL OR s.id = v_requested_drawer);
-  IF v_match_count = 0 THEN
-    RAISE EXCEPTION 'No matching open staff drawer. Check v_requested_drawer and confirm the drawer is open.';
-  ELSIF v_match_count > 1 THEN
-    RAISE EXCEPTION 'Found % open staff drawers. Set v_requested_drawer to the drawer you are testing.', v_match_count
-      USING DETAIL = v_candidates;
-  END IF;
-
-  SELECT s.* INTO STRICT v_drawer
-  FROM public.cashier_sessions s JOIN public.profiles p ON p.id = s.cashier_id
-  WHERE s.status = 'active' AND p.role = 'staff' AND p.is_active
-    AND (v_requested_drawer IS NULL OR s.id = v_requested_drawer)
-  FOR UPDATE OF s;
-
   -- Preserve the deployed bodies and their grants. Abort if an RPC has a
   -- different terminal check from the versions this script supports.
   FOR v_rpc IN SELECT * FROM (VALUES
@@ -55,8 +47,12 @@ BEGIN
   ) AS rpc(signature, expected_checks)
   LOOP
     v_source := pg_get_functiondef(v_rpc.signature::regprocedure);
-    IF strpos(v_source, 'multi_terminal_test_until') > 0 THEN
-      CONTINUE;
+    SELECT count(*) INTO v_check_count
+    FROM regexp_matches(v_source, '\mmulti_terminal_test_until\s*>\s*statement_timestamp\(\)', 'gi');
+    IF v_check_count = v_rpc.expected_checks THEN
+      CONTINUE; -- A previous test run already patched these checks.
+    ELSIF v_check_count <> 0 THEN
+      RAISE EXCEPTION 'Incomplete shared-drawer checks in %', v_rpc.signature;
     END IF;
     SELECT count(*) INTO v_check_count FROM regexp_matches(v_source, v_pattern, 'gi');
     IF v_check_count <> v_rpc.expected_checks THEN
@@ -67,11 +63,14 @@ BEGIN
     EXECUTE v_updated;
   END LOOP;
 
-  UPDATE public.cashier_sessions SET multi_terminal_test_until = statement_timestamp() + interval '2 hours'
-  WHERE id = v_drawer.id;
-  RAISE NOTICE 'Shared-terminal testing enabled for drawer % for two hours', v_drawer.id;
 END;
 $setup$;
+
+UPDATE public.cashier_sessions s
+SET multi_terminal_test_until = 'infinity'::timestamptz
+FROM public.profiles p
+WHERE p.id = s.cashier_id AND p.role = 'staff' AND p.is_active AND s.status = 'active'
+  AND s.multi_terminal_test_until IS DISTINCT FROM 'infinity'::timestamptz;
 
 CREATE OR REPLACE FUNCTION public.get_active_cashier_session(p_terminal_id uuid)
 RETURNS SETOF public.cashier_sessions
@@ -90,6 +89,8 @@ BEGIN
     SELECT s.* FROM public.cashier_sessions s
     WHERE s.cashier_id = auth.uid() AND s.status = 'active'
       AND (s.terminal_id = p_terminal_id OR s.multi_terminal_test_until > statement_timestamp())
+    ORDER BY (s.terminal_id = p_terminal_id) DESC, s.opened_at DESC, s.id
+    LIMIT 1
   LOOP
     -- Existing POS clients expect the response terminal to match their
     -- device. Keep the actual opening terminal on the stored drawer row.
@@ -101,7 +102,3 @@ $$;
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;
-
--- To end testing before it expires, run this separately:
--- UPDATE public.cashier_sessions SET multi_terminal_test_until = NULL
--- WHERE multi_terminal_test_until IS NOT NULL;

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, type MouseEvent } from 'react';
+import { Fragment, useEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Barcode, ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -25,6 +25,7 @@ export interface RegisterReceipt {
   lines: RegisterLine[];
   payments: { method: string; amount: number }[];
   discount: number;
+  discountPercentage?: number;
   total: number;
   cashTendered: number | null;
   customer: string | null;
@@ -44,7 +45,7 @@ const adjustmentColors = {
 };
 
 export function RegisterBillTable({
-  lines, selectedKey, onSelect, onAdjust, onVoid, onVoidDiscount, emptyMessage, busy, discount,
+  lines, selectedKey, onSelect, onAdjust, onVoid, onVoidDiscount, emptyMessage, busy, discount, actionBelowNavigation,
 }: {
   lines: RegisterLine[];
   selectedKey: string | null;
@@ -54,6 +55,7 @@ export function RegisterBillTable({
   onVoidDiscount?: () => void;
   emptyMessage: string;
   busy: boolean;
+  actionBelowNavigation?: ReactNode;
   discount?: { amount: number; percentage?: number };
 }) {
   const scrollRegion = useRef<HTMLDivElement>(null);
@@ -99,7 +101,7 @@ export function RegisterBillTable({
   }, [selectedIndex, selectedKey]);
 
   return (
-    <div className="flex min-h-48 max-h-[50dvh] flex-1 lg:max-h-none">
+    <div className={`flex max-h-[50dvh] flex-1 lg:max-h-none ${actionBelowNavigation ? 'min-h-60' : 'min-h-48'}`}>
       <div ref={scrollRegion} className="min-w-0 flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500" role="region" aria-label="Bill items" tabIndex={0}>
         <table className="w-full text-left text-sm">
           <thead ref={tableHeader} className="sticky top-0 z-10 bg-slate-800 text-xs font-semibold text-white shadow-[0_1px_0_#334155]">
@@ -195,7 +197,7 @@ export function RegisterBillTable({
           )}
         </table>
       </div>
-      {(onVoid || onVoidDiscount) && (
+      {(onVoid || onVoidDiscount || actionBelowNavigation) && (
         <div className="flex w-16 shrink-0 flex-col justify-center gap-3 border-l border-indigo-200 bg-gradient-to-b from-slate-50 to-indigo-50/80 p-2 sm:w-24 sm:px-3"
           role="group" aria-label="Bill item controls">
           <Button type="button" variant="outline" aria-label="Select previous bill line" title="Select previous bill line"
@@ -213,6 +215,7 @@ export function RegisterBillTable({
             disabled={busy || !nextRow} onClick={() => onSelect(nextRow.key)}>
             <ChevronDown className="!h-6 !w-6" aria-hidden="true" />
           </Button>
+          {actionBelowNavigation}
         </div>
       )}
     </div>
@@ -223,20 +226,25 @@ const receiptDate = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Colombo', day: '2-digit', month: 'short', year: 'numeric',
 });
 
-export function RegisterReceiptPrint({ bill }: { bill: RegisterReceipt }) {
-  const isPayout = bill.total < 0;
+export function registerReceiptSettlement(bill: RegisterReceipt) {
   const credit = bill.payments.find(payment => payment.method === 'credit')?.amount ?? 0;
-  const paid = bill.cashTendered ?? Math.abs(bill.total - credit);
-  const balance = bill.cashTendered === null ? credit : bill.cashTendered - bill.total;
-  const quantity = bill.lines.reduce((sum, line) => sum + line.quantity, 0);
-  const totals = [
-    { label: isPayout ? 'Payout Amount' : 'Bill Amount', value: Math.abs(bill.total) },
-    { label: isPayout ? 'Paid Out' : 'Paid Amount', value: paid },
-    ...(!isPayout ? [{ label: 'Balance Amount', value: balance }] : []),
-  ];
+  return {
+    paid: bill.cashTendered ?? Math.abs(bill.total - credit),
+    balance: bill.cashTendered === null ? credit : bill.cashTendered - bill.total,
+  };
+}
 
+export function RegisterPrintReceipt({ date, terminalId, clerk, details, children, coinage = false }: {
+  date: string;
+  terminalId: string;
+  clerk: string;
+  details: ReactNode;
+  children: ReactNode;
+  coinage?: boolean;
+}) {
   return createPortal(
-    <section className="register-receipt" aria-label="Receipt">
+    <section className={coinage ? 'register-receipt register-coinage-receipt' : 'register-receipt'}
+      aria-label={coinage ? 'Coinage printout' : 'Receipt'}>
       <header>
         <h1>New Palace Liquor Shop</h1>
         <div>No.39, Trinco Road.</div>
@@ -244,68 +252,95 @@ export function RegisterReceiptPrint({ bill }: { bill: RegisterReceipt }) {
         <div>065-2222642</div>
       </header>
       <div className="register-receipt-meta">
-        <div>{receiptDate.format(new Date(bill.date)).replace(/\s+/g, '-')}</div>
+        <div>{receiptDate.format(new Date(date)).replace(/\s+/g, '-')}</div>
         <div className="register-receipt-clerk">
-          <span>M#: {bill.terminalId.slice(0, 8)}</span>
-          <span>Clerk: {bill.clerk}</span>
+          <span>M#: {terminalId.slice(0, 8)}</span>
+          <span>Clerk: {clerk}</span>
         </div>
-        <div>{bill.billReference ? `Bill: ${bill.billReference}` : `Ref: ${bill.id}`}</div>
-        {bill.customer && <div>Customer: {bill.customer}</div>}
-        {!bill.synced && <div>Saved on register · awaiting sync</div>}
+        {details}
       </div>
       <table>
         <thead>
           <tr><th scope="col">No.</th><th scope="col">Description</th><th scope="col">Qty</th><th scope="col">Amount</th></tr>
         </thead>
-        {bill.lines.map((line, index) => (
-          <tbody key={line.kind + ':' + line.key}>
-            <tr>
-              <td className="register-receipt-number">{index + 1}</td>
-              <td className="register-receipt-item">
-                {line.kind === 'return' ? 'Return: ' : ''}{line.name}
-                {line.code && <div>{line.code}</div>}
-              </td>
-              <td className="register-receipt-number">{formatRegisterMoney(line.quantity)}</td>
-              <td className="register-receipt-number">{formatRegisterMoney(lineAmount(line))}</td>
-            </tr>
-            {!!line.bottleUnitPrice && (
-              <tr>
-                <td />
-                <td className="register-receipt-item">Bottle charge</td>
-                <td className="register-receipt-number">{formatRegisterMoney(line.quantity)}</td>
-                <td className="register-receipt-number">{formatRegisterMoney(line.bottleUnitPrice * line.quantity)}</td>
-              </tr>
-            )}
-          </tbody>
-        ))}
-        <tbody>
-          {bill.discount > 0 && (
-            <tr><td colSpan={3}>Discount</td><td className="register-receipt-number">{formatRegisterMoney(-bill.discount)}</td></tr>
-          )}
-          {bill.payments.map(({ method, amount }) => (
-            <tr key={method}>
-              <td colSpan={3}>*** {amount < 0 ? 'PAID OUT BY ' : ''}
-                {method === 'seylan' || method === 'dfcc' ? posCardTerminalLabels[method]
-                  : method === 'bank_transfer' ? 'BANK TRANSFER' : method.toUpperCase()}
-              </td>
-              <td className="register-receipt-number">{formatRegisterMoney(Math.abs(amount))}</td>
-            </tr>
-          ))}
-          {totals.map(({ label, value }, index) => (
-            <tr key={label} className={index === 0 ? 'register-receipt-total' : undefined}>
-              <td colSpan={3}>
-                <div className="register-receipt-total-label">
-                  {index === 0 && <span>Qty:{formatRegisterMoney(quantity)}</span>}
-                  <span>{label} : LKR</span>
-                </div>
-              </td>
-              <td className="register-receipt-number">{formatRegisterMoney(value)}</td>
-            </tr>
-          ))}
-        </tbody>
+        {children}
       </table>
       <footer>----THANK YOU COME AGAIN----</footer>
     </section>,
     document.body,
+  );
+}
+
+export function RegisterPrintTotal({ label, value, quantity }: { label: string; value: number; quantity?: number }) {
+  return (
+    <tr className={quantity !== undefined ? 'register-receipt-total' : undefined}>
+      <td colSpan={3}>
+        <div className="register-receipt-total-label">
+          {quantity !== undefined && <span>Qty:{formatRegisterMoney(quantity)}</span>}
+          <span>{label} : LKR</span>
+        </div>
+      </td>
+      <td className="register-receipt-number">{formatRegisterMoney(value)}</td>
+    </tr>
+  );
+}
+
+export function RegisterReceiptPrint({ bill }: { bill: RegisterReceipt }) {
+  const isPayout = bill.total < 0;
+  const { paid, balance } = registerReceiptSettlement(bill);
+  const quantity = bill.lines.reduce((sum, line) => sum + line.quantity, 0);
+  const totals = [
+    { label: isPayout ? 'Payout Amount' : 'Bill Amount', value: Math.abs(bill.total) },
+    { label: isPayout ? 'Paid Out' : 'Paid Amount', value: paid },
+    ...(!isPayout ? [{ label: 'Balance Amount', value: balance }] : []),
+  ];
+
+  return (
+    <RegisterPrintReceipt date={bill.date} terminalId={bill.terminalId} clerk={bill.clerk} details={
+      <>
+        <div>{bill.billReference ? `Bill: ${bill.billReference}` : `Ref: ${bill.id}`}</div>
+        {bill.customer && <div>Customer: {bill.customer}</div>}
+        {!bill.synced && <div>Saved on register · awaiting sync</div>}
+      </>
+    }>
+      {bill.lines.map((line, index) => (
+        <tbody key={line.kind + ':' + line.key}>
+          <tr>
+            <td className="register-receipt-number">{index + 1}</td>
+            <td className="register-receipt-item">
+              {line.kind === 'return' ? 'Return: ' : ''}{line.name}
+              {line.code && <div>{line.code}</div>}
+            </td>
+            <td className="register-receipt-number">{formatRegisterMoney(line.quantity)}</td>
+            <td className="register-receipt-number">{formatRegisterMoney(lineAmount(line))}</td>
+          </tr>
+          {!!line.bottleUnitPrice && (
+            <tr>
+              <td />
+              <td className="register-receipt-item">Bottle charge</td>
+              <td className="register-receipt-number">{formatRegisterMoney(line.quantity)}</td>
+              <td className="register-receipt-number">{formatRegisterMoney(line.bottleUnitPrice * line.quantity)}</td>
+            </tr>
+          )}
+        </tbody>
+      ))}
+      <tbody>
+        {bill.discount > 0 && (
+          <tr><td colSpan={3}>Discount</td><td className="register-receipt-number">{formatRegisterMoney(-bill.discount)}</td></tr>
+        )}
+        {bill.payments.map(({ method, amount }) => (
+          <tr key={method}>
+            <td colSpan={3}>*** {amount < 0 ? 'PAID OUT BY ' : ''}
+              {method === 'seylan' || method === 'dfcc' ? posCardTerminalLabels[method]
+                : method === 'bank_transfer' ? 'BANK TRANSFER' : method.toUpperCase()}
+            </td>
+            <td className="register-receipt-number">{formatRegisterMoney(Math.abs(amount))}</td>
+          </tr>
+        ))}
+        {totals.map(({ label, value }, index) => (
+          <RegisterPrintTotal key={label} label={label} value={value} quantity={index === 0 ? quantity : undefined} />
+        ))}
+      </tbody>
+    </RegisterPrintReceipt>
   );
 }

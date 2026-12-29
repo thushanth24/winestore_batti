@@ -218,10 +218,11 @@ export default function DayClosingPage() {
         line('Opening: ' + cash(row.opening_cash) + ' | Expected: ' + cash(row.expected_cash));
         line('Drawer close: ' + cash(row.actual_cash) + ' | Denomination total: ' + cash(row.counted_cash));
         line('Difference: ' + cash(row.difference));
-        if (row.counts) {
-          line('Counts: ' + denominations.filter(value => value in row.counts!)
-            .map(value => value + ' x ' + row.counts![value]).join(', '));
-        }
+        const displayCounts = denominations.flatMap(value => {
+          const count = row.counts?.[value];
+          return count === undefined ? [] : [value + ' x ' + count];
+        });
+        if (displayCounts.length) line('Counts: ' + displayCounts.join(', '));
       }
       if (!report.drawers.length) line('No drawer sessions recorded for this date.');
       doc.save('day-closing-' + report.date + '.pdf');
@@ -256,7 +257,7 @@ export default function DayClosingPage() {
     });
   }
 
-  const reviewCount = parseCashCount(counts);
+  const reviewCount = parseCashCount(counts, drawer?.counts ?? drawer?.cashier_counts);
   const visible = !loading && !error && report?.date === date ? report : null;
   const closeBlocker = visible?.close_blocker;
   const confirmedCash = visible?.drawers.length && visible.drawers.every(row => row.confirmed_at && row.counted_cash !== null)
@@ -387,7 +388,8 @@ export default function DayClosingPage() {
                           <TableCell className="text-right">
                             {!visible.closed_at && row.status === 'closed' && <Button size="sm" variant={awaitingReview ? 'default' : 'outline'} disabled={busy} onClick={() => {
                               setActionError('');
-                              setCounts(Object.fromEntries(Object.entries(row.counts ?? row.cashier_counts ?? {}).map(([value, count]) => [value, String(count)])));
+                              setCounts(Object.fromEntries(Object.entries(row.counts ?? row.cashier_counts ?? {})
+                                .filter(([value]) => denominations.includes(value)).map(([value, count]) => [value, String(count)])));
                               setDrawer(row);
                             }}>Review count</Button>}
                           </TableCell>
@@ -401,7 +403,7 @@ export default function DayClosingPage() {
                                   {row.cashier_counts && <dd className="text-xs text-muted-foreground">Cashier <span className="font-semibold text-foreground">{row.cashier_counts[value] ?? 0}</span></dd>}
                                   {row.counts && <dd className="text-xs text-muted-foreground">Manager <span className="font-semibold text-foreground">{row.counts[value] ?? 0}</span></dd>}
                                 </div>)}
-                              </dl> : <p className="text-sm text-muted-foreground">No notes or coins counted.</p>}
+                              </dl> : <p className="text-sm text-muted-foreground">No denominations of Rs 1 or more to show.</p>}
                             </div>
                           </TableCell>
                         </TableRow>}

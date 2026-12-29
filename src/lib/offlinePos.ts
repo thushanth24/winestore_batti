@@ -293,10 +293,10 @@ export function submitPOSOperation(operation: OfflinePOSOperation): Promise<bool
       throw new Error('This drawer has closed. Open a drawer before completing the bill.');
     }
     const online = navigator.onLine;
-    const isInvoiceRefund = operation.returnItems?.some(item => item.source_sale_item_id);
-    const requiresConnection = isInvoiceRefund || operation.payments.some(payment => payment.method !== 'cash');
+    const isRefund = operation.kind === 'return' || operation.returnItems?.some(item => item.source_sale_item_id);
+    const requiresConnection = isRefund || operation.payments.some(payment => payment.method !== 'cash');
     if (!online && requiresConnection) {
-      throw new Error(isInvoiceRefund ? 'Reconnect before completing this invoice refund.' : 'Reconnect before completing a card, credit, or bank transfer bill.');
+      throw new Error(isRefund ? 'Reconnect before completing this refund.' : 'Reconnect before completing a card, credit, or bank transfer bill.');
     }
     const waitingForCashier = async () => (await listPOSOperations())
       .some(queued => queued.cashierId === operation.cashierId && !queued.heldAt);
