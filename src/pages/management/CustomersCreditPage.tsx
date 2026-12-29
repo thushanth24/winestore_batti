@@ -31,7 +31,7 @@ const errorMessage = (error: unknown) => (error as { message?: string })?.messag
 const paymentLabels: Record<PaymentMethod, string> = { cash: 'Cash', seylan: 'Seylan', dfcc: 'DFCC' };
 const selectClass = 'h-11 w-full rounded-md border border-input bg-background px-3 text-sm';
 
-export default function CustomersCreditPage() {
+export default function CustomersCreditPage({ readOnly = false }: { readOnly?: boolean }) {
   const { toast } = useToast();
   const { pageSize } = useDashboardPageSize(10, 330, 78, 140);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -88,7 +88,7 @@ export default function CustomersCreditPage() {
 
   const createCustomer = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving) return;
+    if (readOnly || saving) return;
     const data = new FormData(event.currentTarget);
     const name = field(data, 'name');
     if (!name) {
@@ -120,7 +120,7 @@ export default function CustomersCreditPage() {
 
   const recordRepayment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving || repaymentUnconfirmed || !paymentCustomer) return;
+    if (readOnly || saving || repaymentUnconfirmed || !paymentCustomer) return;
     const data = new FormData(event.currentTarget);
     const payments = method === 'split'
       ? [
@@ -168,7 +168,7 @@ export default function CustomersCreditPage() {
           <h1 className="text-2xl font-semibold">Customers &amp; Credit</h1>
           <p className="text-sm text-muted-foreground">{owing.length} accounts with a balance · {money(totalDue)} outstanding</p>
         </div>
-        <Button onClick={() => { setFormError(''); setCreateOpen(true); }}>Add Customer</Button>
+        {!readOnly && <Button onClick={() => { setFormError(''); setCreateOpen(true); }}>Add Customer</Button>}
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -193,7 +193,7 @@ export default function CustomersCreditPage() {
                 <TableHead>Customer</TableHead>
                 <TableHead className="hidden text-right md:table-cell">Credit limit</TableHead>
                 <TableHead className="text-right">Outstanding</TableHead>
-                <TableHead><span className="sr-only">Actions</span></TableHead>
+                {!readOnly && <TableHead><span className="sr-only">Actions</span></TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -210,7 +210,7 @@ export default function CustomersCreditPage() {
                     {customer.credit_limit == null ? 'Unlimited' : money(Number(customer.credit_limit))}
                   </TableCell>
                   <TableCell className="text-right font-semibold tabular-nums">{money(Number(customer.outstanding_balance))}</TableCell>
-                  <TableCell className="text-right">
+                  {!readOnly && <TableCell className="text-right">
                     {customer.is_active && Number(customer.outstanding_balance) > 0 && (
                       <Button size="sm" variant="outline" onClick={() => {
                         setMethod('cash');
@@ -219,10 +219,10 @@ export default function CustomersCreditPage() {
                         setPaymentId(customer.id);
                       }}>Repay</Button>
                     )}
-                  </TableCell>
+                  </TableCell>}
                 </TableRow>
               ))}
-              {!filtered.length && <TableRow><TableCell colSpan={4} className="py-5 text-center text-muted-foreground">
+              {!filtered.length && <TableRow><TableCell colSpan={readOnly ? 3 : 4} className="py-5 text-center text-muted-foreground">
                 {search.trim() ? 'No matching customers.' : tab === 'due' ? 'No outstanding accounts.' : 'No customers yet.'}
               </TableCell></TableRow>}
             </TableBody>
@@ -231,7 +231,7 @@ export default function CustomersCreditPage() {
         </>}
       </div>
 
-      <Dialog open={createOpen} onOpenChange={(open) => { if (!saving) setCreateOpen(open); }}>
+      {!readOnly && <Dialog open={createOpen} onOpenChange={(open) => { if (!saving) setCreateOpen(open); }}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Add Customer</DialogTitle>
@@ -245,12 +245,12 @@ export default function CustomersCreditPage() {
             <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Add Customer'}</Button>
           </form>
         </DialogContent>
-      </Dialog>
+      </Dialog>}
 
-      {historyCustomer && <CreditCustomerHistory key={historyCustomer.id} customer={historyCustomer}
+      {historyCustomer && <CreditCustomerHistory key={historyCustomer.id} customer={historyCustomer} readOnly={readOnly}
         onClose={() => setHistoryId(null)} onSaved={() => void loadCustomers()} />}
 
-      <Dialog open={Boolean(paymentCustomer)} onOpenChange={(open) => { if (!open && !saving) setPaymentId(null); }}>
+      {!readOnly && <Dialog open={Boolean(paymentCustomer)} onOpenChange={(open) => { if (!open && !saving) setPaymentId(null); }}>
         {paymentCustomer && <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Record Repayment</DialogTitle>
@@ -275,7 +275,7 @@ export default function CustomersCreditPage() {
             <Button type="submit" disabled={saving || repaymentUnconfirmed}>{saving ? 'Saving…' : 'Record Repayment'}</Button>
           </form>
         </DialogContent>}
-      </Dialog>
+      </Dialog>}
     </div>
   );
 }

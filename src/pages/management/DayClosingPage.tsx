@@ -103,7 +103,10 @@ function totalsFor(report: Report): [string, number | null][] {
   ];
 }
 
-export default function DayClosingPage() {
+export default function DayClosingPage({ cashierSessionsHref = '/dashboard/cashier-sessions', readOnly = false }: {
+  cashierSessionsHref?: string;
+  readOnly?: boolean;
+}) {
   const [date, setDate] = useState(today);
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState('');
@@ -130,6 +133,7 @@ export default function DayClosingPage() {
   }, [date, reload]);
 
   async function saveDistribution(deposit: number, allocations: Record<string, number>) {
+    if (readOnly) return;
     await run(async () => {
       const { error: failure } = await supabase.rpc('save_daily_cash_distribution', {
         p_date: date, p_deposit: deposit, p_allocations: allocations,
@@ -141,7 +145,7 @@ export default function DayClosingPage() {
 
   async function confirmDrawer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!drawer || !reviewCount) return;
+    if (readOnly || !drawer || !reviewCount) return;
     await run(async () => {
       const { error: failure } = await supabase.rpc('confirm_day_closing_drawer', {
         p_date: date,
@@ -155,6 +159,7 @@ export default function DayClosingPage() {
   }
 
   async function closeDay() {
+    if (readOnly) return;
     await run(async () => {
       const { data, error: failure } = await supabase.rpc('close_day_and_get_report', { p_date: date });
       if (failure) throw failure;
@@ -284,7 +289,7 @@ export default function DayClosingPage() {
           </Label>
           <Button variant="outline" onClick={() => visible && downloadCashExcel(visible)} disabled={!visible || busy}>Download cash Excel</Button>
           <Button variant="outline" onClick={downloadReport} disabled={!visible || busy}>Download PDF</Button>
-          {visible && !visible.closed_at && <Button disabled={busy || Boolean(closeBlocker)} aria-describedby={closeBlocker ? 'day-close-blocker' : undefined} onClick={() => {
+          {!readOnly && visible && !visible.closed_at && <Button disabled={busy || Boolean(closeBlocker)} aria-describedby={closeBlocker ? 'day-close-blocker' : undefined} onClick={() => {
             setActionError('');
             setConfirmClose(true);
           }}>Close day</Button>}
@@ -293,7 +298,7 @@ export default function DayClosingPage() {
       {closeBlocker && <p id="day-close-blocker" className="text-sm text-muted-foreground">
         {closeBlocker}
         {visible?.drawers.some(row => row.status !== 'closed') && (
-          <> <Link to="/dashboard/cashier-sessions" className="underline">Cashier Sessions</Link></>
+          <> <Link to={cashierSessionsHref} className="underline">Cashier Sessions</Link></>
         )}
       </p>}
       {loading && <p role="status">Loading day closing…</p>}
@@ -347,7 +352,7 @@ export default function DayClosingPage() {
                       <TableHead scope="col" className="text-right"><span className="normal-case tracking-normal text-foreground">Manager count</span></TableHead>
                       <TableHead scope="col" className="text-right"><span className="normal-case tracking-normal text-foreground">Difference</span></TableHead>
                       <TableHead scope="col"><span className="normal-case tracking-normal text-foreground">Status</span></TableHead>
-                      <TableHead scope="col"><span className="sr-only">Actions</span></TableHead>
+                      {!readOnly && <TableHead scope="col"><span className="sr-only">Actions</span></TableHead>}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -385,17 +390,17 @@ export default function DayClosingPage() {
                               ? <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900"><Clock3 aria-hidden="true" className="size-3.5" />Awaiting review</span>
                               : <p className="capitalize">{row.status.replace(/_/g, ' ')}</p>}
                           </TableCell>
-                          <TableCell className="text-right">
+                          {!readOnly && <TableCell className="text-right">
                             {!visible.closed_at && row.status === 'closed' && <Button size="sm" variant={awaitingReview ? 'default' : 'outline'} disabled={busy} onClick={() => {
                               setActionError('');
                               setCounts(Object.fromEntries(Object.entries(row.counts ?? row.cashier_counts ?? {})
                                 .filter(([value]) => denominations.includes(value)).map(([value, count]) => [value, String(count)])));
                               setDrawer(row);
                             }}>Review count</Button>}
-                          </TableCell>
+                          </TableCell>}
                         </TableRow>
                         {hasCounts && <TableRow id={`drawer-counts-${row.id}`} hidden={!expanded} className="bg-muted/30">
-                          <TableCell colSpan={8}>
+                          <TableCell colSpan={readOnly ? 7 : 8}>
                             <div className="max-w-[min(100%,calc(100vw_-_6rem))]">
                               {countValues.length ? <dl className="flex flex-wrap gap-2">
                                 {countValues.map(value => <div key={value} className="min-w-24 rounded-lg border bg-background px-3 py-2">
@@ -414,16 +419,16 @@ export default function DayClosingPage() {
               </div> : <p className="text-sm text-muted-foreground">No drawer sessions for this date.</p>}
             </CardContent>
           </Card>
-          {(visible.cash_distribution || (!visible.closed_at && visible.drawers.length > 0)) && (
+          {(visible.cash_distribution || (!readOnly && !visible.closed_at && visible.drawers.length > 0)) && (
             <NextDayCashDistribution key={visible.date} date={visible.date} confirmedCash={confirmedCash}
-              staff={visible.opening_staff ?? []} saved={visible.cash_distribution ?? null} closed={!!visible.closed_at}
+              staff={visible.opening_staff ?? []} saved={visible.cash_distribution ?? null} closed={readOnly || !!visible.closed_at}
               busy={busy} onSave={saveDistribution} />
           )}
           <DailyCashWorksheet drawers={visible.drawers} payIns={visible.drawer_pay_ins} />
-          <ManagerCashLedger key={visible.date} today={today()} businessDate={visible.date} />
+          <ManagerCashLedger key={visible.date} today={today()} businessDate={visible.date} readOnly={readOnly} />
         </>
       )}
-      <Dialog open={!!drawer} onOpenChange={open => { if (!open && !busy) { setDrawer(null); setActionError(''); } }}>
+      {!readOnly && <Dialog open={!!drawer} onOpenChange={open => { if (!open && !busy) { setDrawer(null); setActionError(''); } }}>
         {drawer && <DialogContent className="max-h-[90dvh] overflow-auto">
           <DialogHeader><DialogTitle>Review cash · {drawer.cashier}</DialogTitle>
             <DialogDescription>Check the notes and coins for {drawer.counter}. Update any counts that differ before confirming.</DialogDescription></DialogHeader>
@@ -439,8 +444,8 @@ export default function DayClosingPage() {
             <Button type="submit" disabled={busy || !reviewCount}>Confirm drawer</Button>
           </form>
         </DialogContent>}
-      </Dialog>
-      <Dialog open={confirmClose} onOpenChange={open => { if (!open && !busy) { setConfirmClose(false); setActionError(''); } }}>
+      </Dialog>}
+      {!readOnly && <Dialog open={confirmClose} onOpenChange={open => { if (!open && !busy) { setConfirmClose(false); setActionError(''); } }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Close {date}?</DialogTitle>
             <DialogDescription>
@@ -449,7 +454,7 @@ export default function DayClosingPage() {
           {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
           <Button onClick={() => void closeDay()} disabled={busy || Boolean(closeBlocker)}>Confirm close</Button>
         </DialogContent>
-      </Dialog>
+      </Dialog>}
     </section>
   );
 }

@@ -26,7 +26,7 @@ const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Colombo' 
 const newDraft = (): Draft => ({ id: crypto.randomUUID(), description: '', amount: '' });
 const validAmount = (value: string) => /^\d*(?:\.\d{1,2})?$/.test(value) && Number(value) > 0 && Number(value) <= maxAmount;
 
-function SafeMovements({ direction, active }: { direction: Direction; active: boolean }) {
+function SafeMovements({ direction, active, readOnly }: { direction: Direction; active: boolean; readOnly: boolean }) {
   const deposit = direction === 'deposit';
   const [date, setDate] = useState(today);
   const [drafts, setDrafts] = useState(() => [newDraft()]);
@@ -41,8 +41,8 @@ function SafeMovements({ direction, active }: { direction: Direction; active: bo
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { profile } = useAuth();
-  const canEdit = profile?.is_active && profile.role === 'manager';
-  const canRead = canEdit || (profile?.is_active && profile.role === 'admin');
+  const canRead = profile?.is_active && (profile.role === 'manager' || profile.role === 'admin');
+  const canEdit = !readOnly && canRead && profile.role === 'manager';
   const historyKey = ['safe-money', profile?.id, profile?.role, direction];
 
   const history = useQuery({
@@ -233,14 +233,14 @@ function SafeMovements({ direction, active }: { direction: Direction; active: bo
   </div>;
 }
 
-export default function SafeMoneyPage() {
+export default function SafeMoneyPage({ readOnly = false }: { readOnly?: boolean }) {
   const [params, setParams] = useSearchParams();
   const active = params.get('tab') === 'withdrawal' ? 'withdrawal' : 'deposit';
   const { profile } = useAuth();
   return <section className="space-y-4">
     <header className="space-y-1">
       <h1 className="text-2xl font-semibold">Safe Money</h1>
-      <p className="text-sm text-muted-foreground">{profile?.role === 'admin' ? 'View deposits and withdrawals for the shared safe.' : 'Record deposits and withdrawals for the shared safe.'}</p>
+      <p className="text-sm text-muted-foreground">{readOnly || profile?.role === 'admin' ? 'View deposits and withdrawals for the shared safe.' : 'Record deposits and withdrawals for the shared safe.'}</p>
     </header>
     <Tabs value={active} onValueChange={tab => setParams({ tab }, { replace: true })}>
       <TabsList>
@@ -248,10 +248,10 @@ export default function SafeMoneyPage() {
         <TabsTrigger value="withdrawal">Withdrawals</TabsTrigger>
       </TabsList>
       <TabsContent value="deposit" forceMount className="data-[state=inactive]:hidden">
-        <SafeMovements key={profile?.id} direction="deposit" active={active === 'deposit'} />
+        <SafeMovements key={profile?.id} direction="deposit" active={active === 'deposit'} readOnly={readOnly} />
       </TabsContent>
       <TabsContent value="withdrawal" forceMount className="data-[state=inactive]:hidden">
-        <SafeMovements key={profile?.id} direction="withdrawal" active={active === 'withdrawal'} />
+        <SafeMovements key={profile?.id} direction="withdrawal" active={active === 'withdrawal'} readOnly={readOnly} />
       </TabsContent>
     </Tabs>
   </section>;

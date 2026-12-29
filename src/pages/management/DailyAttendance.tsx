@@ -13,7 +13,7 @@ const todayInColombo = () => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Colombo', year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(new Date());
 
-export default function DailyAttendance() {
+export default function DailyAttendance({ readOnly = false }: { readOnly?: boolean }) {
   const [date, setDate] = useState(todayInColombo);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [marks, setMarks] = useState<Record<string, Status>>({});
@@ -44,7 +44,7 @@ export default function DailyAttendance() {
   }, [date, reload]);
 
   async function mark(id: string, status: Status | null) {
-    if (saving || loadedDate !== date) return;
+    if (readOnly || saving || loadedDate !== date) return;
     setSaving(id);
     setError('');
     try {
@@ -109,7 +109,7 @@ export default function DailyAttendance() {
         {loadedDate !== date ? (
           !error && <p role="status" className="text-sm text-muted-foreground">Loading attendance…</p>
         ) : !rows.length ? (
-          <p className="text-sm text-muted-foreground">No employees to mark.</p>
+          <p className="text-sm text-muted-foreground">{readOnly ? 'No attendance records for this date.' : 'No employees to mark.'}</p>
         ) : (
           <ul className="divide-y">
             {rows.map(employee => {
@@ -118,7 +118,8 @@ export default function DailyAttendance() {
               return (
                 <li key={employee.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <span className="break-all text-sm font-medium">{name}</span>
-                  <div className="flex flex-wrap items-center gap-2" role="group" aria-label={'Attendance for ' + name}>
+                  {readOnly ? <span className="text-sm capitalize text-muted-foreground">{status ?? 'unmarked'}</span>
+                    : <div className="flex flex-wrap items-center gap-2" role="group" aria-label={'Attendance for ' + name}>
                     {(['present', 'absent'] as const).map(option => (
                       <Button key={option} size="sm" variant={status === option ? 'default' : 'outline'}
                         aria-pressed={status === option}
@@ -129,7 +130,7 @@ export default function DailyAttendance() {
                     ))}
                     {status && <Button size="sm" variant="ghost" disabled={!!saving || !activeEmployee(employee)}
                       onClick={() => void mark(employee.id, null)}>Clear</Button>}
-                  </div>
+                  </div>}
                 </li>
               );
             })}

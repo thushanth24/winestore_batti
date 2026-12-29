@@ -116,7 +116,7 @@ function exportMonthly(month: string, employees: EmployeePayroll[]) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function PayrollPage() {
+export default function PayrollPage({ readOnly = false }: { readOnly?: boolean }) {
   const [month, setMonth] = useState(() => today().slice(0, 7));
   const [rows, setRows] = useState<EmployeePayroll[]>([]);
   const [selectedId, setSelectedId] = useState('');
@@ -205,7 +205,7 @@ export default function PayrollPage() {
   }
 
   async function run(action: () => Promise<void>) {
-    if (saving.current) return;
+    if (readOnly || saving.current) return;
     saving.current = true;
     setBusy(true);
     setFormError('');
@@ -339,11 +339,11 @@ export default function PayrollPage() {
                     {rows.map(row => <option key={row.employee_id} value={row.employee_id}>{row.name}</option>)}
                   </select>
                 </Label>
-                <div className="flex flex-wrap gap-2">
+                {!readOnly && <div className="flex flex-wrap gap-2">
                   <Button variant="outline" onClick={() => open('rate')} disabled={!employee.is_active}>Set salary</Button>
                   <Button variant="outline" onClick={() => open('entry')}>Record entry</Button>
                   <Button onClick={() => open('post')} disabled={!!employee.payroll}>Post payroll</Button>
-                </div>
+                </div>}
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -404,7 +404,7 @@ export default function PayrollPage() {
           </Card>}
         </>
       )}
-      <Dialog open={!!editor} onOpenChange={openNow => { if (!openNow && !saving.current) setEditor(null); }}>
+      {!readOnly && <Dialog open={!!editor} onOpenChange={openNow => { if (!openNow && !saving.current) setEditor(null); }}>
         {editor && employee && <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editor.type === 'rate' ? 'Set monthly salary' : editor.type === 'entry' ? 'Record payroll entry' : 'Post monthly payroll'}</DialogTitle>
@@ -482,7 +482,7 @@ export default function PayrollPage() {
             <Button type="submit" disabled={busy}>{busy ? 'Working…' : editor.type === 'post' ? 'Preview payroll' : 'Save'}</Button>
           </form>}
         </DialogContent>}
-      </Dialog>
+      </Dialog>}
     </section>
   );
 }

@@ -82,6 +82,7 @@ export function MoreOptionsSheet({ isOpen, onClose }: MoreOptionsSheetProps) {
       { icon: ShoppingCart, label: 'Add Purchase', href: '/dashboard/purchases' },
       { icon: ClipboardCheck, label: 'Stock Counts', href: '/dashboard/stock-update' },
       { icon: Package, label: 'Shelf Stock', href: '/dashboard/stock-overview' },
+      { icon: BarChart3, label: 'Reports', href: '/dashboard/reports' },
       { icon: Users, label: 'Customers & Credit', href: '/dashboard/customers-credit' },
       { icon: Receipt, label: 'Payroll', href: '/dashboard/payroll' },
       { icon: BarChart3, label: 'Day Closing', href: '/dashboard/day-closing' },

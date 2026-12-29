@@ -61,7 +61,8 @@ const navigationItems: NavigationItem[] = [
   { icon: Boxes, label: 'Shelf Stock', href: '/dashboard/stock-overview', roles: ['manager', 'admin', 'super_admin'] },
   { icon: Recycle, label: 'Bottles', href: '/dashboard/bottles' },
   { icon: AlertTriangle, label: 'Report Damage', href: '/dashboard/damages' },
-  { icon: BarChart3, label: 'Store Reports', href: '/dashboard/reports' },
+  { icon: BarChart3, label: 'Store Reports', href: '/dashboard/reports', roles: ['admin', 'super_admin'] },
+  { icon: BarChart3, label: 'Reports', href: '/dashboard/reports', roles: ['manager'] },
   { icon: Receipt, label: 'Manual Sales Entry', href: '/dashboard/sales-entry' },
   { icon: Recycle, label: 'Restore Sales', href: '/dashboard/restore-sales' },
   { icon: Wallet, label: 'Safe Money', href: '/dashboard/safe-money', roles: ['manager', 'admin'] },
@@ -147,7 +148,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
               <SidebarMenuItem key={href}>
                 <SidebarMenuButton
                   asChild
-                  isActive={location.pathname === href}
+                  isActive={location.pathname === href || (href === '/dashboard/reports' && location.pathname.startsWith(`${href}/`))}
                   className="h-10 rounded-xl px-3 text-sm font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white data-[active=true]:bg-[#e5bf77] data-[active=true]:font-semibold data-[active=true]:text-[#102c39] data-[active=true]:hover:bg-[#e5bf77] data-[active=true]:hover:text-[#102c39]"
                 >
                   <Link to={href} aria-current={location.pathname === href ? 'page' : undefined}>

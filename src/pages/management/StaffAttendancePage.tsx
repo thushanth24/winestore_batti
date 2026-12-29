@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useSearchParams } from 'react-router-dom';
 import { DashboardPagination } from '@/components/layout/DashboardPagination';
 import { usePagination } from '@/hooks/usePagination';
 import DailyAttendance from './DailyAttendance';
@@ -79,7 +80,7 @@ function downloadCsv(filename: string, data: (string | number)[][]) {
 
 const selectStyle = 'h-10 w-full rounded-md border border-input bg-background px-3 text-sm';
 
-function ShiftRegister() {
+function ShiftRegister({ readOnly }: { readOnly: boolean }) {
   const [month, setMonth] = useState(currentMonth);
   const [employeeFilter, setEmployeeFilter] = useState('');
   const [counterFilter, setCounterFilter] = useState('');
@@ -182,7 +183,7 @@ function ShiftRegister() {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editor || saving.current) return;
+    if (readOnly || !editor || saving.current) return;
     const form = new FormData(event.currentTarget);
     const time = (key: string) => String(form.get(key) ?? '') || null;
     const date = time('date');
@@ -249,7 +250,7 @@ function ShiftRegister() {
 
   async function cancelShift() {
     const shift = editor?.shift;
-    if (!shift || saving.current || !window.confirm('Cancel this planned shift?')) return;
+    if (readOnly || !shift || saving.current || !window.confirm('Cancel this planned shift?')) return;
     saving.current = true;
     setBusy(true);
     setFormError('');
@@ -294,9 +295,9 @@ function ShiftRegister() {
     <section className="mx-auto max-w-7xl space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">Times are shown in Sri Lanka time.</p>
-        <Button onClick={() => openEditor()} disabled={loading || !!error || !activeEmployees.length}>
+        {!readOnly && <Button onClick={() => openEditor()} disabled={loading || !!error || !activeEmployees.length}>
           Add shift
-        </Button>
+        </Button>}
       </header>
       <Card>
         <CardContent className="grid gap-3 pt-5 sm:grid-cols-2">
@@ -360,7 +361,7 @@ function ShiftRegister() {
                         </div>
                         <div className="flex items-center gap-3">
                           <span>{attendanceStatus(shift)}{lateMinutes(shift) ? ' · ' + lateMinutes(shift) + ' min late' : ''}</span>
-                          <Button size="sm" variant="outline" onClick={() => openEditor(shift)}>Edit</Button>
+                          {!readOnly && <Button size="sm" variant="outline" onClick={() => openEditor(shift)}>Edit</Button>}
                         </div>
                       </li>
                     );
@@ -401,7 +402,7 @@ function ShiftRegister() {
           </Card>
         </>
       )}
-      <Dialog open={!!editor} onOpenChange={open => { if (!open && !saving.current) setEditor(null); }}>
+      {!readOnly && <Dialog open={!!editor} onOpenChange={open => { if (!open && !saving.current) setEditor(null); }}>
         {editor && <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>{editor.shift ? 'Edit shift' : 'Add shift'}</DialogTitle>
@@ -462,21 +463,24 @@ function ShiftRegister() {
             </div>
           </form>
         </DialogContent>}
-      </Dialog>
+      </Dialog>}
     </section>
   );
 }
 
-export default function StaffAttendancePage() {
+export default function StaffAttendancePage({ readOnly = false }: { readOnly?: boolean }) {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'shifts' ? 'shifts' : 'daily';
   return (
-    <Tabs defaultValue="daily" className="mx-auto max-w-7xl space-y-4">
+    <Tabs value={tab} onValueChange={value => setParams(value === 'shifts' ? { tab: value } : {}, { replace: true })}
+      className="mx-auto max-w-7xl space-y-4">
       <h1 className="text-2xl font-semibold">Staff Attendance</h1>
       <TabsList aria-label="Attendance views">
         <TabsTrigger value="daily">Daily attendance</TabsTrigger>
         <TabsTrigger value="shifts">Shifts &amp; reports</TabsTrigger>
       </TabsList>
-      <TabsContent value="daily"><DailyAttendance /></TabsContent>
-      <TabsContent value="shifts"><ShiftRegister /></TabsContent>
+      <TabsContent value="daily"><DailyAttendance readOnly={readOnly} /></TabsContent>
+      <TabsContent value="shifts"><ShiftRegister readOnly={readOnly} /></TabsContent>
     </Tabs>
   );
 }

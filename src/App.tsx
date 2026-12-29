@@ -2,8 +2,8 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Navigate, createBrowserRouter, RouterProvider, useLocation } from "react-router-dom";
-import { AuthProvider } from "@/hooks/useAuth";
+import { Navigate, createBrowserRouter, RouterProvider, useLocation, useParams } from "react-router-dom";
+import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -27,6 +27,7 @@ const DamagesPage = lazy(() => import("@/pages/staff/DamagesPage"));
 const RestoreSalesPage = lazy(() => import("@/pages/staff/RestoreSalesPage"));
 const SalesEntryPage = lazy(() => import("@/pages/staff/SalesEntryPage"));
 const ReportsPage = lazy(() => import("@/pages/admin/ReportsPage"));
+const ManagerReportsPage = lazy(() => import("@/pages/management/ManagerReportsPage"));
 const StockOverviewPage = lazy(() => import("@/pages/admin/StockOverviewPage"));
 const DamageReportsPage = lazy(() => import("@/pages/admin/DamageReportsPage"));
 const SafeMoneyPage = lazy(() => import("@/pages/management/SafeMoneyPage"));
@@ -47,6 +48,13 @@ const TransactionCorrectionsPage = lazy(() => import("@/pages/management/Transac
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 const queryClient = new QueryClient();
+
+function DashboardReports() {
+  const { profile } = useAuth();
+  const { report } = useParams();
+  if (profile?.role === 'manager') return <ManagerReportsPage />;
+  return report ? <Navigate to="/dashboard/reports" replace /> : <ReportsPage />;
+}
 
 // Create a layout component that includes DashboardLayout
 const DashboardLayoutWrapper = ({ children, plainBackground = false }: { children: React.ReactNode; plainBackground?: boolean }) => {
@@ -118,8 +126,8 @@ const router = createBrowserRouter([
     element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper><DamagesPage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
-    path: "/dashboard/reports",
-    element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper><ReportsPage /></DashboardLayoutWrapper></ProtectedRoute>,
+    path: "/dashboard/reports/:report?",
+    element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><DashboardReports /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/stock-overview",

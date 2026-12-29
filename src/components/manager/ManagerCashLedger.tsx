@@ -17,7 +17,7 @@ const defaultCategories = [
   'CREDIT CUSTOMERS', 'SALES', 'SALARY', 'PURCHASE', 'PACKING MATERIALS', 'SUNDRY',
 ];
 
-export function ManagerCashLedger({ today, businessDate }: { today: string; businessDate: string }) {
+export function ManagerCashLedger({ today, businessDate, readOnly = false }: { today: string; businessDate: string; readOnly?: boolean }) {
   const [category, setCategory] = useState('');
   const [from, setFrom] = useState(businessDate.slice(0, 7) + '-01');
   const [to, setTo] = useState(businessDate);
@@ -51,6 +51,7 @@ export function ManagerCashLedger({ today, businessDate }: { today: string; busi
 
   function record(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (readOnly) return;
     const form = event.currentTarget;
     const values = new FormData(form);
     const id = requestId.current ?? crypto.randomUUID();
@@ -109,7 +110,7 @@ export function ManagerCashLedger({ today, businessDate }: { today: string; busi
           <Button disabled={busy || !category.trim()} type="submit">View ledger</Button>
           <Button disabled={busy || !ledger} type="button" variant="outline" onClick={download}>Download ledger Excel</Button>
         </form>
-        <form onSubmit={record} onChange={() => { requestId.current = null; }}>
+        {!readOnly && <form onSubmit={record} onChange={() => { requestId.current = null; }}>
           <fieldset disabled={busy || !category.trim()} className="flex flex-wrap items-end gap-3">
             <Label className="grid gap-1">Entry date<Input name="date" type="date" required defaultValue={businessDate} max={today} /></Label>
             <Label className="grid gap-1">Entry type
@@ -121,7 +122,7 @@ export function ManagerCashLedger({ today, businessDate }: { today: string; busi
             <Label className="grid gap-1">Amount (Rs)<Input name="amount" type="number" required step="0.01" /></Label>
             <Button type="submit">Record ledger entry</Button>
           </fieldset>
-        </form>
+        </form>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {ledger && <div className="overflow-x-auto rounded-md border">
           <table aria-label="Category cash ledger" className="w-full text-sm">

@@ -1,6 +1,8 @@
 import { DashboardTabPanel } from '@/components/layout/DashboardTabPanel';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '@/hooks/useAuth';
 import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -46,7 +48,9 @@ interface StockUpdateWithProduct {
   };
 }
 
-export default function StockOverviewPage() {
+export default function StockOverviewPage({ showReportsLink = true }: { showReportsLink?: boolean }) {
+  const { profile } = useAuth();
+  const manager = profile?.role === 'manager';
   const { compact, pageSize } = useDashboardPageSize(10, 340, 75, 200);
   const { pageSize: historyPageSize } = useDashboardPageSize(10, 365, 105, 200);
   const [products, setProducts] = useState<ProductWithStock[]>([]);
@@ -364,6 +368,9 @@ export default function StockOverviewPage() {
           <h1 className="text-2xl md:text-4xl font-bold tracking-tight">Stock Overview</h1>
         </div>
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4 mt-4 md:mt-0 w-full md:w-auto">
+          {manager && showReportsLink && <Button asChild size="sm" variant="outline" className="border-white/20 bg-white/10 text-white hover:bg-white/20 hover:text-white">
+            <Link to="/dashboard/reports">Reports</Link>
+          </Button>}
           <div className="flex items-center gap-2 bg-white/20 px-4 py-2 rounded-lg w-full sm:w-auto">
             <Filter className="h-4 w-4 text-white" />
             <Select 
@@ -420,8 +427,8 @@ export default function StockOverviewPage() {
           <TabsTrigger value="stock">Stock</TabsTrigger>
           <TabsTrigger value="summary">Summary</TabsTrigger>
           <TabsTrigger value="movements">Movements</TabsTrigger>
-          <TabsTrigger value="movement-report">Movement report</TabsTrigger>
-          <TabsTrigger value="monthly-summary">Monthly summary</TabsTrigger>
+          {!manager && <TabsTrigger value="movement-report">Movement report</TabsTrigger>}
+          {!manager && <TabsTrigger value="monthly-summary">Monthly summary</TabsTrigger>}
           <TabsTrigger value="updates">Recent updates</TabsTrigger>
         </TabsList>
       )}
@@ -566,12 +573,10 @@ export default function StockOverviewPage() {
         </Card>
 
         </DashboardTabPanel>
-        <DashboardTabPanel compact={compact} value="monthly-summary">
-          <MonthlyStockSummary />
-        </DashboardTabPanel>
-        <DashboardTabPanel compact={compact} value="movement-report">
-          <ItemMovementReport />
-        </DashboardTabPanel>
+        {!manager && <>
+          <DashboardTabPanel compact={compact} value="monthly-summary"><MonthlyStockSummary /></DashboardTabPanel>
+          <DashboardTabPanel compact={compact} value="movement-report"><ItemMovementReport /></DashboardTabPanel>
+        </>}
         <DashboardTabPanel compact={compact} value="movements">
           <InventoryMovementHistory pageSize={compact ? historyPageSize : undefined} />
         </DashboardTabPanel>

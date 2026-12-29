@@ -38,10 +38,11 @@ const currency = new Intl.NumberFormat('en-LK', { minimumFractionDigits: 2, maxi
 const money = (value: number) => `Rs ${currency.format(value)}`;
 const readable = (value: string) => value.replace(/_/g, ' ');
 
-export function CreditCustomerHistory({ customer, onClose, onSaved }: {
+export function CreditCustomerHistory({ customer, onClose, onSaved, readOnly = false }: {
   customer: Customer;
   onClose: () => void;
   onSaved: () => void;
+  readOnly?: boolean;
 }) {
   const [tab, setTab] = useState('purchases');
   const [page, setPage] = useState(0);
@@ -83,7 +84,7 @@ export function CreditCustomerHistory({ customer, onClose, onSaved }: {
 
   const saveContact = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving) return;
+    if (readOnly || saving) return;
     const data = new FormData(event.currentTarget);
     const name = String(data.get('name') ?? '').trim();
     const phone = String(data.get('phone') ?? '').trim() || null;
@@ -112,9 +113,9 @@ export function CreditCustomerHistory({ customer, onClose, onSaved }: {
         <span>{contact.phone || 'No phone number'}</span>
         <span>Limit {contact.credit_limit === null ? 'unlimited' : money(contact.credit_limit)}</span>
         <strong>Outstanding {money(customer.outstanding_balance)}</strong>
-        <Button className="ml-auto" type="button" variant="outline" onClick={() => { setEditing(!editing); setError(''); }}>Edit customer</Button>
+        {!readOnly && <Button className="ml-auto" type="button" variant="outline" onClick={() => { setEditing(!editing); setError(''); }}>Edit customer</Button>}
       </div>
-      {editing && <form className="grid items-end gap-3 rounded-md border p-3 sm:grid-cols-4" onSubmit={saveContact}>
+      {!readOnly && editing && <form className="grid items-end gap-3 rounded-md border p-3 sm:grid-cols-4" onSubmit={saveContact}>
         <Label>Name<Input name="name" defaultValue={contact.name} required /></Label>
         <Label>Phone<Input name="phone" type="tel" defaultValue={contact.phone ?? ''} /></Label>
         <Label>Credit limit<Input name="limit" type="number" min="0" step="0.01" placeholder="Unlimited" defaultValue={contact.credit_limit ?? ''} /></Label>
