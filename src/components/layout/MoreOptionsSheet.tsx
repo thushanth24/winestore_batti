@@ -86,7 +86,6 @@ export function MoreOptionsSheet({ isOpen, onClose }: MoreOptionsSheetProps) {
       { icon: Receipt, label: 'Payroll', href: '/dashboard/payroll' },
       { icon: BarChart3, label: 'Day Closing', href: '/dashboard/day-closing' },
       { icon: Wallet, label: 'Cashier Sessions', href: '/dashboard/cashier-sessions' },
-      { icon: Receipt, label: 'Corrections', href: '/dashboard/transaction-corrections' },
       { icon: CalendarClock, label: 'Staff Attendance', href: '/dashboard/staff-attendance' },
       { icon: Wallet, label: 'Safe Money', href: '/dashboard/safe-money' },
     ];

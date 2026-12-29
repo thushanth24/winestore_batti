@@ -9,7 +9,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { listPOSOperations, withPOSQueueLock } from '@/lib/offlinePos';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CashDenominationFields } from '@/components/pos/CashDenominationFields';
-import { CustomerInvoiceHistory } from '@/components/pos/CustomerInvoiceHistory';
+import { CustomerLookupHistory } from '@/components/pos/CustomerLookupHistory';
 import { formatCash, parseCashCount } from '@/lib/dailyCashWorksheet';
 import { editNumberDraft, isNumberDraft, RegisterKeypad, type RegisterNumberField } from '@/components/pos/RegisterKeypad';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -198,6 +198,7 @@ export function CashierSessionGate({ children }: {
         collection.current = null;
         setCollectionMethod('cash');
         void queryClient.invalidateQueries({ queryKey: customersQueryKey, refetchType: 'none' });
+        void queryClient.invalidateQueries({ queryKey: ['pos-customer-history', drawer.session.id, customerId, 'payments'] });
         toast({ title: 'Credit payment recorded', description: formatCash(Number(amount)) });
       }
       else await drawer.moveCash(action, Number(amount), reason);
@@ -328,13 +329,13 @@ export function CashierSessionGate({ children }: {
         <DialogTitle>{lookupCustomer?.name ?? 'Credit customers'}</DialogTitle>
         <DialogDescription>{lookupCustomer
           ? 'Outstanding balance ' + formatCash(Number(lookupCustomer.outstanding_balance))
-          : 'Select a customer to view their invoices.'}</DialogDescription>
+          : 'Select a customer to view their invoices and credit payments.'}</DialogDescription>
       </DialogHeader>
       {lookupCustomer ? (
         <>
           <Button type="button" variant="outline" size="sm" className="self-start" autoFocus
             onClick={() => setLookupCustomerId(null)}>Back to customers</Button>
-          <CustomerInvoiceHistory key={lookupCustomer.id} customerId={lookupCustomer.id} sessionId={drawer.session.id} />
+          <CustomerLookupHistory key={lookupCustomer.id} customerId={lookupCustomer.id} sessionId={drawer.session.id} />
         </>
       ) : (
         <>

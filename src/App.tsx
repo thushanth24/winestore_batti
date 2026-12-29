@@ -191,7 +191,7 @@ const router = createBrowserRouter([
   },
   {
     path: "/dashboard/transaction-corrections",
-    element: <ProtectedRoute allowedRoles={['manager','admin','super_admin']}><DashboardLayoutWrapper><TransactionCorrectionsPage /></DashboardLayoutWrapper></ProtectedRoute>,
+    element: <ProtectedRoute allowedRoles={['admin', 'super_admin']}><DashboardLayoutWrapper><TransactionCorrectionsPage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/bottles",

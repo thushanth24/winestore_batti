@@ -74,7 +74,7 @@ const navigationItems: NavigationItem[] = [
   { icon: Receipt, label: 'Payroll', href: '/dashboard/payroll', roles: ['manager', 'admin', 'super_admin'] },
   { icon: FileSpreadsheet, label: 'Day Closing', href: '/dashboard/day-closing', roles: ['manager', 'admin', 'super_admin'] },
   { icon: Wallet, label: 'Cashier Sessions', href: '/dashboard/cashier-sessions', roles: ['manager','admin','super_admin'] },
-  { icon: Receipt, label: 'Corrections', href: '/dashboard/transaction-corrections', roles: ['manager','admin','super_admin'] },
+  { icon: Receipt, label: 'Corrections', href: '/dashboard/transaction-corrections', roles: ['admin', 'super_admin'] },
   {
     icon: Settings,
     label: 'Settings',
