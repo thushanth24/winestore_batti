@@ -1,5 +1,6 @@
 import { movementProductNameKey, movementTemplate } from './itemMovementTemplate';
 import { arrackLayout, maltLayout } from './monthlyStockLayout';
+import { productVolumeMl } from './productVolume';
 
 export const stockClasses = [
   'Malt Liquors', 'Sparkling Wines', 'Other Wine', 'Whisky', 'Brandy', 'Rum',
@@ -53,16 +54,8 @@ for (const [kind, ref, name] of movementTemplate) {
   }
 }
 
-const volumePattern = /(?:^|[^\d.])(\d+(?:\.\d+)?)\s*(ml|cl|l)\b/gi;
-const bareBottleVolume = /\b(180|330|375|500|625|700|750|1000)\)?[.\s]*$/;
-
 function bottleVolume(item: StockItem, workbookMatch: boolean, passionPop: boolean) {
-  if (typeof item.volume_ml === 'number' && Number.isFinite(item.volume_ml) && item.volume_ml > 0) return item.volume_ml;
-  const sizes = new Set([...item.description.matchAll(volumePattern)].map(([, amount, unit]) =>
-    Number(amount) * ({ ml: 1, cl: 10, l: 1000 }[unit.toLowerCase()] ?? 0)));
-  if (sizes.size) return sizes.size === 1 ? sizes.values().next().value : undefined;
-  if (passionPop) return 750;
-  if (workbookMatch) return Number(item.description.match(bareBottleVolume)?.[1]) || undefined;
+  return productVolumeMl(item, workbookMatch, passionPop ? 750 : undefined);
 }
 
 type Volume = {

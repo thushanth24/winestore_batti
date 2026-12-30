@@ -1,4 +1,5 @@
 import { movementProductNameKey, movementTemplate } from './itemMovementTemplate';
+import { productVolumeMl } from './productVolume';
 
 export const quantityColumns = [
   ['last_received', 'Last Rec'],
@@ -17,12 +18,29 @@ export type ItemMovement = Record<Quantity, number> & {
   description: string;
   packing: string;
   item_group: string;
+  volume_ml?: number | null;
 };
 
-export const itemMovementHeaders = ['Item Ref', 'Description', 'Packing', ...quantityColumns.map(([, label]) => label)];
+export const itemMovementHeaders = ['Item Ref', 'Description', 'Packing', ...quantityColumns.flatMap(([, label]) => [label, `${label} (L)`])];
 const title = 'Item Movement Report By Group';
 const shop = 'New Palace Liquor Shop';
-const quantityHeaders = ['', '', '', ...quantityColumns.map(() => 'Quantity')];
+const quantityHeaders = ['', '', '', ...quantityColumns.flatMap(() => ['Quantity', 'Volume (L)'])];
+
+function movementValues(item: ItemMovement, workbookMatch: boolean) {
+  const passionPop = item.item_ref === 'WS-9311471457325' && movementProductNameKey(item.description) === 'passionpop';
+  const ml = ['BAG-50', 'BOX'].includes(item.item_ref) ? 0 : productVolumeMl(item, workbookMatch, passionPop ? 750 : undefined);
+  return quantityColumns.flatMap(([key]) => {
+    const quantity = item[key];
+    const volume = ml === undefined ? null : quantity * ml;
+    return [quantity, quantity === 0 ? 0 : volume];
+  });
+}
+
+function addMovementValues(balance: (number | null)[], values: (number | null)[]) {
+  values.forEach((value, index) => {
+    balance[index] = balance[index] === null || value === null ? null : balance[index] + value;
+  });
+}
 
 // Known catalog spellings for workbook references that do not share the same name.
 const catalogAliases: Readonly<Record<string, readonly string[]>> = {
@@ -111,36 +129,63 @@ export function buildItemMovementExport(items: ItemMovement[]) {
     return catalog.filter(row => aliases.includes(row.name));
   });
 
-  const blankQuantities = () => quantityColumns.map<number | null>(() => null);
-  const totals = blankQuantities();
-  const subtotals: (number | null)[][] = [];
+  const totals: (number | null)[] = quantityColumns.flatMap(() => [0, 0]);
+  const subtotals: { start: number; quantities: (number | null)[] }[] = [];
+  const rows: ExportRow[] = [];
   let productIndex = 0;
-  const rows = movementTemplate.map((row): ExportRow => {
+  for (const row of movementTemplate) {
     const [kind, ref, name] = row;
     if (kind === 'subtotal') {
-      return { kind, cells: ['Subtotal', '', '', ...subtotals.pop()!] };
+      const subtotal = subtotals.pop()!;
+      if (rows.length === subtotal.start + 1) rows.pop();
+      else rows.push({ kind, cells: ['Subtotal', '', '', ...subtotal.quantities] });
+      continue;
     }
     if (kind === 'group' || kind === 'subgroup') {
-      subtotals.push(blankQuantities());
-      return { kind, cells: [ref, name] };
+      subtotals.push({ start: rows.length, quantities: quantityColumns.flatMap(() => [0, 0]) });
+      rows.push({ kind, cells: [ref, name] });
+      continue;
     }
 
     const item = matched.get(productIndex++);
-    const values = item ? quantityColumns.map(([key]) => item[key]) : blankQuantities();
-    if (item) {
-      for (const balance of [totals, ...subtotals]) {
-        values.forEach((value, index) => { balance[index] = (balance[index] ?? 0) + (value ?? 0); });
-      }
+    if (!item) continue;
+    const values = movementValues(item, true);
+    for (const balance of [totals, ...subtotals.map(subtotal => subtotal.quantities)]) {
+      addMovementValues(balance, values);
     }
-    return { kind, cells: [ref, name, 'PCS', ...values] };
-  });
+    rows.push({ kind, cells: [ref, name, 'PCS', ...values] });
+  }
+  const remaining = items.filter(item => !used.has(item.id)).sort((a, b) =>
+    a.item_group.localeCompare(b.item_group) || a.description.localeCompare(b.description)
+      || a.item_ref.localeCompare(b.item_ref) || a.id.localeCompare(b.id));
+  const remainingGroups = new Map<string, ItemMovement[]>();
+  for (const item of remaining) {
+    const group = item.item_group || 'Uncategorized';
+    const groupItems = remainingGroups.get(group) ?? [];
+    groupItems.push(item);
+    remainingGroups.set(group, groupItems);
+  }
+  for (const [group, groupItems] of remainingGroups) {
+    rows.push({ kind: 'group', cells: ['', group] });
+    const subtotal: (number | null)[] = quantityColumns.flatMap(() => [0, 0]);
+    for (const item of groupItems) {
+      const values = movementValues(item, false);
+      addMovementValues(totals, values);
+      addMovementValues(subtotal, values);
+      rows.push({ kind: 'product', cells: [item.item_ref, item.description, item.packing, ...values] });
+    }
+    rows.push({ kind: 'subtotal', cells: ['Subtotal', '', '', ...subtotal] });
+  }
   rows.push({ kind: 'total', cells: ['Total', '', '', ...totals] });
-
-  const outside = items.length - used.size;
-  const notes = [
-    `Matched ${matched.size} of ${templateProducts.length} workbook products. Blank quantities indicate no unique catalog match for this period.`,
-    `Totals include matched rows. ${outside} live catalog items were outside this export or could not be matched uniquely.`,
-  ];
+  const missingVolumes = rows.filter(row => row.kind === 'product' && row.cells.includes(null)).length;
+  // Accumulate millilitres before converting product rows and totals to litres.
+  for (const row of rows) {
+    for (let column = 4; column < row.cells.length; column += 2) {
+      const value = row.cells[column];
+      if (typeof value === 'number') row.cells[column] = Number((value / 1000).toFixed(6));
+    }
+  }
+  const notes = missingVolumes ? [`Product sizes are missing for ${missingVolumes} products. Their volumes and affected volume totals are unavailable.`] : [];
   return { rows, notes };
 }
 
@@ -155,12 +200,12 @@ export async function downloadItemMovementReport(
       [shop], [title], [], ['Location', 'All'], ['Date', from, 'To', to], [],
       itemMovementHeaders, quantityHeaders, ...rows.map(row => row.cells), [], ...notes.map(note => [note]),
     ]);
-    sheet['!cols'] = [{ wch: 14 }, { wch: 58 }, { wch: 12 }, ...quantityColumns.map(() => ({ wch: 14 }))];
+    sheet['!cols'] = [{ wch: 14 }, { wch: 58 }, { wch: 12 }, ...quantityColumns.flatMap(() => [{ wch: 14 }, { wch: 16 }])];
     const merge = (r: number, c: number, endColumn: number) => ({ s: { r, c }, e: { r, c: endColumn } });
     sheet['!merges'] = [
-      merge(0, 0, 9), merge(1, 0, 9),
-      ...rows.flatMap(({ kind }, i) => kind === 'group' || kind === 'subgroup' ? [merge(i + 8, 1, 9)] : []),
-      ...notes.map((_, i) => merge(rows.length + 9 + i, 0, 9)),
+      merge(0, 0, itemMovementHeaders.length - 1), merge(1, 0, itemMovementHeaders.length - 1),
+      ...rows.flatMap(({ kind }, i) => kind === 'group' || kind === 'subgroup' ? [merge(i + 8, 1, itemMovementHeaders.length - 1)] : []),
+      ...notes.map((_, i) => merge(rows.length + 9 + i, 0, itemMovementHeaders.length - 1)),
     ];
     const workbook = xlsx.utils.book_new();
     xlsx.utils.book_append_sheet(workbook, sheet, 'Item Movement');
@@ -169,15 +214,15 @@ export async function downloadItemMovementReport(
   }
 
   const { jsPDF } = await import('jspdf');
-  const doc = new jsPDF({ orientation: 'landscape' });
-  const widths = [21, 86, 16, 21, 23, 21, 20, 21, 24, 24];
+  const doc = new jsPDF({ orientation: 'landscape', format: 'a3' });
+  const widths = [22, 80, 14, ...quantityColumns.flatMap(() => [20, 20])];
   const left = 10;
   const tableWidth = widths.reduce((sum, width) => sum + width, 0);
   const bottom = doc.internal.pageSize.getHeight() - 14;
-  const numberFormat = new Intl.NumberFormat('en-LK', { maximumFractionDigits: 3 });
+  const numberFormat = new Intl.NumberFormat('en-LK', { maximumFractionDigits: 6 });
   let y = 0;
 
-  function cells(values: ExportRow['cells'], height: number, fill?: number) {
+  function cells(values: ExportRow['cells'], height: number, fill?: number, wrap = false) {
     if (fill !== undefined) {
       doc.setFillColor(fill, fill, fill);
       doc.rect(left, y, tableWidth, height, 'F');
@@ -187,7 +232,7 @@ export async function downloadItemMovementReport(
       if (value !== null && value !== '') {
         const text = typeof value === 'number' ? numberFormat.format(value) : value;
         const rightAligned = index >= 3;
-        const parts = index === 1 && values.length > 2 ? doc.splitTextToSize(text, widths[index] - 3) : text;
+        const parts = wrap || (index === 1 && values.length > 2) ? doc.splitTextToSize(text, widths[index] - 3) : text;
         doc.text(parts, rightAligned ? x + widths[index] - 1.5 : x + 1.5, y + 3.5, {
           align: rightAligned ? 'right' : 'left',
         });
@@ -208,7 +253,8 @@ export async function downloadItemMovementReport(
     doc.text(`Location  All     Date  ${from} to ${to}`, left, 24);
     doc.setFont('helvetica', 'bold');
     y = 28;
-    cells(itemMovementHeaders, 5, 225);
+    const headerHeight = Math.max(...itemMovementHeaders.map((label, index) => doc.splitTextToSize(label, widths[index] - 3).length)) * 3.4 + 1.6;
+    cells(itemMovementHeaders, headerHeight, 225, true);
     doc.setFont('helvetica', 'normal');
     cells(quantityHeaders, 5, 240);
   }

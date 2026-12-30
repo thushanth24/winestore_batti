@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { supabase } from '@/integrations/supabase/client';
 import {
-  downloadItemMovementReport, itemMovementHeaders as headers, quantityColumns, type ItemMovement,
+  buildItemMovementExport, downloadItemMovementReport, itemMovementHeaders as headers, type ItemMovement,
 } from '@/lib/itemMovementExport';
 
 type Report = { available_from: string | null; rows: ItemMovement[] | null };
@@ -19,14 +19,8 @@ export function ItemMovementReport() {
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState<'xlsx' | 'pdf' | null>(null);
 
-  const groups = new Map<string, ItemMovement[]>();
-  const totals = quantityColumns.map(() => 0);
-  for (const row of report?.rows ?? []) {
-    const group = groups.get(row.item_group) ?? [];
-    group.push(row);
-    groups.set(row.item_group, group);
-    quantityColumns.forEach(([key], index) => { totals[index] += row[key]; });
-  }
+  const orderedReport = report?.rows?.length ? buildItemMovementExport(report.rows) : null;
+  const totals = orderedReport?.rows.find(row => row.kind === 'total')?.cells.slice(3) ?? [];
 
   async function loadReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -94,35 +88,34 @@ export function ItemMovementReport() {
           <p className="text-sm text-muted-foreground">
             Last Rec is the latest receipt quantity before the start date. Transfers are zero because inventory is tracked across one combined location.
           </p>
-          <p className="text-sm text-muted-foreground">
-            Excel and PDF follow the workbook’s product order. Quantities are blank for products without a unique catalog match.
-          </p>
+          {orderedReport?.notes.map(note => <p key={note} className="text-sm text-muted-foreground">{note}</p>)}
           <div className="overflow-x-auto rounded-md border">
-            <table aria-label="Item movement report by group" className="w-full min-w-[64rem] text-sm">
+            <table aria-label="Item movement report by group" className="w-full min-w-[110rem] text-sm">
               <thead className="bg-muted">
                 <tr>{headers.map((header, index) => (
                   <th scope="col" key={header} className={`whitespace-nowrap p-2 ${index < 3 ? 'text-left' : 'text-right'}`}>{header}</th>
                 ))}</tr>
               </thead>
-              {[...groups].map(([group, rows]) => (
-                <tbody key={group}>
-                  <tr className="border-y bg-muted/50">
-                    <th scope="rowgroup" colSpan={headers.length} className="p-2 text-left">{group}</th>
-                  </tr>
-                  {rows.map(row => (
-                    <tr key={row.id} className="border-b">
-                      <td className="p-2">{row.item_ref}</td>
-                      <th scope="row" className="p-2 text-left font-normal">{row.description}</th>
-                      <td className="p-2">{row.packing}</td>
-                      {quantityColumns.map(([key]) => <td key={key} className="p-2 text-right tabular-nums">{row[key]}</td>)}
+              <tbody>
+                {orderedReport?.rows.filter(row => row.kind !== 'total').map((row, index) => (
+                  row.kind === 'group' || row.kind === 'subgroup' ? (
+                    <tr key={index} className={`border-y ${row.kind === 'group' ? 'bg-muted' : 'bg-muted/50'}`}>
+                      <td className="p-2 font-semibold">{row.cells[0]}</td>
+                      <th colSpan={headers.length - 1} className="p-2 text-left">{row.cells[1]}</th>
                     </tr>
-                  ))}
-                </tbody>
-              ))}
+                  ) : (
+                    <tr key={index} className={`border-b ${row.kind === 'subtotal' ? 'bg-muted/30 font-semibold' : ''}`}>
+                      {row.cells.map((cell, column) => column === 1 ? (
+                        <th key={column} scope="row" className="p-2 text-left font-normal">{cell}</th>
+                      ) : <td key={column} className={`p-2 ${column >= 3 ? 'text-right tabular-nums' : ''}`}>{cell ?? '—'}</td>)}
+                    </tr>
+                  )
+                ))}
+              </tbody>
               <tfoot className="bg-muted font-semibold">
                 <tr>
                   <th scope="row" colSpan={3} className="p-2 text-left">Total</th>
-                  {totals.map((total, index) => <td key={quantityColumns[index][0]} className="p-2 text-right tabular-nums">{total}</td>)}
+                  {totals.map((total, index) => <td key={headers[index + 3]} className="p-2 text-right tabular-nums">{total ?? '—'}</td>)}
                 </tr>
               </tfoot>
             </table>
