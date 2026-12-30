@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { isUntrackedPackaging } from '@/lib/packaging';
 import {
   addDiagnosticBreadcrumb,
   getDeviceId,
@@ -190,19 +191,22 @@ export async function getPOSQueueStatus(): Promise<POSQueueStatus> {
   return { total: operations.length, queued: operations.length - held, held };
 }
 
-export async function getQueuedStockDeltas(): Promise<Map<string, number>> {
+export async function getQueuedStockDeltas(products: { id: string; sku: string }[] = []): Promise<Map<string, number>> {
   const deltas = new Map<string, number>();
+  const untrackedIds = new Set(products.filter(isUntrackedPackaging).map(product => product.id));
   const operations = await listPOSOperations();
   for (const operation of operations) {
     if (operation.kind === 'bottle_purchase') continue;
     const direction = operation.kind === 'return' ? 1 : -1;
     for (const item of operation.items) {
+      if (untrackedIds.has(item.product_id)) continue;
       deltas.set(
         item.product_id,
         (deltas.get(item.product_id) || 0) + direction * item.quantity
       );
     }
     for (const item of operation.returnItems || []) {
+      if (untrackedIds.has(item.product_id)) continue;
       deltas.set(
         item.product_id,
         (deltas.get(item.product_id) || 0) + item.quantity

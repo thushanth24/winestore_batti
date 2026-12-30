@@ -36,6 +36,7 @@ import {
 } from '@/lib/offlinePos';
 import { formatRegisterMoney, printRegisterReceipt, registerReceiptSettlement, RegisterBillTable, RegisterReceiptPrint, type RegisterLine, type RegisterReceipt } from '@/components/pos/RegisterBill';
 import { WINESTORE_RELEASE } from '@/lib/appRelease';
+import { isUntrackedPackaging } from '@/lib/packaging';
 import { posCardTerminals, posCardTerminalLabels, type POSCardTerminal } from '@/lib/posCardTerminals';
 import { drawerDate } from '@/lib/cashierDrawerDate';
 import { displayName } from '@/lib/displayName';
@@ -481,7 +482,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         products.push(...page);
         if (page.length < 500) break;
       }
-      const queuedStockDeltas = await getQueuedStockDeltas();
+      const queuedStockDeltas = await getQueuedStockDeltas(products);
       const nextProducts = products.map((product) => ({
         ...product,
         current_stock: product.current_stock + (queuedStockDeltas.get(product.id) || 0),
@@ -697,6 +698,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   };
 
   const availableProductStock = (product: Product, target: typeof entryMode) => {
+    if (isUntrackedPackaging(product)) return 2147483647;
     const returnedQuantity = returnCart.reduce((sum, line) => sum + (line.product.id === product.id ? line.quantity : 0), 0);
     const otherOutgoingQuantity = target === 'damage'
       ? cart.find((line) => line.product.id === product.id)?.quantity || 0
@@ -705,7 +707,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   };
 
   const addToCart = (product: Product) => {
-    if (entryMode === 'sale' && product.pos_bottle_unit_price === undefined) {
+    if (entryMode === 'sale' && !isUntrackedPackaging(product) && product.pos_bottle_unit_price === undefined) {
       toast({ title: 'Bottle charges unavailable', description: 'Retry item data once the register is online.', variant: 'destructive' });
       return;
     }
@@ -757,7 +759,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       toast({ title: `${name} amount differs`, description: `Remove the existing ${kind} line before entering a different ${kind} amount.`, variant: 'destructive' });
       return;
     }
-    addToCart({ ...packaging, price: amount, packagingPriceOverride: amount });
+    addToCart({ ...packaging, price: amount, packagingPriceOverride: amount, pos_bottle_unit_price: 0 });
     clearSearch();
   };
 
@@ -768,7 +770,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       item.product.id === line.product.id && returnLineKey(item) !== key ? item.quantity : 0
     ), 0);
     const purchase = cart.find(item => item.product.id === line.product.id);
-    if (purchase && purchase.quantity > purchase.product.current_stock + otherReturns + quantity) {
+    if (purchase && !isUntrackedPackaging(purchase.product) && purchase.quantity > purchase.product.current_stock + otherReturns + quantity) {
       toast({ title: 'Return is used in this exchange', description: `Reduce the purchased quantity of ${line.product.name} first`, variant: 'destructive' });
       return false;
     }
@@ -987,7 +989,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
           return { ...line, product: preservePackagingPrice(product, line.product) };
         });
         const nextCart = refreshLines(bill.cart);
-        if (!bill.refundMode && nextCart.some(line => line.product.pos_bottle_unit_price === undefined)) {
+        if (!bill.refundMode && nextCart.some(line => !isUntrackedPackaging(line.product) && line.product.pos_bottle_unit_price === undefined)) {
           throw new Error('Connect this register to refresh bottle charges before resuming this bill.');
         }
         const inactive = nextCart.find(line => line.product.is_active === false);
@@ -1199,7 +1201,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setProducts((currentProducts) => {
       const nextProducts = currentProducts.map((product) => {
         const quantity = quantities.get(product.id);
-        if (!quantity) return product;
+        if (!quantity || isUntrackedPackaging(product)) return product;
         return {
           ...product,
           current_stock: product.current_stock + quantity,
@@ -2172,7 +2174,9 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         <DialogContent className="max-h-[90dvh] max-w-sm overflow-y-auto" onCloseAutoFocus={focusSearchOnDialogClose}>
           <DialogHeader className="pr-6">
             <DialogTitle>Set quantity</DialogTitle>
-            <DialogDescription>{quantityLine?.name} · Current quantity {quantityCartLine?.quantity} · Up to {quantityLimit} available</DialogDescription>
+            <DialogDescription>{quantityLine?.name} · Current quantity {quantityCartLine?.quantity}
+              {quantityCartLine && !isUntrackedPackaging(quantityCartLine.product) && <> · Up to {quantityLimit} available</>}
+            </DialogDescription>
           </DialogHeader>
           <form className="space-y-3" onSubmit={event => {
             event.preventDefault();
