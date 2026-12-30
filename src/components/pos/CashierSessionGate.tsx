@@ -312,7 +312,7 @@ export function CashierSessionGate({ children }: {
       ),
       closeDrawer: (
         <Button ref={closeDrawerButton} type="button" variant="outline" disabled={closeDisabled || busy}
-          className="register-close-drawer col-span-2"
+          className="col-span-2"
           aria-haspopup="dialog" aria-expanded={closeOpen}
           title={closeDisabled ? 'Complete, hold, or clear the current bill before closing.' : undefined}
           onClick={() => {

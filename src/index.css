@@ -159,54 +159,40 @@ html {
 }
 
 @layer components {
+  .register-screen {
+    --register-blue: #2054ba;
+    --register-navy: #04258e;
+    --register-divider: #7e9bdc;
+    --register-lavender: #d6d5fd;
+  }
+
+  .register-screen button:disabled {
+    @apply opacity-100;
+  }
+
   .register-actions button {
-    @apply h-auto min-h-12 min-w-0 gap-1.5 whitespace-normal rounded-md border-indigo-200 bg-gradient-to-b from-white to-indigo-100 px-2 py-2 text-center text-base font-extrabold leading-tight text-slate-950 shadow-sm sm:min-h-14;
-    @apply hover:border-indigo-400 hover:from-indigo-50 hover:to-indigo-200 hover:text-indigo-950 focus-visible:ring-indigo-500 disabled:opacity-60;
+    @apply h-auto min-h-12 min-w-0 gap-1.5 whitespace-normal rounded-md border-[#a6a4e5] bg-[var(--register-lavender)] px-2 py-2 text-center text-base font-extrabold leading-tight text-slate-950 shadow-sm sm:min-h-14;
+    @apply hover:bg-[#e7e6ff] hover:text-slate-950 focus-visible:ring-white;
   }
 
-  .register-actions button svg {
-    @apply text-indigo-700;
+  .register-actions button.register-logout {
+    @apply border-[#ad0101] bg-gradient-to-b from-[#ec0507] to-[#ad0101] text-white;
+    @apply hover:from-[#d50003] hover:to-[#970000] hover:text-white;
   }
 
-  .register-shortcuts button {
-    @apply border-indigo-400 from-indigo-200 to-indigo-300 text-indigo-950;
-    @apply hover:border-indigo-600 hover:from-indigo-100 hover:to-indigo-200;
+  .register-cyan {
+    @apply border-[#049aab] bg-gradient-to-b from-[#03d5e6] to-[#03bed1] text-slate-950;
+    @apply hover:from-[#3de2ef] hover:to-[#16cde0] hover:text-slate-950;
   }
 
-  .register-shortcuts button[data-tone="bottles"] {
-    @apply border-teal-500 from-teal-200 to-teal-300 text-teal-950;
-    @apply hover:border-teal-600 hover:from-teal-100 hover:to-teal-200 hover:text-teal-950 focus-visible:ring-teal-600;
+  .register-payment {
+    @apply border-[#7cd872] bg-gradient-to-b from-[#b4fcaa] to-[#a6f99d] text-slate-950;
+    @apply hover:from-[#cbffc4] hover:to-[#b7fcae] hover:text-slate-950;
   }
 
-  .register-shortcuts button[data-tone="adjustment"] {
-    @apply border-amber-500 from-amber-200 to-amber-300 text-amber-950;
-    @apply hover:border-amber-600 hover:from-amber-100 hover:to-amber-200 hover:text-amber-950 focus-visible:ring-amber-600;
-  }
-
-  .register-shortcuts button[data-tone="reverse"] {
-    @apply border-rose-400 from-rose-200 to-rose-300 text-rose-950;
-    @apply hover:border-rose-500 hover:from-rose-100 hover:to-rose-200 hover:text-rose-950 focus-visible:ring-rose-600;
-  }
-
-  .register-shortcuts button[data-tone] svg {
-    @apply text-current;
-  }
-
-  .register-shortcuts button:disabled {
-    @apply border-slate-300 from-slate-100 to-slate-200 text-slate-700 opacity-100;
-  }
-
-  .register-shortcuts button:disabled svg {
-    @apply text-current;
-  }
-
-  .register-actions button.register-close-drawer {
-    @apply border-rose-300 from-rose-100 to-rose-200 text-rose-950;
-    @apply hover:border-rose-400 hover:from-rose-200 hover:to-rose-300 focus-visible:ring-rose-500;
-  }
-
-  .register-actions button.register-close-drawer:disabled {
-    @apply border-rose-200 from-rose-50 to-rose-100 text-rose-800;
+  .register-payment.register-cash {
+    @apply border-[#08a504] from-[#28f804] to-[#05c203];
+    @apply hover:from-[#59f936] hover:to-[#20d912];
   }
 
   :is(.register-choice, .register-shortcuts button):is([aria-pressed="true"], [aria-expanded="true"]) {

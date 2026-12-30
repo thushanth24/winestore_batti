@@ -106,7 +106,7 @@ export function RegisterBillTable({
     <div className={`flex max-h-[50dvh] flex-1 lg:max-h-none ${actionBelowNavigation ? 'min-h-60' : 'min-h-48'}`}>
       <div ref={scrollRegion} className="min-w-0 flex-1 overflow-auto bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500" role="region" aria-label="Bill items" tabIndex={0}>
         <table className="w-full text-left text-sm">
-          <thead ref={tableHeader} className="sticky top-0 z-10 bg-white text-xs font-semibold text-slate-700 shadow-[0_1px_0_#bae6fd]">
+          <thead ref={tableHeader} className="sticky top-0 z-10 bg-[var(--register-navy)] text-xs font-semibold text-white shadow-[0_1px_0_var(--register-divider)]">
             <tr>
               <th scope="col" className="hidden px-4 py-2.5 sm:table-cell">#</th>
               <th scope="col" className="hidden px-2 py-2.5 md:table-cell">Item code</th>
@@ -204,20 +204,20 @@ export function RegisterBillTable({
         </table>
       </div>
       {(onVoid || onVoidDiscount || actionBelowNavigation) && (
-        <div className="flex w-16 shrink-0 flex-col justify-center gap-3 border-l border-sky-200 bg-sky-50 p-2 sm:w-24 sm:px-3"
+        <div className="flex w-16 shrink-0 flex-col justify-center gap-3 border-l border-[var(--register-divider)] bg-[var(--register-blue)] p-2 sm:w-24 sm:px-3"
           role="group" aria-label="Bill item controls">
           <Button type="button" variant="outline" aria-label="Select previous bill line" title="Select previous bill line"
-            className="h-11 w-full shrink-0 rounded-xl border-sky-500 bg-sky-300 p-0 text-sky-950 shadow-sm hover:bg-sky-200 hover:text-sky-950 focus-visible:ring-sky-600 disabled:border-slate-200 disabled:bg-white disabled:text-slate-500 disabled:opacity-100 sm:h-12"
+            className="register-cyan h-11 w-full shrink-0 rounded-xl p-0 text-slate-950 shadow-sm hover:text-slate-950 focus-visible:ring-white sm:h-12"
             disabled={busy || !previousRow} onClick={() => onSelect(previousRow.key)}>
             <ChevronUp className="!h-6 !w-6" aria-hidden="true" />
           </Button>
           <Button type="button" variant="outline" title={activeRow ? 'Void ' + activeRow.name : 'Select a line to void'}
-            className="h-[3.25rem] w-full shrink-0 rounded-xl border-rose-500 bg-rose-300 p-0.5 text-xs font-bold leading-none text-rose-950 shadow-sm hover:bg-rose-200 hover:text-rose-950 focus-visible:ring-rose-600 disabled:border-rose-200 disabled:bg-rose-50 disabled:text-rose-700 disabled:opacity-100"
+            className="register-cyan h-[3.25rem] w-full shrink-0 rounded-xl p-0.5 text-xs font-bold leading-none text-slate-950 shadow-sm hover:text-slate-950 focus-visible:ring-white"
             disabled={busy || !activeRow?.onRemove} onClick={activeRow?.onRemove}>
             Void
           </Button>
           <Button type="button" variant="outline" aria-label="Select next bill line" title="Select next bill line"
-            className="h-11 w-full shrink-0 rounded-xl border-sky-500 bg-sky-300 p-0 text-sky-950 shadow-sm hover:bg-sky-200 hover:text-sky-950 focus-visible:ring-sky-600 disabled:border-slate-200 disabled:bg-white disabled:text-slate-500 disabled:opacity-100 sm:h-12"
+            className="register-cyan h-11 w-full shrink-0 rounded-xl p-0 text-slate-950 shadow-sm hover:text-slate-950 focus-visible:ring-white sm:h-12"
             disabled={busy || !nextRow} onClick={() => onSelect(nextRow.key)}>
             <ChevronDown className="!h-6 !w-6" aria-hidden="true" />
           </Button>
