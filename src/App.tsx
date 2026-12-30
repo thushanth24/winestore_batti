@@ -43,6 +43,7 @@ const TaxWorkspacePage = lazy(() => import("@/pages/admin/TaxWorkspacePage"));
 const PayrollPage = lazy(() => import("@/pages/management/PayrollPage"));
 const DayClosingPage = lazy(() => import("@/pages/management/DayClosingPage"));
 const StaffAttendancePage = lazy(() => import("@/pages/management/StaffAttendancePage"));
+const StaffManagementPage = lazy(() => import("@/pages/management/StaffManagementPage"));
 const CashierSessionsPage = lazy(() => import("@/pages/management/CashierSessionsPage"));
 const TransactionCorrectionsPage = lazy(() => import("@/pages/management/TransactionCorrectionsPage"));
 const NotFound = lazy(() => import("./pages/NotFound"));
@@ -192,6 +193,10 @@ const router = createBrowserRouter([
   {
     path: "/dashboard/staff-attendance",
     element: <ProtectedRoute allowedRoles={['manager', 'admin', 'super_admin']}><DashboardLayoutWrapper><StaffAttendancePage /></DashboardLayoutWrapper></ProtectedRoute>,
+  },
+  {
+    path: "/dashboard/staff-management",
+    element: <ProtectedRoute allowedRoles={['manager']}><DashboardLayoutWrapper><StaffManagementPage /></DashboardLayoutWrapper></ProtectedRoute>,
   },
   {
     path: "/dashboard/cashier-sessions",

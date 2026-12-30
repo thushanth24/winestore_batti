@@ -39,8 +39,9 @@ Deno.serve(async (request) => {
   if (actorError || !actorAuth.user) return reply({ error: 'Invalid session' }, 401);
   const { data: actor, error: profileError } = await actorClient.from('profiles')
     .select('role,is_active').eq('id', actorAuth.user.id).single();
+  const managerCreatingStaff = actor?.role === 'manager' && role === 'staff';
   if (profileError || !actor?.is_active ||
-      (actor.role !== 'super_admin' && actor.role !== 'admin') ||
+      (actor.role !== 'super_admin' && actor.role !== 'admin' && !managerCreatingStaff) ||
       (actor.role === 'admin' && role === 'admin')) {
     return reply({ error: 'Not authorized to create this account' }, 403);
   }
@@ -53,12 +54,14 @@ Deno.serve(async (request) => {
     : password;
   const { data: created, error: createError } = await serviceClient.auth.admin.createUser({
     email, password: internalPassword, email_confirm: true, user_metadata: { full_name: fullName },
+    ...(managerCreatingStaff ? { app_metadata: { staff_created_by: actorAuth.user.id } } : {}),
   });
   if (createError || !created.user) return reply({ error: createError?.message || 'Account creation failed' }, 400);
 
-  const { error: finalizeError } = await actorClient.rpc('manage_user_account', {
-    p_target_id: created.user.id, p_action: 'create', p_full_name: fullName, p_role: role,
-  });
+  const finalization = { p_target_id: created.user.id, p_action: 'create', p_full_name: fullName };
+  const { error: finalizeError } = managerCreatingStaff
+    ? await actorClient.rpc('manager_manage_staff_account', finalization)
+    : await actorClient.rpc('manage_user_account', { ...finalization, p_role: role });
   if (finalizeError) {
     const { error: cleanupError } = await serviceClient.auth.admin.deleteUser(created.user.id);
     if (cleanupError) console.error('Inactive account cleanup failed', cleanupError);

@@ -87,17 +87,30 @@ interface BottlePrice {
   type: string;
   unit: string;
   price: number;
+  item_ref?: string | null;
+  display_name?: string | null;
+  no_bill_ref?: string | null;
+  no_bill_price?: number | null;
 }
+
+const bottleName = (bottle: BottlePrice) => bottle.display_name ?? `${bottle.type} ${bottle.unit}`;
 
 interface CartLine {
   product: Product;
   quantity: number;
 }
 
-interface RefundLine extends CartLine {
+interface ReturnLine extends CartLine {
+  sourceSaleItemId?: string;
+  remainingQuantity?: number;
+}
+
+interface RefundLine extends ReturnLine {
   sourceSaleItemId: string;
   remainingQuantity: number;
 }
+
+const returnLineKey = (line: ReturnLine) => line.sourceSaleItemId ?? line.product.id;
 
 interface InvoiceRefundItem {
   source_sale_item_id: string;
@@ -135,7 +148,7 @@ interface ParkedBill {
   id: string;
   savedAt: string;
   cart: CartLine[];
-  returnCart: RefundLine[];
+  returnCart: ReturnLine[];
   refundMode?: boolean;
   refundInvoice?: InvoiceSummary | null;
   bottleQuantities: Record<string, number>;
@@ -197,7 +210,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const [scanMessage, setScanMessage] = useState('');
   const [selectedBillLine, setSelectedBillLine] = useState<string | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
-  const [returnCart, setReturnCart] = useState<RefundLine[]>([]);
+  const [returnCart, setReturnCart] = useState<ReturnLine[]>([]);
   const [refundInvoice, setRefundInvoice] = useState<InvoiceSummary | null>(null);
   const [viewedInvoice, setViewedInvoice] = useState<InvoiceSummary | null>(null);
   const [historyRequest, setHistoryRequest] = useState<InvoiceHistoryRequest | null>(null);
@@ -220,6 +233,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const [creditRemainderMethod, setCreditRemainderMethod] = useState<'cash' | 'seylan' | 'dfcc'>('cash');
   const [registerPanel, setRegisterPanel] = useState<'payment' | 'discount' | 'bottles' | null>(null);
   const [entryDraft, setEntryDraft] = useState('');
+  const [quantityLine, setQuantityLine] = useState<RegisterLine | null>(null);
+  const [quantityDraft, setQuantityDraft] = useState('');
   const [appliedCash, setAppliedCash] = useState<string | null>(null);
   const [bottlePadTarget, setBottlePadTarget] = useState<{ bottle: BottlePrice; field: 'quantity' | 'price' } | null>(null);
   const [splitAmounts, setSplitAmounts] = useState(emptySplitAmounts);
@@ -495,14 +510,21 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setBottlePricesLoading(true);
     setBottlePricesRefreshFailed(false);
     try {
-      const { data, error } = await supabase.rpc<BottlePrice>('pos_get_bottle_prices', {});
+      const { data, error } = await supabase.from('bottle_prices')
+        .select('type,unit,price,item_ref,display_name,no_bill_ref,no_bill_price').eq('is_active', true).order('sort_order').order('type')
+        .overrideTypes<BottlePrice[], { merge: false }>();
       let nextPrices = data ?? [];
-      if (error || !nextPrices.length) {
-        const { data: listedPrices, error: listError } = await supabase.from('bottle_prices')
-          .select('type,unit,price').eq('is_active', true).order('sort_order').order('type')
+      if (error) {
+        const { data: catalog, error: catalogError } = await supabase.from('bottle_prices')
+          .select('type,unit,price,item_ref,display_name').eq('is_active', true).order('sort_order').order('type')
           .overrideTypes<BottlePrice[], { merge: false }>();
-        if (listError) throw error ?? listError;
-        nextPrices = listedPrices ?? [];
+        if (catalogError) {
+          const { data: legacyPrices, error: legacyError } = await supabase.rpc<BottlePrice>('pos_get_bottle_prices', {});
+          if (legacyError) throw legacyError;
+          nextPrices = legacyPrices ?? [];
+        } else {
+          nextPrices = catalog ?? [];
+        }
       }
       setBottlePrices(nextPrices);
       setPOSCache('bottle-prices', nextPrices).catch(console.error);
@@ -651,16 +673,20 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     searchInputRef.current?.focus();
   };
 
+  const availableProductStock = (product: Product, target: typeof entryMode) => {
+    const returnedQuantity = returnCart.reduce((sum, line) => sum + (line.product.id === product.id ? line.quantity : 0), 0);
+    const otherOutgoingQuantity = target === 'damage'
+      ? cart.find((line) => line.product.id === product.id)?.quantity || 0
+      : damageCart.find((line) => line.product.id === product.id)?.quantity || 0;
+    return product.current_stock + returnedQuantity - otherOutgoingQuantity;
+  };
+
   const addToCart = (product: Product) => {
     if (entryMode === 'sale' && product.pos_bottle_unit_price === undefined) {
       toast({ title: 'Bottle charges unavailable', description: 'Retry item data once the register is online.', variant: 'destructive' });
       return;
     }
-    const returnedQuantity = returnCart.reduce((sum, line) => sum + (line.product.id === product.id ? line.quantity : 0), 0);
-    const otherOutgoingQuantity = entryMode === 'damage'
-      ? cart.find((line) => line.product.id === product.id)?.quantity || 0
-      : damageCart.find((line) => line.product.id === product.id)?.quantity || 0;
-    const availableStock = product.current_stock + returnedQuantity - otherOutgoingQuantity;
+    const availableStock = availableProductStock(product, entryMode);
     if (entryMode !== 'return' && availableStock <= 0) {
       toast({ title: 'Out of stock', description: `${product.name} has no stock available`, variant: 'destructive' });
       return;
@@ -683,10 +709,11 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setSelectedBillLine(entryMode + ':' + product.id);
   };
 
-  const adjustRefundQuantity = (line: RefundLine, quantity: number) => {
-    if (quantity < 0 || quantity > line.remainingQuantity) return false;
+  const adjustRefundQuantity = (line: ReturnLine, quantity: number) => {
+    if (quantity < 0 || quantity > (line.remainingQuantity ?? 2147483647)) return false;
+    const key = returnLineKey(line);
     const otherReturns = returnCart.reduce((sum, item) => sum + (
-      item.product.id === line.product.id && item.sourceSaleItemId !== line.sourceSaleItemId ? item.quantity : 0
+      item.product.id === line.product.id && returnLineKey(item) !== key ? item.quantity : 0
     ), 0);
     const purchase = cart.find(item => item.product.id === line.product.id);
     if (purchase && purchase.quantity > purchase.product.current_stock + otherReturns + quantity) {
@@ -694,9 +721,9 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       return false;
     }
     setReturnCart(previous => quantity === 0
-      ? previous.filter(item => item.sourceSaleItemId !== line.sourceSaleItemId)
-      : previous.some(item => item.sourceSaleItemId === line.sourceSaleItemId)
-        ? previous.map(item => item.sourceSaleItemId === line.sourceSaleItemId ? { ...line, quantity } : item)
+      ? previous.filter(item => returnLineKey(item) !== key)
+      : previous.some(item => returnLineKey(item) === key)
+        ? previous.map(item => returnLineKey(item) === key ? { ...line, quantity } : item)
         : [...previous, { ...line, quantity }]);
     return true;
   };
@@ -709,11 +736,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
           if (l.product.id !== productId) return l;
           const nextQty = l.quantity + delta;
           if (target === 'return') return { ...l, quantity: nextQty };
-          const returnedQuantity = returnCart.reduce((sum, line) => sum + (line.product.id === productId ? line.quantity : 0), 0);
-          const otherOutgoingQuantity = target === 'damage'
-            ? cart.find((line) => line.product.id === productId)?.quantity || 0
-            : damageCart.find((line) => line.product.id === productId)?.quantity || 0;
-          const availableStock = l.product.current_stock + returnedQuantity - otherOutgoingQuantity;
+          const availableStock = availableProductStock(l.product, target);
           if (nextQty > 0 && nextQty > availableStock) {
             toast({ title: 'Stock limit reached', description: `Only ${availableStock} of ${l.product.name} available`, variant: 'destructive' });
             return l;
@@ -795,7 +818,43 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setBottleNoBill(false);
   };
 
-  const startRefund = () => {
+  const addRegisterReturn = () => {
+    if (entryMode === 'return') {
+      submitCode();
+      return;
+    }
+    const code = searchTerm.trim();
+    const selectedSale = code ? undefined : cart.find(line => selectedBillLine === `sale:${line.product.id}`);
+    const selectedReturn = code ? undefined : returnCart.find(line => selectedBillLine === `return:${returnLineKey(line)}`);
+    const product = code ? findByScan(code) : selectedSale?.product ?? selectedReturn?.product;
+    if (code && !product) {
+      setScanMessage('No item matches this barcode or SKU.');
+      scanCompleteRef.current = true;
+      return;
+    }
+    if (product) {
+      if (returnCart.some(line => line.sourceSaleItemId)) {
+        setScanMessage('This bill has invoice-linked returns. Select further returns in OLDINV.');
+        return;
+      }
+      const existing = returnCart.find(line => line.product.id === product.id);
+      if (!adjustRefundQuantity({ product, quantity: 1 }, (existing?.quantity ?? 0) + 1)) return;
+      if (selectedSale) {
+        setCart(previous => previous.flatMap(line => line.product.id !== product.id ? [line]
+          : line.quantity > 1 ? [{ ...line, quantity: line.quantity - 1 }] : []));
+      }
+      setCompletedBillId(null);
+      setRefundInvoice(null);
+      setSelectedBillLine(selectedSale && selectedSale.quantity > 1 ? `sale:${product.id}` : `return:${product.id}`);
+      clearSearch();
+      return;
+    }
+    if (cart.length || returnCart.length) {
+      setScanMessage('Select a product line or enter a barcode or SKU to add a return.');
+      searchInputRef.current?.focus();
+      return;
+    }
+
     resetRegisterPanel();
     clearSearch();
     resetCreditDetails();
@@ -803,14 +862,27 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setPaymentMethod('cash');
     setDiscount({ mode: 'amount', value: '' });
     setEntryMode('return');
-    setSelectedBillLine(cart.length ? 'return:' + cart[0].product.id : null);
+    setCompletedBillId(null);
+    setSelectedBillLine(null);
+  };
+
+  const continueSaleWithReturns = () => {
+    setReturnCart(cart);
+    setCart([]);
+    setEntryMode('sale');
+    setSelectedBillLine(cart.length ? `return:${cart[0].product.id}` : null);
+    clearSearch();
   };
 
   const bottleKey = (bottle: Pick<BottlePrice, 'type' | 'unit'>) => `${bottle.type}::${bottle.unit}`;
-  const baseBottleUnitPrice = (bottle: BottlePrice) => bottlePriceOverrides[bottleKey(bottle)] ?? Number(bottle.price);
+  const usesNoBillVariant = (bottle: BottlePrice) => bottleNoBill && bottle.no_bill_price != null;
+  const bottleReference = (bottle: BottlePrice) => usesNoBillVariant(bottle) ? bottle.no_bill_ref : bottle.item_ref;
+  const bottlePriceKey = (bottle: BottlePrice) => usesNoBillVariant(bottle) ? `no-bill:${bottleKey(bottle)}` : bottleKey(bottle);
+  const baseBottleUnitPrice = (bottle: BottlePrice) => bottlePriceOverrides[bottlePriceKey(bottle)]
+    ?? Number(usesNoBillVariant(bottle) ? bottle.no_bill_price : bottle.price);
   const bottleUnitPrice = (bottle: BottlePrice) => {
     const price = baseBottleUnitPrice(bottle);
-    return bottleNoBill ? Math.round(Math.round(price * 100) / 2) / 100 : price;
+    return bottleNoBill && !usesNoBillVariant(bottle) ? Math.round(Math.round(price * 100) / 2) / 100 : price;
   };
   const selectedBottles: OfflinePOSBottle[] = bottlePrices
     .map((bottle) => ({
@@ -861,7 +933,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setChangingParkedBill(true);
     try {
       if (bill) {
-        const refreshLines = (lines: CartLine[]) => lines.map(line => {
+        const refreshLines = <T extends CartLine,>(lines: T[]) => lines.map(line => {
           const product = products.find(item => item.id === line.product.id);
           if (!product) throw new Error(`${line.product.name} is no longer available in the catalog.`);
           return { ...line, product };
@@ -872,8 +944,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         }
         const inactive = nextCart.find(line => line.product.is_active === false);
         if (!bill.refundMode && inactive) throw new Error(`${inactive.product.name} is no longer available for sale.`);
-        let nextReturns: RefundLine[] = [];
-        if (bill.returnCart.length) {
+        let nextReturns: ReturnLine[];
+        if (bill.returnCart.some(line => line.sourceSaleItemId)) {
           if (!bill.refundInvoice) throw new Error('Start this refund again by selecting its original invoice in OLDINV.');
           const available = await fetchRefundInvoice(bill.refundInvoice.id);
           nextReturns = bill.returnCart.map(line => {
@@ -883,6 +955,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
             }
             return { ...current, quantity: line.quantity };
           });
+        } else {
+          nextReturns = refreshLines(bill.returnCart);
         }
         if (Object.keys(bill.bottleQuantities).some(key => bill.bottleQuantities[key] > 0 && !bottlePrices.some(item => bottleKey(item) === key))) {
           throw new Error('An empty-bottle price on this bill is no longer available.');
@@ -965,11 +1039,15 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     ? damageCart.map(line => toBillLine(line, 'damage'))
     : [
       ...cart.map(line => toBillLine(line, entryMode)),
-      ...returnCart.map(line => ({ ...toBillLine(line, 'return'), key: line.sourceSaleItemId })),
-      ...selectedBottles.map(bottle => ({
-        key: bottleKey(bottle), code: '', name: bottle.type + ' ' + bottle.unit,
-        kind: 'bottle' as const, unitPrice: bottle.unit_price, quantity: bottle.quantity,
-      })),
+      ...returnCart.map(line => ({ ...toBillLine(line, 'return'), key: returnLineKey(line) })),
+      ...selectedBottles.map(bottle => {
+        const key = bottleKey(bottle);
+        const listing = bottlePrices.find(price => bottleKey(price) === key);
+        return {
+          key, code: listing ? bottleReference(listing) ?? '' : '', name: listing ? bottleName(listing) : `${bottle.type} ${bottle.unit}`,
+          kind: 'bottle' as const, unitPrice: bottle.unit_price, quantity: bottle.quantity,
+        };
+      }),
     ];
   const customer = creditCustomers.find(item => item.id === creditCustomerId);
 
@@ -977,7 +1055,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     if (line.kind === 'bottle') {
       setBottleQuantities(values => ({ ...values, [line.key]: Math.max(0, Math.min(99999, (values[line.key] ?? 0) + delta)) }));
     } else if (line.kind === 'return' && entryMode !== 'return') {
-      const returned = returnCart.find(item => item.sourceSaleItemId === line.key);
+      const returned = returnCart.find(item => returnLineKey(item) === line.key);
       if (returned) adjustRefundQuantity(returned, returned.quantity + delta);
     } else {
       changeQuantity(line.key, delta, line.kind);
@@ -986,7 +1064,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
 
   const voidBillLine = (line: RegisterLine) => {
     if (line.kind === 'return' && entryMode !== 'return') {
-      const returned = returnCart.find(item => item.sourceSaleItemId === line.key);
+      const returned = returnCart.find(item => returnLineKey(item) === line.key);
       if (!returned || !adjustRefundQuantity(returned, 0)) return;
     } else {
       adjustBillLine(line, -line.quantity);
@@ -1183,7 +1261,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         product_id: l.product.id,
         quantity: l.quantity,
         unit_price: l.product.price,
-        source_sale_item_id: l.sourceSaleItemId,
+        ...(l.sourceSaleItemId ? { source_sale_item_id: l.sourceSaleItemId } : {}),
       }));
 
       if (cartTotal > 0 && method === 'credit') {
@@ -1323,7 +1401,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         toast({ title: 'Invalid bottle price', description: `Enter a unit price between Rs 0.01 and Rs ${formatMoney(MAX_BOTTLE_UNIT_PRICE)}.`, variant: 'destructive' });
         return;
       }
-      setBottlePriceOverrides(previous => ({ ...previous, [key]: price }));
+      const priceKey = bottlePriceKey(bottlePadTarget.bottle);
+      setBottlePriceOverrides(previous => ({ ...previous, [priceKey]: price }));
     } else {
       const quantity = Math.min(99999, Number(entryDraft) || 0);
       setBottleQuantities(previous => ({ ...previous, [key]: quantity }));
@@ -1405,7 +1484,9 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     ? { label: 'Credit portion', value: creditPortion, onChange: setCreditPortion }
     : null;
   const bottleField: RegisterNumberField | null = bottlePadTarget
-    ? { label: bottlePadTarget.field === 'price' ? (bottleNoBill ? 'Full bottle price before reduction' : 'Bottle unit price') : 'Bottle quantity', value: entryDraft,
+    ? { label: bottlePadTarget.field === 'price'
+      ? usesNoBillVariant(bottlePadTarget.bottle) ? 'No-bill unit price' : bottleNoBill ? 'Full bottle price before reduction' : 'Bottle unit price'
+      : 'Bottle quantity', value: entryDraft,
       onChange: setEntryDraft, integerOnly: bottlePadTarget.field === 'quantity' }
     : null;
   const numberField = inlineDrawerPanel ? inlineDrawerPanel.field : registerPanel === 'payment' ? paymentField
@@ -1437,6 +1518,13 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     : !searchTerm.trim() || loading || charging || needsClosing;
   const registerActions = cashDrawerAction?.(hasDraft || registerBusy, resetRegisterPanel, registerBusy || registerPanel !== null);
   const billActionsDisabled = registerBusy || registerEntryOpen;
+  const quantityCartLine = quantityLine && (quantityLine.kind === 'damage' ? damageCart : cart)
+    .find(line => line.product.id === quantityLine.key);
+  const quantityLimit = quantityLine && quantityCartLine
+    ? Math.max(0, availableProductStock(quantityCartLine.product, quantityLine.kind === 'damage' ? 'damage' : 'sale'))
+    : 0;
+  const requestedQuantity = Number(quantityDraft);
+  const canSetQuantity = !billActionsDisabled && !needsClosing && requestedQuantity > 0 && requestedQuantity <= quantityLimit;
   const discountShortcutDisabled = totalBeforeDiscount <= 0.01 || entryMode !== 'sale' || registerBusy;
   const selectedDiscountMode = registerPanel === 'discount' ? discountEntryMode : discountAmount > 0 ? discount.mode : null;
   const lookupOpen = shortcutDialog === 'plu';
@@ -1504,9 +1592,9 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 { label: 'Customer', icon: UserRound, tone: 'border-violet-100 bg-violet-50 text-violet-700', value: historyOpen && !displayedReceipt ? '—' : (displayedReceipt ? displayedReceipt.customer : customer?.name) || 'Walk-in' },
                 { label: 'Quantity', icon: Layers3, tone: 'border-sky-100 bg-sky-50 text-sky-800', value: displayedLines.reduce((sum, line) => sum + line.quantity, 0).toLocaleString() },
                 { label: !historyOpen && entryMode === 'damage' ? 'Damage value'
-                    : !historyOpen && entryMode === 'return' ? 'Amount to pay' : 'Total',
+                  : !historyOpen && refundDue ? 'Amount to pay' : 'Total',
                   icon: Wallet, tone: 'border-indigo-700 bg-gradient-to-br from-indigo-700 to-violet-700 text-white', emphasized: true,
-                  value: 'Rs ' + formatMoney(displayedReceipt?.total ?? (historyOpen ? 0 : entryMode === 'damage' ? damageTotal : entryMode === 'return' ? Math.abs(cartTotal) : cartTotal)) },
+                  value: 'Rs ' + formatMoney(displayedReceipt?.total ?? (historyOpen ? 0 : entryMode === 'damage' ? damageTotal : Math.abs(cartTotal))) },
                 { label: 'Paid', icon: CheckCircle2, tone: 'border-emerald-100 bg-emerald-50 text-emerald-800',
                   value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(displayedSettlement?.paid ?? (historyOpen ? 0 : billPaid)), live: true },
                 { label: 'Balance', icon: Scale, tone: 'border-amber-100 bg-amber-50 text-amber-800',
@@ -1549,6 +1637,10 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
             selectedKey={historyOpen ? null : selectedBillLine}
             onSelect={setSelectedBillLine}
             onAdjust={historyOpen || completedBill ? undefined : adjustBillLine}
+            onEditQuantity={historyOpen || completedBill || needsClosing ? undefined : line => {
+              setQuantityDraft('');
+              setQuantityLine(line);
+            }}
             onVoid={historyOpen || completedBill ? undefined : voidBillLine}
             onVoidDiscount={historyOpen || completedBill ? undefined : voidBillDiscount}
             busy={billActionsDisabled || !!completedBill}
@@ -1743,8 +1835,10 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 {registerActions?.payIn}
                 <Button type="button" variant="outline" disabled={billActionsDisabled} title={`Recall a held bill (${parkedBills.length})`} onClick={() => setParkedOpen(true)}>RECALL</Button>
                 <Button type="button" variant="outline" data-tone="reverse" aria-pressed={entryMode === 'return'}
-                  disabled={entryMode !== 'sale' || billActionsDisabled || needsClosing || changingParkedBill || returnCart.length > 0}
-                  title="Return cart items at their catalog prices" onClick={startRefund}>Return</Button>
+                  disabled={entryMode === 'damage' || billActionsDisabled || needsClosing || changingParkedBill || (entryMode === 'return' && !searchTerm.trim())}
+                  title="Return the selected product or the entered barcode or SKU" onClick={addRegisterReturn}>Return</Button>
+                {entryMode === 'return' && <Button type="button" variant="outline" disabled={billActionsDisabled || needsClosing || changingParkedBill}
+                  onClick={continueSaleWithReturns}>Add sale items</Button>}
               </div>
               <div className="grid auto-rows-fr grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                 {registerActions?.payOut}
@@ -1839,7 +1933,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
               </Button>
             ) : cashSettlement ? (
               <div className="space-y-2">
-                {entryMode === 'return' && (
+                {refundDue && (
                   <p className="text-sm font-semibold tabular-nums" aria-live="polite">Cash to pay out · Rs {formatMoney(Math.abs(cartTotal))}</p>
                 )}
                 <Button type="button" variant="secondary" className={`h-11 w-full rounded-xl ${isEvenBottleExchange ? 'bg-emerald-300 text-emerald-950 hover:bg-emerald-200' : 'bg-amber-200 text-amber-950 hover:bg-amber-100'}`}
@@ -1938,6 +2032,31 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         </aside>
       </main>
 
+      <Dialog open={!!quantityLine && !!quantityCartLine} onOpenChange={open => { if (!open) setQuantityLine(null); }}>
+        <DialogContent className="max-h-[90dvh] max-w-sm overflow-y-auto" onCloseAutoFocus={focusSearchOnDialogClose}>
+          <DialogHeader className="pr-6">
+            <DialogTitle>Set quantity</DialogTitle>
+            <DialogDescription>{quantityLine?.name} · Current quantity {quantityCartLine?.quantity} · Up to {quantityLimit} available</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-3" onSubmit={event => {
+            event.preventDefault();
+            if (!canSetQuantity || !quantityLine || !quantityCartLine) return;
+            adjustBillLine(quantityLine, requestedQuantity - quantityCartLine.quantity);
+            setQuantityLine(null);
+          }}>
+            <Input aria-label="New quantity" inputMode="numeric" autoComplete="off" value={quantityDraft}
+              aria-invalid={requestedQuantity > quantityLimit}
+              onChange={event => { if (/^\d{0,10}$/.test(event.target.value)) setQuantityDraft(event.target.value); }} />
+            <RegisterKeypad integerOnly onKey={key => setQuantityDraft(draft => editNumberDraft(draft, key))}
+              onClear={() => setQuantityDraft('')} />
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setQuantityLine(null)}>Cancel</Button>
+              <Button type="submit" disabled={!canSetQuantity}>Set quantity</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!creditPaymentPanel} onOpenChange={open => { if (!open) creditPaymentPanel?.close(); }}>
         {creditPaymentPanel && (
           <DialogContent className="flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-3xl flex-col rounded-xl p-4 sm:p-6"
@@ -1983,7 +2102,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-1">
             {bottlePadTarget && bottleField ? (
               <div className="mx-auto max-w-xs space-y-3">
-                <p className="font-semibold">{bottlePadTarget.bottle.type} {bottlePadTarget.bottle.unit}</p>
+                <p className="font-semibold">{bottleName(bottlePadTarget.bottle)}</p>
                 {renderNumberField(bottleField, 'pos-bottle-number', { autoFocus: true })}
                 <RegisterKeypad
                   onKey={key => bottleField.onChange(editNumberDraft(bottleField.value, key, bottleField.integerOnly))}
@@ -2002,7 +2121,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                     No bill
                   </Button>
                   <p id="pos-no-bill-description" className="text-sm font-medium text-amber-950">
-                    {bottleNoBill ? 'Half price applies to all bottles.' : 'Select for half-price bottles.'}
+                    {bottleNoBill ? 'No-bill return prices apply.' : 'Select to use no-bill return prices.'}
                   </p>
                 </div>
                 {(!bottlePrices.length || bottlePricesRefreshFailed) && (
@@ -2024,10 +2143,13 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                   {bottlePrices.map(bottle => {
                     const key = bottleKey(bottle);
                     const qty = bottleQuantities[key] || 0;
-                    const label = bottle.type + ' ' + bottle.unit;
+                    const label = bottleName(bottle);
+                    const reference = bottleReference(bottle);
                     return (
                       <div className={`rounded-lg border p-2 ${qty ? 'border-teal-400 bg-teal-50' : 'border-slate-200 bg-white'}`} key={key}>
-                        <p className="mb-1.5 text-sm font-bold text-slate-950">{label}</p>
+                        <p className="mb-1.5 text-sm font-bold text-slate-950">
+                          {label}{reference && <span className="ml-2 font-mono text-xs text-slate-600">{reference}</span>}
+                        </p>
                         <div className="flex flex-wrap items-center gap-1">
                           <Button type="button" size="sm" variant="outline" aria-label={'Edit price for ' + label}
                             className="border-indigo-300 bg-indigo-100 font-bold text-indigo-950 hover:bg-indigo-200 hover:text-indigo-950"
@@ -2112,7 +2234,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                   ) : (
                     <>
                       {returnCart.length > 0 && refundInvoice?.id !== viewedInvoice.id && (
-                        <p role="status" className="text-sm text-amber-900">Remove the returns already on the bill before using a different invoice.</p>
+                        <p role="status" className="text-sm text-amber-900">Remove the returns already on the bill before adding returns from this invoice.</p>
                       )}
                       <div className="space-y-2">
                         {refundItems.data.map(line => {

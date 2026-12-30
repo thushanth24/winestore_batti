@@ -45,6 +45,18 @@ declare module '@supabase/supabase-js' {
       params: { p_user_id: string }
     ): Promise<PostgrestResponse<T>>;
 
+    rpc<T>(fn: 'manager_list_staff_accounts', params: Record<string, never>): Promise<PostgrestResponse<T>>;
+
+    rpc(
+      fn: 'manager_manage_staff_account',
+      params: { p_target_id: string; p_action: 'update' | 'activate' | 'deactivate'; p_full_name?: string }
+    ): Promise<PostgrestResponse<never>>;
+
+    rpc(
+      fn: 'manager_manage_staff_pin',
+      params: { p_target_id: string; p_pin: string | null; p_current_pin?: string }
+    ): Promise<PostgrestSingleResponse<string>>;
+
     rpc<T = { email: string }>(
       fn: 'resolve_pin_login',
       params: { p_pin: string }

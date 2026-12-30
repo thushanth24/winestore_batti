@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Plus, Edit, Upload } from 'lucide-react';
 import { usePagination } from '@/hooks/usePagination';
 import { PaginationControls } from '@/components/ui/PaginationControls';
+import { ProductProfile } from '@/components/products/ProductProfile';
 
 interface Product {
   id: string;
@@ -26,6 +27,8 @@ interface Product {
   price: number;
   current_stock: number;
   created_at: string;
+  updated_at: string;
+  pos_bottle_unit_price?: number;
   category_id: string | null;
   categories?: {
     name: string;
@@ -55,6 +58,9 @@ export default function ProductsPage() {
   const [mainFilter, setMainFilter] = useState('all');
   const [formMain, setFormMain] = useState('none');
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [viewedProduct, setViewedProduct] = useState<Product | null>(null);
+  const profileTrigger = useRef<HTMLButtonElement>(null);
+  const productToEditAfterProfile = useRef<Product | null>(null);
   const [formData, setFormData] = useState(EMPTY_PRODUCT_FORM);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -594,7 +600,11 @@ export default function ProductsPage() {
                         <div className="h-10 w-10 rounded-md border border-gray-200 bg-gray-50 shrink-0" />
                       )}
                       <div className="min-w-0">
-                        <div className="text-sm font-medium text-gray-900">{product.name} {product.is_active === false && <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">Inactive</span>}</div>
+                        <div className="text-sm font-medium text-gray-900">
+                          <button type="button" aria-haspopup="dialog" className="whitespace-normal text-left font-semibold text-blue-700 underline-offset-4 hover:underline focus-visible:underline"
+                            onClick={event => { profileTrigger.current = event.currentTarget; setViewedProduct(product); }}>{product.name}</button>
+                          {product.is_active === false && <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">Inactive</span>}
+                        </div>
                         <div className="text-xs text-gray-500">
                           SKU: {product.sku}
                           {product.barcode && <> • Barcode: {product.barcode}</>}
@@ -690,6 +700,22 @@ export default function ProductsPage() {
           )}
         </CardContent>
       </Card>
+      <Dialog open={!!viewedProduct} onOpenChange={open => { if (!open) setViewedProduct(null); }}>
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-4xl overflow-y-auto rounded-xl p-4 sm:p-6"
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            const product = productToEditAfterProfile.current;
+            productToEditAfterProfile.current = null;
+            if (product) openEditDialog(product);
+            else profileTrigger.current?.focus();
+          }}>
+          {viewedProduct && <ProductProfile product={viewedProduct} category={productCategoryLabel(viewedProduct)}
+            onEdit={categoriesReady ? () => {
+              productToEditAfterProfile.current = viewedProduct;
+              setViewedProduct(null);
+            } : undefined} />}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

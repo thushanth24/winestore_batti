@@ -45,12 +45,13 @@ const adjustmentColors = {
 };
 
 export function RegisterBillTable({
-  lines, selectedKey, onSelect, onAdjust, onVoid, onVoidDiscount, emptyMessage, busy, discount, actionBelowNavigation,
+  lines, selectedKey, onSelect, onAdjust, onEditQuantity, onVoid, onVoidDiscount, emptyMessage, busy, discount, actionBelowNavigation,
 }: {
   lines: RegisterLine[];
   selectedKey: string | null;
   onSelect: (key: string) => void;
   onAdjust?: (line: RegisterLine, delta: number) => void;
+  onEditQuantity?: (line: RegisterLine) => void;
   onVoid?: (line: RegisterLine) => void;
   onVoidDiscount?: () => void;
   emptyMessage: string;
@@ -137,9 +138,13 @@ export function RegisterBillTable({
                     </td>
                     <td className="hidden whitespace-nowrap p-2 text-right tabular-nums sm:table-cell">{formatRegisterMoney(line.unitPrice)}</td>
                     <td className="p-2 text-center tabular-nums">
-                      <div className="inline-flex items-center gap-1.5">
+                      <div className="inline-flex items-center gap-2.5 sm:gap-3">
                         {onAdjust && <Button size="icon" type="button" variant="outline" className="h-9 w-9 rounded-lg border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-950" disabled={busy} aria-label={'Decrease ' + line.name} onClick={() => onAdjust(line, -1)}><Minus className="h-4 w-4" /></Button>}
-                        <span className="min-w-4 font-semibold">{line.quantity}</span>
+                        {onEditQuantity && (line.kind === 'sale' || line.kind === 'damage') ? (
+                          <Button type="button" variant="outline" className="h-9 min-w-14 px-2.5 font-semibold tabular-nums sm:min-w-16"
+                            disabled={busy} aria-haspopup="dialog" aria-label={`Set quantity for ${line.name}, currently ${line.quantity}`}
+                            title="Set quantity" onClick={() => onEditQuantity(line)}>{line.quantity}</Button>
+                        ) : <span className="min-w-4 font-semibold">{line.quantity}</span>}
                         {onAdjust && <Button size="icon" type="button" variant="outline" className="h-9 w-9 rounded-lg border-teal-200 bg-teal-50 text-teal-800 hover:border-teal-400 hover:bg-teal-100 hover:text-teal-950" disabled={busy} aria-label={'Increase ' + line.name} onClick={() => onAdjust(line, 1)}><Plus className="h-4 w-4" /></Button>}
                       </div>
                     </td>

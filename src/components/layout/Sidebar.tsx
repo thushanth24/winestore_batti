@@ -71,6 +71,7 @@ const navigationItems: NavigationItem[] = [
   { icon: Activity, label: 'Device Health', href: '/dashboard/device-health' },
   { icon: Users, label: 'Customers & Credit', href: '/dashboard/customers-credit', roles: ['manager'] },
   { icon: CalendarClock, label: 'Staff Attendance', href: '/dashboard/staff-attendance', roles: ['manager', 'admin', 'super_admin'] },
+  { icon: Users, label: 'Staff Management', href: '/dashboard/staff-management', roles: ['manager'] },
   { icon: FileSpreadsheet, label: 'VAT & SSCL', href: '/dashboard/tax' },
   { icon: Receipt, label: 'Payroll', href: '/dashboard/payroll', roles: ['manager', 'admin', 'super_admin'] },
   { icon: FileSpreadsheet, label: 'Day Closing', href: '/dashboard/day-closing', roles: ['manager', 'admin', 'super_admin'] },
