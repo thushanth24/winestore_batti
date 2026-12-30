@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import {
-  Banknote, CheckCircle2, CloudOff, Coins, CreditCard, Hash, Landmark, Layers3,
+  Banknote, Box, CheckCircle2, CloudOff, Coins, CreditCard, Hash, Landmark, Layers3,
   LogOut, Minus, Plus, Recycle, RefreshCw, Scale, Split,
   ShoppingBag, Trash2, UserRound, Wallet, X,
 } from 'lucide-react';
@@ -81,7 +81,13 @@ interface Product {
   price: number;
   pos_bottle_unit_price?: number;
   bagPriceOverride?: number;
+  packagingPriceOverride?: number;
   current_stock: number;
+}
+
+function preservePackagingPrice(product: Product, previous: Product): Product {
+  const enteredPrice = previous.packagingPriceOverride ?? previous.bagPriceOverride;
+  return enteredPrice === undefined ? product : { ...product, price: enteredPrice, packagingPriceOverride: enteredPrice };
 }
 
 interface BottlePrice {
@@ -219,6 +225,10 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const [invoiceSearchText, setInvoiceSearchText] = useState('');
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [damageCart, setDamageCart] = useState<CartLine[]>([]);
+  const [productPayoutOpen, setProductPayoutOpen] = useState(false);
+  const [productPayoutReason, setProductPayoutReason] = useState<'gift' | 'damage' | ''>('');
+  const productPayoutRequest = useRef<{ fingerprint: string; id: string } | null>(null);
+  const submittingProductPayout = useRef(false);
   const [entryMode, setEntryMode] = useState<'sale' | 'damage' | 'return'>('sale');
   const [lastReceipt, setLastReceipt] = useState<RegisterReceipt | null>(null);
   const [printingReceipt, setPrintingReceipt] = useState(false);
@@ -481,8 +491,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       if (refreshDraft) {
         const productsById = new Map(nextProducts.map(product => [product.id, product]));
         setCart(lines => lines.map(line => ({
-          ...line, product: { ...(productsById.get(line.product.id) ?? line.product),
-            ...(line.product.bagPriceOverride !== undefined ? { price: line.product.bagPriceOverride, bagPriceOverride: line.product.bagPriceOverride } : {}) },
+          ...line, product: preservePackagingPrice(productsById.get(line.product.id) ?? line.product, line.product),
         })));
         setReturnCart(lines => lines.map(line => ({
           ...line,
@@ -490,6 +499,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         })));
       }
       setPOSCache('products', nextProducts).catch(console.error);
+      return nextProducts;
     } catch (error) {
       console.error('Error fetching products:', error);
       setCatalogRefreshFailed(true);
@@ -722,24 +732,32 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setSelectedBillLine(entryMode + ':' + product.id);
   };
 
-  const addBagAmount = () => {
+  const addPackagingAmount = async (kind: 'bag' | 'box') => {
+    const sku = kind === 'bag' ? 'BAG-50' : 'BOX';
+    const name = kind === 'bag' ? 'Shopping Bag' : 'Box';
     const amount = Number(searchTerm);
     if (!isNumberDraft(searchTerm) || !Number.isFinite(amount) || amount <= 0 || amount > 999999.99
       || Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) {
-      toast({ title: 'Enter a bag amount', description: 'Type a positive amount with up to two decimal places, then press the bag button.', variant: 'destructive' });
+      toast({ title: `Enter a ${kind} amount`, description: `Type a positive amount with up to two decimal places, then press the ${kind} button.`, variant: 'destructive' });
       return;
     }
-    const bag = products.find(product => product.sku === 'BAG-50' && product.is_active !== false);
-    if (!bag) {
-      toast({ title: 'Shopping Bag unavailable', description: 'Add or activate the Shopping Bag product with Item Ref BAG-50.', variant: 'destructive' });
+    const packaging = products.find(product => product.sku === sku && product.is_active !== false);
+    if (!packaging) {
+      setLoading(true);
+      const refreshedProducts = await fetchProducts();
+      if (refreshedProducts?.some(product => product.sku === sku && product.is_active !== false)) {
+        toast({ title: `${name} is ready`, description: `Product data refreshed. Press the ${kind} button again to add your entered amount.` });
+        return;
+      }
+      toast({ title: `${name} unavailable`, description: `Add or activate the ${name} product with Item Ref ${sku}.`, variant: 'destructive' });
       return;
     }
-    const existing = cart.find(line => line.product.id === bag.id);
+    const existing = cart.find(line => line.product.id === packaging.id);
     if (existing && Number(existing.product.price) !== amount) {
-      toast({ title: 'Bag amount differs', description: 'Remove the existing bag line before entering a different bag amount.', variant: 'destructive' });
+      toast({ title: `${name} amount differs`, description: `Remove the existing ${kind} line before entering a different ${kind} amount.`, variant: 'destructive' });
       return;
     }
-    addToCart({ ...bag, price: amount, bagPriceOverride: amount });
+    addToCart({ ...packaging, price: amount, packagingPriceOverride: amount });
     clearSearch();
   };
 
@@ -966,8 +984,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         const refreshLines = <T extends CartLine,>(lines: T[]) => lines.map(line => {
           const product = products.find(item => item.id === line.product.id);
           if (!product) throw new Error(`${line.product.name} is no longer available in the catalog.`);
-          return { ...line, product: { ...product,
-            ...(line.product.bagPriceOverride !== undefined ? { price: line.product.bagPriceOverride, bagPriceOverride: line.product.bagPriceOverride } : {}) } };
+          return { ...line, product: preservePackagingPrice(product, line.product) };
         });
         const nextCart = refreshLines(bill.cart);
         if (!bill.refundMode && nextCart.some(line => line.product.pos_bottle_unit_price === undefined)) {
@@ -1393,6 +1410,42 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     }
   };
 
+  const recordProductPayout = async () => {
+    if (submittingProductPayout.current || charging || !cart.length || !productPayoutReason) return;
+    submittingProductPayout.current = true;
+    setCharging(true);
+    try {
+      if (!navigator.onLine) throw new Error('Reconnect to record a product payout.');
+      if (!profile?.id) throw new Error('The cashier session is not available.');
+      const session = getCachedCashierSession(profile.id);
+      if (!session || drawerNeedsClosing(session)) throw new Error('Open today’s cash drawer before recording a product payout.');
+      if (returnCart.length || bottleCredit > 0 || entryMode !== 'sale') throw new Error('Complete or clear returns and empty bottles before recording a product payout.');
+      const items = cart.map(line => ({ product_id: line.product.id, quantity: line.quantity,
+        unit_price: Number(line.product.price), bottle_unit_price: line.product.pos_bottle_unit_price ?? 0 }));
+      const fingerprint = JSON.stringify([session.id, productPayoutReason, items]);
+      if (productPayoutRequest.current?.fingerprint !== fingerprint) {
+        productPayoutRequest.current = { fingerprint, id: crypto.randomUUID() };
+      }
+      const { error } = await supabase.rpc('record_pos_product_payout', {
+        p_id: productPayoutRequest.current.id, p_session_id: session.id, p_terminal_id: getDeviceId(),
+        p_reason: productPayoutReason, p_items: items,
+      });
+      if (error) throw error;
+      applyLocalStockMovement('damage', items);
+      clearCart();
+      setProductPayoutOpen(false);
+      setProductPayoutReason('');
+      productPayoutRequest.current = null;
+      toast({ title: 'Product payout recorded', description: 'Stock and expenses have been updated.' });
+      void fetchProducts();
+    } catch (error) {
+      toast({ title: 'Product payout failed', description: error instanceof Error ? error.message : String((error as { message?: string }).message ?? error), variant: 'destructive' });
+    } finally {
+      submittingProductPayout.current = false;
+      setCharging(false);
+    }
+  };
+
   // A standalone bottle purchase records cash leaving the active drawer.
   const handleSubmitBottlePayout = async () => {
     if (selectedBottles.length === 0 || charging) return;
@@ -1702,8 +1755,14 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
               <Button type="button" size="icon" variant="outline" aria-label="Add bag amount" title="Type an amount, then click to add a shopping bag"
                 className="register-cyan h-10 w-11 shrink-0 self-center rounded-lg disabled:opacity-40"
                 disabled={billActionsDisabled || needsClosing || !!completedBill || entryMode !== 'sale' || loading}
-                onClick={addBagAmount}>
+                onClick={() => addPackagingAmount('bag')}>
                 <ShoppingBag className="!h-5 !w-5" aria-hidden="true" />
+              </Button>
+              <Button type="button" size="icon" variant="outline" aria-label="Add box amount" title="Type an amount, then click to add a box"
+                className="register-cyan h-10 w-11 shrink-0 self-center rounded-lg disabled:opacity-40"
+                disabled={billActionsDisabled || needsClosing || !!completedBill || entryMode !== 'sale' || loading}
+                onClick={() => addPackagingAmount('box')}>
+                <Box className="!h-5 !w-5" aria-hidden="true" />
               </Button>
               </>
             )}
@@ -1894,7 +1953,12 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                   onClick={continueSaleWithReturns}>Add sale items</Button>}
               </div>
               <div className="grid auto-rows-fr grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-                {registerActions?.payOut}
+                {cart.length > 0 && entryMode === 'sale' ? (
+                  <Button type="button" variant="outline" aria-haspopup="dialog" aria-expanded={productPayoutOpen}
+                    disabled={billActionsDisabled || needsClosing || changingParkedBill || returnCart.length > 0 || bottleCredit > 0}
+                    title="Record the cart items as Gift or Damage"
+                    onClick={() => { setProductPayoutReason(''); setProductPayoutOpen(true); }}>PAYOUT</Button>
+                ) : registerActions?.payOut}
                 {registerActions?.customerLookup}
                 {registerActions?.customerPayment}
                 <Button type="button" variant="outline" disabled={billActionsDisabled || !isOnline || needsClosing || entryMode !== 'sale'} title="Select a customer for a credit sale" onClick={() => setShortcutDialog('customer')}>CUSTMR</Button>
@@ -2083,6 +2147,27 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         </aside>
       </main>
 
+      <Dialog open={productPayoutOpen} onOpenChange={open => { if (!charging) setProductPayoutOpen(open); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Product payout</DialogTitle>
+            <DialogDescription>Choose a reason for the items in the cart.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="product-payout-reason">Reason</Label>
+            <Select value={productPayoutReason} onValueChange={(value: 'gift' | 'damage') => setProductPayoutReason(value)} disabled={charging}>
+              <SelectTrigger id="product-payout-reason"><SelectValue placeholder="Select a reason" /></SelectTrigger>
+              <SelectContent><SelectItem value="gift">Gift</SelectItem><SelectItem value="damage">Damage</SelectItem></SelectContent>
+            </Select>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={charging} onClick={() => setProductPayoutOpen(false)}>Cancel</Button>
+            <Button type="button" disabled={charging || !productPayoutReason || !isOnline} onClick={() => void recordProductPayout()}>
+              {charging ? 'Recording…' : 'Confirm payout'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={!!quantityLine && !!quantityCartLine} onOpenChange={open => { if (!open) setQuantityLine(null); }}>
         <DialogContent className="max-h-[90dvh] max-w-sm overflow-y-auto" onCloseAutoFocus={focusSearchOnDialogClose}>
           <DialogHeader className="pr-6">

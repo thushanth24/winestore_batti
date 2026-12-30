@@ -68,6 +68,8 @@ export function CashierSessionGate({ children }: {
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [activeDenomination, setActiveDenomination] = useState<string>();
   const [reason, setReason] = useState('');
+  const [payoutEmployee, setPayoutEmployee] = useState('other');
+  const salaryPayout = useRef<{ fingerprint: string; id: string } | null>(null);
   const [expected, setExpected] = useState<number | null>(null);
   const [expectedUnavailable, setExpectedUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -82,6 +84,18 @@ export function CashierSessionGate({ children }: {
   const closeDrawerButton = useRef<HTMLButtonElement>(null);
   const closeDrawerTitle = useRef<HTMLHeadingElement>(null);
   const counted = parseCashCount(counts);
+  const { data: payoutEmployees = [], isFetching: loadingEmployees, error: employeesError, refetch: reloadEmployees } = useQuery({
+    queryKey: ['payout-employees', profile?.id],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.rpc('get_cash_payout_employees').abortSignal(signal);
+      if (error) throw error;
+      const employees = (data ?? []) as Array<{ id: string; full_name: string; role: string }>;
+      return employees.filter(employee => employee.role !== 'manager'
+        || !/^(winestore|wine store|winsetore) manager$/i.test(employee.full_name.trim().replace(/\s+/g, ' ')));
+    },
+    enabled: Boolean(drawer.session) && drawerPanelOpen && action === 'cash_out',
+    retry: false,
+  });
   const difference = expected === null || !counted ? null : Math.round((counted.total - expected) * 100) / 100;
   const openingMismatch = opening !== '' && drawer.assignedOpeningCash !== null && Number(opening) !== drawer.assignedOpeningCash;
   const canOpenDrawer = !busy && /\d/.test(opening) && isNumberDraft(opening) && !openingMismatch;
@@ -154,6 +168,7 @@ export function CashierSessionGate({ children }: {
     setError(null);
     setAmount('');
     setReason('');
+    setPayoutEmployee('other');
     if (nextAction === 'credit_payment') {
       setCustomerId('');
       setCollectionMethod('cash');
@@ -167,10 +182,13 @@ export function CashierSessionGate({ children }: {
     void drawer.expectedCash().then(setExpected, () => setExpectedUnavailable(true));
   };
 
+  const employeePayout = action === 'cash_out' && payoutEmployee !== 'other' && payoutEmployee !== 'gift';
   const canSubmit = !busy && (action === 'close' ? !!counted :
     isNumberDraft(amount) && Number(amount) > 0 && (action === 'credit_payment'
       ? !customersError && payableCustomers.some(customer => customer.id === customerId)
-      : !!reason.trim()));
+      : employeePayout
+        ? !employeesError && payoutEmployees.some(employee => employee.id === payoutEmployee)
+        : (action === 'cash_out' && payoutEmployee === 'gift') || !!reason.trim()));
   const submit = async () => {
     if (!canSubmit || submitting.current) return;
     submitting.current = true;
@@ -201,8 +219,20 @@ export function CashierSessionGate({ children }: {
         void queryClient.invalidateQueries({ queryKey: ['pos-customer-history', drawer.session.id, customerId, 'payments'] });
         toast({ title: 'Credit payment recorded', description: formatCash(Number(amount)) });
       }
-      else await drawer.moveCash(action, Number(amount), reason);
-      setDrawerPanelOpen(false); setAmount(''); setReason(''); setExpected(null); setCustomerId('');
+      else if (employeePayout) {
+        const fingerprint = JSON.stringify([drawer.session.id, payoutEmployee, Number(amount), reason.trim()]);
+        if (salaryPayout.current?.fingerprint !== fingerprint) salaryPayout.current = { fingerprint, id: crypto.randomUUID() };
+        const { error: payoutError } = await supabase.rpc('record_employee_cash_payout', {
+          p_id: salaryPayout.current.id, p_employee: payoutEmployee, p_session_id: drawer.session.id,
+          p_terminal_id: drawer.terminalId, p_amount: Number(amount), p_note: reason.trim(),
+        });
+        if (payoutError) throw payoutError;
+        salaryPayout.current = null;
+        setPayoutEmployee('other');
+        toast({ title: 'Salary payout recorded', description: 'The amount has been deducted from the employee’s remaining salary balance.' });
+      }
+      else await drawer.moveCash(action, Number(amount), action === 'cash_out' && payoutEmployee === 'gift' ? 'Gift' : reason);
+      setDrawerPanelOpen(false); setAmount(''); setReason(''); setExpected(null); setCustomerId(''); setPayoutEmployee('other');
     } catch (err) { setError(message(err)); } finally { submitting.current = false; setBusy(false); }
   };
   const updateCount = (denomination: string, count: string) => {
@@ -256,8 +286,29 @@ export function CashierSessionGate({ children }: {
               onChange={event => { if (isNumberDraft(event.target.value)) setAmount(event.target.value); }} />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="cash-drawer-reason">{action === 'credit_payment' ? 'Note (optional)' : 'Reason'}</Label>
-            <Input id="cash-drawer-reason" value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
+            {action === 'cash_out' && <div className="space-y-1.5 pb-2">
+              <Label htmlFor="payout-reason">Reason</Label>
+              <Select value={payoutEmployee} onValueChange={employee => { setPayoutEmployee(employee); setReason(''); }} disabled={busy}>
+                <SelectTrigger id="payout-reason"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="other">Other reason</SelectItem>
+                  {payoutEmployees.map(employee => <SelectItem key={employee.id} value={employee.id}>
+                    {employee.full_name} ({employee.role === 'manager' ? 'Manager' : 'Staff'})
+                  </SelectItem>)}
+                  <SelectItem value="gift">Gift</SelectItem>
+                </SelectContent>
+              </Select>
+              {loadingEmployees && <p role="status" className="text-sm text-muted-foreground">Loading employees…</p>}
+              {employeesError && <div role="alert" className="text-sm text-red-600">
+                <p>Employee options could not be loaded.</p>
+                <Button type="button" variant="outline" size="sm" disabled={loadingEmployees} onClick={() => void reloadEmployees()}>Retry</Button>
+              </div>}
+              {employeePayout && <p className="text-sm text-muted-foreground">Deducted from this employee’s remaining salary balance.</p>}
+            </div>}
+            {(action !== 'cash_out' || payoutEmployee === 'other') && <>
+              <Label htmlFor="cash-drawer-reason">{action === 'credit_payment' ? 'Note (optional)' : action === 'cash_out' ? 'Other reason' : 'Reason'}</Label>
+              <Input id="cash-drawer-reason" value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
+            </>}
           </div>
         </div>
         {action === 'credit_payment' && (customerLoadError || (!loadingCustomers && !payableCustomers.length && (
