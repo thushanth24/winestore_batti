@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Lock, Mail } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { withTimeout } from '@/lib/async';
+import { enterAppFullscreen, exitAppFullscreen } from '@/lib/appFullscreen';
 
 const SIGN_IN_TIMEOUT_MS = 12000;
 
@@ -36,6 +37,7 @@ export default function LoginPage() {
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    enterAppFullscreen();
     setLoading(true);
 
     let error: { message: string } | null = null;
@@ -53,6 +55,7 @@ export default function LoginPage() {
     }
 
     if (error) {
+      await exitAppFullscreen();
       toast({
         title: 'Error',
         description: error.message,

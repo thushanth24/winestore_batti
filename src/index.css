@@ -160,7 +160,7 @@ html {
 
 @layer components {
   .register-actions button {
-    @apply h-auto min-h-12 min-w-0 gap-1.5 whitespace-normal rounded-md border-indigo-200 bg-gradient-to-b from-white to-indigo-100 px-2 py-2 text-center text-sm font-bold leading-tight text-slate-900 shadow-sm sm:min-h-14;
+    @apply h-auto min-h-12 min-w-0 gap-1.5 whitespace-normal rounded-md border-indigo-200 bg-gradient-to-b from-white to-indigo-100 px-2 py-2 text-center text-base font-extrabold leading-tight text-slate-950 shadow-sm sm:min-h-14;
     @apply hover:border-indigo-400 hover:from-indigo-50 hover:to-indigo-200 hover:text-indigo-950 focus-visible:ring-indigo-500 disabled:opacity-60;
   }
 
@@ -193,7 +193,7 @@ html {
   }
 
   .register-shortcuts button:disabled {
-    @apply border-slate-300 from-slate-100 to-slate-200 text-slate-600 opacity-100;
+    @apply border-slate-300 from-slate-100 to-slate-200 text-slate-700 opacity-100;
   }
 
   .register-shortcuts button:disabled svg {

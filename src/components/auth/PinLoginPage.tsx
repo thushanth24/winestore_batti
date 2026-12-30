@@ -9,6 +9,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { withTimeout } from '@/lib/async';
 import { getDeviceId } from '@/lib/deviceMonitoring';
 import { PIN_LENGTH, isValidPin } from '@/lib/pinPolicy';
+import { enterAppFullscreen, exitAppFullscreen } from '@/lib/appFullscreen';
 
 const REQUEST_TIMEOUT_MS = 12000;
 const PROFILE_WAIT_MS = 15000;
@@ -57,6 +58,7 @@ export default function PinLoginPage() {
   // a lockout attempt.
   const attemptLogin = useCallback(async (enteredPin: string) => {
     if (!isValidPin(enteredPin) || requestInProgress.current) return;
+    enterAppFullscreen();
     requestInProgress.current = true;
     setSubmitting(true);
     setError(null);
@@ -118,6 +120,7 @@ export default function PinLoginPage() {
       return;
     }
 
+    await exitAppFullscreen();
     requestInProgress.current = false;
     setSubmitting(false);
     setPin('');

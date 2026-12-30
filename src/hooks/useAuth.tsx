@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { AuthError, User, Session } from '@supabase/supabase-js';
 import { supabase, SUPABASE_AUTH_STORAGE_KEY } from '@/integrations/supabase/client';
 import { withTimeout } from '@/lib/async';
+import { exitAppFullscreen } from '@/lib/appFullscreen';
 
 export type UserRole = 'super_admin' | 'admin' | 'manager' | 'staff';
 
@@ -181,6 +182,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Valid token, no profile row — an orphaned session, or one whose
         // profile RLS policy hides it. Sign out or the app ping-pongs between
         // the login screen and the protected routes.
+        void exitAppFullscreen();
         setProfileError('Signed in, but this account has no profile record.');
         authGenerationRef.current += 1;
         clearPersistedSession();
@@ -193,6 +195,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const loadedProfile = data as UserProfile;
       if (!loadedProfile.is_active) {
+        void exitAppFullscreen();
         setProfileError('This staff account has been deactivated. Ask an administrator to reactivate it.');
         authGenerationRef.current += 1;
         clearPersistedSession();
@@ -219,6 +222,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authGenerationRef.current += 1;
         applyProfile(null);
         if (event === 'SIGNED_OUT') {
+          void exitAppFullscreen();
           clearPersistedSession();
           setProfileError(null);
         }
@@ -309,6 +313,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = (): Promise<void> => {
     if (signOutInProgressRef.current) return signOutInProgressRef.current;
 
+    void exitAppFullscreen();
     const work = (async () => {
       const accessToken = session?.access_token;
 

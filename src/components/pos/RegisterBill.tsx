@@ -116,7 +116,7 @@ export function RegisterBillTable({
               <th scope="col" className="px-3 py-2.5 text-right sm:pr-4">Amount</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 text-slate-800">
+          <tbody className="text-slate-800 [&>tr>td]:border-2 [&>tr>td]:border-slate-400">
             {lines.map((line, index) => {
               const key = line.kind + ':' + line.key;
               const selected = key === selectedKey;
