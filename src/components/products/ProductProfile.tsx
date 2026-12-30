@@ -15,6 +15,7 @@ interface ProfileProduct {
   barcode: string | null;
   price: number;
   current_stock: number;
+  low_stock_alert?: number;
   is_active?: boolean;
   pos_bottle_unit_price?: number | null;
   image_url?: string | null;
@@ -185,6 +186,7 @@ export function ProductProfile({ product, category, onEdit }: {
         <RecordField label="Barcode" value={product.barcode} code />
         <RecordField label="Item ID" value={product.id} code />
         <RecordField label="Current stock" value={stock} />
+        {canViewMovements && <RecordField label="Low stock alert" value={(product.low_stock_alert ?? 0).toLocaleString('en-LK')} />}
         <RecordField label="Created" value={product.created_at ? dateTime.format(new Date(product.created_at)) : null} />
         <RecordField label="Updated" value={product.updated_at ? dateTime.format(new Date(product.updated_at)) : null} />
       </dl>

@@ -116,7 +116,7 @@ export function RegisterBillTable({
               <th scope="col" className="px-3 py-2.5 text-right sm:pr-4">Amount</th>
             </tr>
           </thead>
-          <tbody className="text-slate-800 [&>tr>td]:border-2 [&>tr>td]:border-slate-400">
+          <tbody className="text-slate-800">
             {lines.map((line, index) => {
               const key = line.kind + ':' + line.key;
               const selected = key === selectedKey;
@@ -181,7 +181,7 @@ export function RegisterBillTable({
             )}
           </tbody>
           {visibleDiscount && (
-            <tfoot className="border-t border-indigo-100 bg-indigo-50 font-semibold text-indigo-950">
+            <tfoot className="bg-indigo-50 font-semibold text-indigo-950">
               <tr ref={discountSelected ? selectedRow : undefined}
                 className={`${discountSelected ? 'bg-indigo-200 shadow-[inset_4px_0_0_#4f46e5]' : 'hover:bg-indigo-100'} ${onVoidDiscount && !busy ? 'cursor-pointer' : ''}`}
                 onClick={onVoidDiscount ? event => selectRowOnClick(event, discountKey) : undefined}>

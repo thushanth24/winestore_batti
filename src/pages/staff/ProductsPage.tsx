@@ -26,6 +26,7 @@ interface Product {
   is_active: boolean;
   price: number;
   current_stock: number;
+  low_stock_alert?: number;
   created_at: string;
   updated_at: string;
   pos_bottle_unit_price?: number;
@@ -42,7 +43,7 @@ interface Category {
 }
 
 const PRODUCT_IMAGE_BUCKET = 'bar-products';
-const EMPTY_PRODUCT_FORM = { name: '', sku: '', barcode: '', price: '', category_id: 'none', image_url: '', is_active: true };
+const EMPTY_PRODUCT_FORM = { name: '', sku: '', barcode: '', price: '', low_stock_alert: '0', category_id: 'none', image_url: '', is_active: true };
 
 export default function ProductsPage() {
   const { compact, pageSize } = useDashboardPageSize(10, 360, 88, 190);
@@ -230,6 +231,12 @@ export default function ProductsPage() {
     e.preventDefault();
     if (formMain !== 'none' && formData.category_id === 'none') return;
 
+    const lowStockAlert = Number(formData.low_stock_alert);
+    if (!formData.low_stock_alert.trim() || !Number.isInteger(lowStockAlert) || lowStockAlert < 0 || lowStockAlert > 2147483647) {
+      toast({ title: 'Invalid low stock alert', description: 'Enter a whole number from 0 to 2,147,483,647.', variant: 'destructive' });
+      return;
+    }
+
     try {
       let imageUrl = formData.image_url || null;
 
@@ -258,6 +265,7 @@ export default function ProductsPage() {
         image_url: imageUrl,
         is_active: formData.is_active,
         price: parseFloat(formData.price),
+        low_stock_alert: lowStockAlert,
         category_id: formData.category_id === 'none' ? null : formData.category_id || null,
         created_by: user?.id,
       };
@@ -319,6 +327,7 @@ export default function ProductsPage() {
       sku: product.sku,
       barcode: product.barcode || '',
       price: product.price.toString(),
+      low_stock_alert: String(product.low_stock_alert ?? 0),
       category_id: product.category_id || 'none',
       image_url: product.image_url || '',
       is_active: product.is_active !== false,
@@ -552,6 +561,13 @@ export default function ProductsPage() {
                   onChange={(e) => setFormData({ ...formData, price: e.target.value })}
                   required
                 />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="low-stock-alert">Low stock alert</Label>
+                <Input id="low-stock-alert" type="number" min="0" max="2147483647" step="1" required
+                  value={formData.low_stock_alert}
+                  onChange={event => setFormData({ ...formData, low_stock_alert: event.target.value })} />
+                <p className="text-sm text-muted-foreground">Alert threshold when stock reaches this quantity or falls below it.</p>
               </div>
               <div className="flex items-center justify-between gap-3 rounded-md border p-3">
                 <div>

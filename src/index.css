@@ -175,9 +175,26 @@ html {
     @apply hover:bg-[#e7e6ff] hover:text-slate-950 focus-visible:ring-white;
   }
 
-  .register-actions button.register-logout {
+  .register-screen .register-shortcuts button:disabled {
+    @apply opacity-40 saturate-50 shadow-none;
+  }
+
+  .register-actions button.register-logout,
+  .register-actions button.register-close-drawer {
     @apply border-[#ad0101] bg-gradient-to-b from-[#ec0507] to-[#ad0101] text-white;
     @apply hover:from-[#d50003] hover:to-[#970000] hover:text-white;
+  }
+
+  .register-actions button.register-empty-bottles {
+    @apply border-teal-400 bg-teal-200 text-teal-950 hover:bg-teal-100 hover:text-teal-950;
+  }
+
+  .register-actions button.register-clear-bill {
+    @apply border-amber-400 bg-amber-200 text-amber-950 hover:bg-amber-100 hover:text-amber-950;
+  }
+
+  .register-actions button.register-print {
+    @apply border-sky-400 bg-sky-200 text-sky-950 hover:bg-sky-100 hover:text-sky-950;
   }
 
   .register-cyan {
@@ -193,6 +210,30 @@ html {
   .register-payment.register-cash {
     @apply border-[#08a504] from-[#28f804] to-[#05c203];
     @apply hover:from-[#59f936] hover:to-[#20d912];
+  }
+
+  .register-payment.register-payment-split {
+    @apply border-violet-400 from-violet-200 to-violet-300 hover:from-violet-100 hover:to-violet-200;
+  }
+
+  .register-payment.register-payment-bank_transfer {
+    @apply border-sky-400 from-sky-200 to-sky-300 hover:from-sky-100 hover:to-sky-200;
+  }
+
+  .register-payment.register-payment-dfcc {
+    @apply border-rose-400 from-rose-200 to-rose-300 hover:from-rose-100 hover:to-rose-200;
+  }
+
+  .register-payment.register-payment-seylan {
+    @apply border-amber-400 from-amber-200 to-amber-300 hover:from-amber-100 hover:to-amber-200;
+  }
+
+  .register-payment.register-payment-credit {
+    @apply border-orange-400 from-orange-200 to-orange-300 hover:from-orange-100 hover:to-orange-200;
+  }
+
+  .register-screen .register-payment:disabled {
+    @apply opacity-40 saturate-50 shadow-none;
   }
 
   :is(.register-choice, .register-shortcuts button):is([aria-pressed="true"], [aria-expanded="true"]) {

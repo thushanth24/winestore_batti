@@ -17,7 +17,7 @@ import { useToast } from '@/hooks/use-toast';
 import {
   Banknote, CheckCircle2, CloudOff, Coins, CreditCard, Hash, Landmark, Layers3,
   LogOut, Minus, Plus, Recycle, RefreshCw, Scale, Split,
-  Trash2, UserRound, Wallet, X,
+  ShoppingBag, Trash2, UserRound, Wallet, X,
 } from 'lucide-react';
 import {
   POS_QUEUE_CHANGED_EVENT,
@@ -80,6 +80,7 @@ interface Product {
   is_active?: boolean;
   price: number;
   pos_bottle_unit_price?: number;
+  bagPriceOverride?: number;
   current_stock: number;
 }
 
@@ -480,7 +481,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       if (refreshDraft) {
         const productsById = new Map(nextProducts.map(product => [product.id, product]));
         setCart(lines => lines.map(line => ({
-          ...line, product: productsById.get(line.product.id) ?? line.product,
+          ...line, product: { ...(productsById.get(line.product.id) ?? line.product),
+            ...(line.product.bagPriceOverride !== undefined ? { price: line.product.bagPriceOverride, bagPriceOverride: line.product.bagPriceOverride } : {}) },
         })));
         setReturnCart(lines => lines.map(line => ({
           ...line,
@@ -720,6 +722,27 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setSelectedBillLine(entryMode + ':' + product.id);
   };
 
+  const addBagAmount = () => {
+    const amount = Number(searchTerm);
+    if (!isNumberDraft(searchTerm) || !Number.isFinite(amount) || amount <= 0 || amount > 999999.99
+      || Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) {
+      toast({ title: 'Enter a bag amount', description: 'Type a positive amount with up to two decimal places, then press the bag button.', variant: 'destructive' });
+      return;
+    }
+    const bag = products.find(product => product.sku === 'BAG-50' && product.is_active !== false);
+    if (!bag) {
+      toast({ title: 'Shopping Bag unavailable', description: 'Add or activate the Shopping Bag product with Item Ref BAG-50.', variant: 'destructive' });
+      return;
+    }
+    const existing = cart.find(line => line.product.id === bag.id);
+    if (existing && Number(existing.product.price) !== amount) {
+      toast({ title: 'Bag amount differs', description: 'Remove the existing bag line before entering a different bag amount.', variant: 'destructive' });
+      return;
+    }
+    addToCart({ ...bag, price: amount, bagPriceOverride: amount });
+    clearSearch();
+  };
+
   const adjustRefundQuantity = (line: ReturnLine, quantity: number) => {
     if (quantity < 0 || quantity > (line.remainingQuantity ?? 2147483647)) return false;
     const key = returnLineKey(line);
@@ -943,7 +966,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         const refreshLines = <T extends CartLine,>(lines: T[]) => lines.map(line => {
           const product = products.find(item => item.id === line.product.id);
           if (!product) throw new Error(`${line.product.name} is no longer available in the catalog.`);
-          return { ...line, product };
+          return { ...line, product: { ...product,
+            ...(line.product.bagPriceOverride !== undefined ? { price: line.product.bagPriceOverride, bagPriceOverride: line.product.bagPriceOverride } : {}) } };
         });
         const nextCart = refreshLines(bill.cart);
         if (!bill.refundMode && nextCart.some(line => line.product.pos_bottle_unit_price === undefined)) {
@@ -1605,26 +1629,26 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       <main className="grid min-h-0 flex-1 gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)] xl:gap-4 xl:p-4">
         <section aria-label={historyOpen ? 'Old invoice' : 'Current bill'} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--register-divider)] bg-[var(--register-blue)] shadow-[0_16px_40px_-24px_rgba(30,41,59,0.42)]">
           <div className="border-b border-[var(--register-divider)] bg-[var(--register-navy)] px-3 pb-3 pt-3 text-white sm:px-4">
-            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+            <dl className="flex flex-nowrap gap-2 overflow-x-auto">
               {[
-                { label: historyOpen ? 'Invoice reference' : 'Last bill reference', icon: Hash, color: 'text-[#ffa3a1]',
+                { label: historyOpen ? 'Invoice reference' : 'Last bill reference', icon: Hash, color: 'text-[#ffa3a1]', largeValue: true,
                   value: historyOpen ? displayedReceipt?.billReference ?? (displayedReceipt ? displayedReceipt.synced ? displayedReceipt.id.slice(0, 8) : 'Awaiting sync' : '—') : latestBillReference },
                 { label: 'Customer', icon: UserRound, value: historyOpen && !displayedReceipt ? '—' : (displayedReceipt ? displayedReceipt.customer : customer?.name) || 'Walk-in' },
-                { label: 'Quantity', icon: Layers3, value: displayedLines.reduce((sum, line) => sum + line.quantity, 0).toLocaleString() },
+                { label: 'Quantity', icon: Layers3, largeValue: true, value: displayedLines.reduce((sum, line) => sum + line.quantity, 0).toLocaleString() },
                 { label: !historyOpen && entryMode === 'damage' ? 'Damage value'
                   : !historyOpen && refundDue ? 'Amount to pay' : 'Total',
-                  icon: Wallet, color: 'text-[#ffa3a1]',
+                  icon: Wallet, color: 'text-[#ffa3a1]', largeValue: true,
                   value: 'Rs ' + formatMoney(displayedReceipt?.total ?? (historyOpen ? 0 : entryMode === 'damage' ? damageTotal : Math.abs(cartTotal))) },
-                { label: 'Paid', icon: CheckCircle2, color: 'text-[#ffa3a1]',
+                { label: 'Paid', icon: CheckCircle2, color: 'text-[#ffa3a1]', largeValue: true,
                   value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(displayedSettlement?.paid ?? (historyOpen ? 0 : billPaid)), live: true },
-                { label: 'Balance', icon: Scale, color: 'text-[#ffa3a1]',
+                { label: 'Balance', icon: Scale, color: 'text-[#ffa3a1]', largeValue: true,
                   value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(displayedSettlement?.balance ?? (historyOpen ? 0 : changeDue)), live: true },
               ].map(stat => (
-                <div key={stat.label} className="min-w-0 rounded-xl border border-[var(--register-divider)] px-2.5 py-2.5">
-                  <dt className="flex items-center gap-1.5 text-xs font-semibold">
+                <div key={stat.label} className="flex shrink-0 grow items-center justify-between gap-2 rounded-xl border border-[var(--register-divider)] px-2.5 py-2.5">
+                  <dt className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold">
                     <stat.icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {stat.label}
                   </dt>
-                  <dd className={`mt-1 truncate text-[0.94rem] font-bold tabular-nums ${stat.color ?? ''}`}
+                  <dd className={`text-right font-bold tabular-nums ${stat.largeValue ? 'whitespace-nowrap text-xl leading-tight sm:text-2xl' : 'max-w-40 truncate text-[0.94rem]'} ${stat.color ?? ''}`}
                     title={stat.value} aria-live={stat.live ? 'polite' : undefined}>{stat.value}</dd>
                 </div>
               ))}
@@ -1665,6 +1689,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
             onVoidDiscount={historyOpen || completedBill ? undefined : voidBillDiscount}
             busy={billActionsDisabled || !!completedBill}
             actionBelowNavigation={!historyOpen && (
+              <>
               <CoinageDialog clerk={displayName(profile?.full_name, 'Cashier')} terminalId={getDeviceId()}
                 onCloseAutoFocus={registerEntryOpen ? undefined : focusSearchOnDialogClose}
                 trigger={
@@ -1674,6 +1699,13 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                     <Coins className="!h-5 !w-5" aria-hidden="true" />
                   </Button>
                 } />
+              <Button type="button" size="icon" variant="outline" aria-label="Add bag amount" title="Type an amount, then click to add a shopping bag"
+                className="register-cyan h-10 w-11 shrink-0 self-center rounded-lg disabled:opacity-40"
+                disabled={billActionsDisabled || needsClosing || !!completedBill || entryMode !== 'sale' || loading}
+                onClick={addBagAmount}>
+                <ShoppingBag className="!h-5 !w-5" aria-hidden="true" />
+              </Button>
+              </>
             )}
             emptyMessage={historyOpen ? historyMessage ?? 'No invoice items.' : loading ? 'Loading item data…' : entryMode === 'return' ? 'Scan a barcode or enter an Item Ref to add a return.' : 'Scan a barcode or enter an Item Ref to add an item.'}
           />
@@ -1828,19 +1860,19 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
 
             {!historyOpen && <div className="register-actions register-shortcuts space-y-2" role="group" aria-label="Register shortcuts">
               <div className="grid auto-rows-fr grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-                <Button type="button" variant="outline" aria-haspopup="dialog" aria-expanded={registerPanel === 'bottles'} disabled={entryMode === 'damage' || registerBusy} onClick={() => {
+                <Button type="button" variant="outline" className="register-empty-bottles" aria-haspopup="dialog" aria-expanded={registerPanel === 'bottles'} disabled={entryMode === 'damage' || registerBusy} onClick={() => {
                   if (registerPanel === 'bottles') return;
                   openRegisterPanel('bottles');
                   void fetchBottlePrices();
                 }}><Recycle /> Empty bottles</Button>
-                <Button type="button" variant="outline" disabled={billActionsDisabled || (!hasDraft && !completedBill && entryMode !== 'return')} onClick={clearCart}>
+                <Button type="button" variant="outline" className={completedBill ? undefined : 'register-clear-bill'} disabled={billActionsDisabled || (!hasDraft && !completedBill && entryMode !== 'return')} onClick={clearCart}>
                   {completedBill ? <><Plus /> New bill</> : <><Trash2 /> Clear bill</>}
                 </Button>
                 <Button type="button" variant="outline" disabled={loading || needsClosing || billActionsDisabled} title="Find an item by name, Item Ref, or barcode" onClick={() => {
                   setLookupTerm(searchTerm);
                   setShortcutDialog('plu');
                 }}>PLEU2</Button>
-                <Button type="button" variant="outline" disabled={!lastReceipt || printingReceipt} title="Print the last receipt"
+                <Button type="button" variant="outline" className="register-print" disabled={!lastReceipt || printingReceipt} title="Print the last receipt"
                   onClick={() => void handlePrintReceipt()}>{printingReceipt ? 'PRINTING…' : 'PRINT'}</Button>
                 <Button type="button" variant="outline" aria-pressed={selectedDiscountMode === 'percentage'}
                   disabled={discountShortcutDisabled} title="Apply a percentage discount" onClick={() => handleDiscountShortcut('percentage')}>DISC.</Button>
@@ -1980,7 +2012,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                   const { icon: Icon, label } = paymentTiles[method];
                   return (
                     <Button key={method} type="button" variant="secondary"
-                      className={`${paymentTileClassName} justify-center gap-1.5 whitespace-normal px-2 leading-tight`}
+                      className={`${paymentTileClassName} register-payment-${method} justify-center gap-1.5 whitespace-normal px-2 leading-tight`}
                       aria-pressed={registerPanel === 'payment' && checkoutMethod === method}
                       disabled={needsClosing || registerBusy || !hasBill || cartTotal <= 0 || !isOnline || (method === 'split' && payableAmount < 0.02)}
                       onClick={() => openPayment(method)}>
@@ -1990,7 +2022,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 })}
                 {posCardTerminals.map(({ method, label }) => (
                   <Button key={method} type="button" variant="secondary"
-                    className={`${paymentTileClassName} justify-start`}
+                    className={`${paymentTileClassName} register-payment-${method} justify-start`}
                     aria-pressed={registerPanel === 'payment' && checkoutMethod === 'card' && selectedCardTerminal === method}
                     disabled={needsClosing || registerBusy || !hasBill || cartTotal <= 0 || !isOnline}
                     onClick={() => chooseCardTerminal(method)}>
@@ -2000,7 +2032,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 {(['cash', 'credit'] as const).map(method => {
                   const { icon: Icon, label } = paymentTiles[method];
                   return (
-                    <Button key={method} type="button" variant="secondary" className={`${paymentTileClassName} justify-start ${method === 'cash' ? 'register-cash' : ''}`}
+                    <Button key={method} type="button" variant="secondary" className={`${paymentTileClassName} justify-start ${method === 'cash' ? 'register-cash' : 'register-payment-credit'}`}
                       aria-pressed={paymentActive && checkoutMethod === method}
                       disabled={needsClosing || registerBusy || !hasBill || cartTotal <= 0 || (method === 'credit' && !isOnline)}
                       onClick={() => openPayment(method)}>
