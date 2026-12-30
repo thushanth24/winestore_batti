@@ -34,7 +34,7 @@ import {
   type OfflinePOSItem,
   type OfflinePOSPayment,
 } from '@/lib/offlinePos';
-import { formatRegisterMoney, registerReceiptSettlement, RegisterBillTable, RegisterReceiptPrint, type RegisterLine, type RegisterReceipt } from '@/components/pos/RegisterBill';
+import { formatRegisterMoney, printRegisterReceipt, registerReceiptSettlement, RegisterBillTable, RegisterReceiptPrint, type RegisterLine, type RegisterReceipt } from '@/components/pos/RegisterBill';
 import { WINESTORE_RELEASE } from '@/lib/appRelease';
 import { posCardTerminals, posCardTerminalLabels, type POSCardTerminal } from '@/lib/posCardTerminals';
 import { drawerDate } from '@/lib/cashierDrawerDate';
@@ -66,7 +66,7 @@ function RegisterClock() {
   }, []);
 
   return (
-    <time dateTime={now.toISOString()} className="whitespace-nowrap text-xs font-semibold tabular-nums text-slate-200">
+    <time dateTime={now.toISOString()} className="whitespace-nowrap text-xs font-semibold tabular-nums text-slate-700">
       {registerDateTime.format(now)}
     </time>
   );
@@ -94,6 +94,7 @@ interface BottlePrice {
 }
 
 const bottleName = (bottle: BottlePrice) => bottle.display_name ?? `${bottle.type} ${bottle.unit}`;
+const numericItemRef = (value: string) => /^\d+$/.test(value) ? value.replace(/^0+(?=\d)/, '') : null;
 
 interface CartLine {
   product: Product;
@@ -219,6 +220,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const [damageCart, setDamageCart] = useState<CartLine[]>([]);
   const [entryMode, setEntryMode] = useState<'sale' | 'damage' | 'return'>('sale');
   const [lastReceipt, setLastReceipt] = useState<RegisterReceipt | null>(null);
+  const [printingReceipt, setPrintingReceipt] = useState(false);
   const [completedBillId, setCompletedBillId] = useState<string | null>(null);
   const completedBill = lastReceipt?.id === completedBillId ? lastReceipt : null;
   const [loading, setLoading] = useState(true);
@@ -539,18 +541,27 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     }
   };
 
-  const findByScan = (code: string) =>
-    products.find((p) => p.barcode === code || p.sku === code);
+  const resolveRegisterCode = (code: string) => {
+    const exact = products.find(product => product.barcode === code || product.sku === code);
+    if (exact) return exact;
+
+    const numericRef = numericItemRef(code);
+    const matches = products.filter(product => numericRef === null
+      ? product.sku.toLowerCase() === code.toLowerCase()
+      : numericItemRef(product.sku) === numericRef);
+    if (matches.length === 1) return matches[0];
+
+    setScanMessage(matches.length > 1
+      ? 'Multiple products match. Enter the full Item Ref or scan the barcode.'
+      : 'No item matches this barcode or Item Ref.');
+    scanCompleteRef.current = true;
+  };
 
   const submitCode = () => {
     const code = searchTerm.trim();
     if (!code || loading || charging || needsClosing) return;
-    const match = findByScan(code);
-    if (!match) {
-      setScanMessage('No item matches this barcode or SKU.');
-      scanCompleteRef.current = true;
-      return;
-    }
+    const match = resolveRegisterCode(code);
+    if (!match) return;
     if (entryMode === 'sale' && match.is_active === false) {
       setScanMessage(match.name + ' is inactive.');
       scanCompleteRef.current = true;
@@ -826,12 +837,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     const code = searchTerm.trim();
     const selectedSale = code ? undefined : cart.find(line => selectedBillLine === `sale:${line.product.id}`);
     const selectedReturn = code ? undefined : returnCart.find(line => selectedBillLine === `return:${returnLineKey(line)}`);
-    const product = code ? findByScan(code) : selectedSale?.product ?? selectedReturn?.product;
-    if (code && !product) {
-      setScanMessage('No item matches this barcode or SKU.');
-      scanCompleteRef.current = true;
-      return;
-    }
+    const product = code ? resolveRegisterCode(code) : selectedSale?.product ?? selectedReturn?.product;
+    if (code && !product) return;
     if (product) {
       if (returnCart.some(line => line.sourceSaleItemId)) {
         setScanMessage('This bill has invoice-linked returns. Select further returns in OLDINV.');
@@ -850,7 +857,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       return;
     }
     if (cart.length || returnCart.length) {
-      setScanMessage('Select a product line or enter a barcode or SKU to add a return.');
+      setScanMessage('Select a product line or enter a barcode or Item Ref to add a return.');
       searchInputRef.current?.focus();
       return;
     }
@@ -1030,6 +1037,17 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const creditRemainder = validCreditPart ? Number((cartTotal - creditPart).toFixed(2)) : null;
 
   const formatMoney = formatRegisterMoney;
+  const handlePrintReceipt = async () => {
+    if (printingReceipt || !lastReceipt) return;
+    setPrintingReceipt(true);
+    try {
+      await printRegisterReceipt();
+    } catch (error) {
+      toast({ title: 'Receipt print failed', description: (error as Error).message, variant: 'destructive' });
+    } finally {
+      setPrintingReceipt(false);
+    }
+  };
   const toBillLine = ({ product, quantity }: CartLine, kind: 'sale' | 'return' | 'damage'): RegisterLine => ({
     key: product.id, code: product.barcode || product.sku, kind, name: product.name,
     unitPrice: Number(product.price), quantity,
@@ -1529,10 +1547,12 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const selectedDiscountMode = registerPanel === 'discount' ? discountEntryMode : discountAmount > 0 ? discount.mode : null;
   const lookupOpen = shortcutDialog === 'plu';
   const lookupQuery = lookupTerm.trim().toLowerCase();
+  const lookupNumericRef = numericItemRef(lookupQuery);
   const lookupMatches = lookupOpen ? products.filter(product => (
     (entryMode !== 'sale' || product.is_active !== false) &&
     (product.name.toLowerCase().includes(lookupQuery) ||
       product.sku.toLowerCase().includes(lookupQuery) ||
+      (lookupNumericRef !== null && numericItemRef(product.sku) === lookupNumericRef) ||
       product.barcode?.toLowerCase().includes(lookupQuery))
   )).slice(0, 50) : [];
 
@@ -1563,7 +1583,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       <Label htmlFor={id}>{field.label}</Label>
       <Input id={id} inputMode={field.integerOnly ? 'numeric' : 'decimal'} autoComplete="off"
         autoFocus={options?.autoFocus} onFocus={options?.onFocus}
-        className={`h-11 bg-white font-mono text-base text-slate-950 ${options?.selected ? 'border-indigo-700 ring-2 ring-indigo-400' : 'border-indigo-200'}`}
+        className={`h-11 bg-sky-50 font-mono text-base text-slate-950 ${options?.selected ? 'border-sky-700 ring-2 ring-sky-400' : 'border-sky-300'}`}
         value={field.value} disabled={registerBusy}
         onChange={event => {
           const value = event.target.value;
@@ -1574,7 +1594,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
 
   return (
     <>
-    <div className="flex min-h-dvh w-full flex-col bg-gradient-to-br from-sky-50 via-slate-100 to-indigo-100/80 text-slate-900 lg:h-dvh lg:overflow-hidden print:hidden"
+    <div className="flex min-h-dvh w-full flex-col bg-sky-100 text-slate-900 lg:h-dvh lg:overflow-hidden print:hidden"
       onClickCapture={completedBill ? () => setCompletedBillId(null) : undefined}>
       {needsClosing && (
         <p role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-900">
@@ -1583,28 +1603,28 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       )}
 
       <main className="grid min-h-0 flex-1 gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)] xl:gap-4 xl:p-4">
-        <section aria-label={historyOpen ? 'Old invoice' : 'Current bill'} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-[0_16px_40px_-24px_rgba(30,41,59,0.42)]">
-          <div className="border-b border-indigo-100/80 bg-gradient-to-br from-white via-white to-indigo-50/70 px-3 pb-3 pt-3 sm:px-4">
+        <section aria-label={historyOpen ? 'Old invoice' : 'Current bill'} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-sky-200 bg-sky-50 shadow-[0_16px_40px_-24px_rgba(30,41,59,0.42)]">
+          <div className="border-b border-sky-200 bg-sky-50 px-3 pb-3 pt-3 sm:px-4">
             <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
               {[
-                { label: historyOpen ? 'Invoice reference' : 'Last bill reference', icon: Hash, tone: 'border-slate-200 bg-slate-50 text-slate-600',
+                { label: historyOpen ? 'Invoice reference' : 'Last bill reference', icon: Hash, tone: 'border-sky-200 bg-sky-100 text-sky-800',
                   value: historyOpen ? displayedReceipt?.billReference ?? (displayedReceipt ? displayedReceipt.synced ? displayedReceipt.id.slice(0, 8) : 'Awaiting sync' : '—') : latestBillReference },
-                { label: 'Customer', icon: UserRound, tone: 'border-violet-100 bg-violet-50 text-violet-700', value: historyOpen && !displayedReceipt ? '—' : (displayedReceipt ? displayedReceipt.customer : customer?.name) || 'Walk-in' },
-                { label: 'Quantity', icon: Layers3, tone: 'border-sky-100 bg-sky-50 text-sky-800', value: displayedLines.reduce((sum, line) => sum + line.quantity, 0).toLocaleString() },
+                { label: 'Customer', icon: UserRound, tone: 'border-sky-200 bg-sky-100 text-sky-800', value: historyOpen && !displayedReceipt ? '—' : (displayedReceipt ? displayedReceipt.customer : customer?.name) || 'Walk-in' },
+                { label: 'Quantity', icon: Layers3, tone: 'border-sky-200 bg-sky-100 text-sky-800', value: displayedLines.reduce((sum, line) => sum + line.quantity, 0).toLocaleString() },
                 { label: !historyOpen && entryMode === 'damage' ? 'Damage value'
                   : !historyOpen && refundDue ? 'Amount to pay' : 'Total',
-                  icon: Wallet, tone: 'border-indigo-700 bg-gradient-to-br from-indigo-700 to-violet-700 text-white', emphasized: true,
+                  icon: Wallet, tone: 'border-sky-300 bg-sky-200 text-sky-950',
                   value: 'Rs ' + formatMoney(displayedReceipt?.total ?? (historyOpen ? 0 : entryMode === 'damage' ? damageTotal : Math.abs(cartTotal))) },
-                { label: 'Paid', icon: CheckCircle2, tone: 'border-emerald-100 bg-emerald-50 text-emerald-800',
+                { label: 'Paid', icon: CheckCircle2, tone: 'border-sky-200 bg-sky-100 text-sky-800',
                   value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(displayedSettlement?.paid ?? (historyOpen ? 0 : billPaid)), live: true },
-                { label: 'Balance', icon: Scale, tone: 'border-amber-100 bg-amber-50 text-amber-800',
+                { label: 'Balance', icon: Scale, tone: 'border-sky-200 bg-sky-100 text-sky-800',
                   value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(displayedSettlement?.balance ?? (historyOpen ? 0 : changeDue)), live: true },
               ].map(stat => (
                 <div key={stat.label} className={`min-w-0 rounded-xl border px-2.5 py-2.5 ${stat.tone}`}>
-                  <dt className={`flex items-center gap-1.5 text-xs font-semibold ${stat.emphasized ? 'text-indigo-100' : ''}`}>
+                  <dt className="flex items-center gap-1.5 text-xs font-semibold">
                     <stat.icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {stat.label}
                   </dt>
-                  <dd className={`mt-1 truncate text-[0.94rem] font-bold tabular-nums ${stat.emphasized ? 'text-white' : 'text-slate-950'}`}
+                  <dd className="mt-1 truncate text-[0.94rem] font-bold tabular-nums text-slate-950"
                     title={stat.value} aria-live={stat.live ? 'polite' : undefined}>{stat.value}</dd>
                 </div>
               ))}
@@ -1655,10 +1675,10 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                   </Button>
                 } />
             )}
-            emptyMessage={historyOpen ? historyMessage ?? 'No invoice items.' : loading ? 'Loading item data…' : entryMode === 'return' ? 'Scan a barcode or enter an SKU to add a return.' : 'Scan a barcode or enter an SKU to add an item.'}
+            emptyMessage={historyOpen ? historyMessage ?? 'No invoice items.' : loading ? 'Loading item data…' : entryMode === 'return' ? 'Scan a barcode or enter an Item Ref to add a return.' : 'Scan a barcode or enter an Item Ref to add an item.'}
           />
 
-          <div className="shrink-0 space-y-3 border-t border-indigo-100 bg-slate-50/70 p-3 sm:px-4 lg:max-h-[65dvh] lg:overflow-y-auto">
+          <div className="shrink-0 space-y-3 border-t border-sky-200 bg-sky-50 p-3 sm:px-4 lg:max-h-[65dvh] lg:overflow-y-auto">
             {!historyOpen && !loading && (catalogRefreshFailed || (!isOnline && products.length === 0)
               || products.some(product => product.pos_bottle_unit_price === undefined)) && (
               <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -1672,7 +1692,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
             )}
 
             {registerEntryOpen && registerPanel !== 'bottles' && !creditPaymentPanel ? (
-              <section aria-labelledby="register-action-title" className="max-h-[42dvh] space-y-3 overflow-y-auto rounded-xl border border-indigo-200 bg-indigo-50/70 p-3">
+              <section aria-labelledby="register-action-title" className="max-h-[42dvh] space-y-3 overflow-y-auto rounded-xl border border-sky-200 bg-sky-100 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 id="register-action-title" className="font-bold text-indigo-950">{actionTitle}</h2>
                   <Button type="button" size="sm" variant="outline" disabled={registerBusy} onClick={() => {
@@ -1687,7 +1707,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                         <div className="space-y-1.5">
                           <Label htmlFor="pos-credit-customer">Customer</Label>
                           <Select value={creditCustomerId} onValueChange={setCreditCustomerId} disabled={charging}>
-                            <SelectTrigger id="pos-credit-customer" className="bg-white"><SelectValue placeholder="Select customer" /></SelectTrigger>
+                            <SelectTrigger id="pos-credit-customer" className="border-sky-300 bg-sky-50"><SelectValue placeholder="Select customer" /></SelectTrigger>
                             <SelectContent>{creditCustomers.map(customer => (
                               <SelectItem key={customer.id} value={customer.id}>{customer.name} (Rs {formatMoney(Number(customer.outstanding_balance))} due)</SelectItem>
                             ))}</SelectContent>
@@ -1696,7 +1716,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                         <div className="space-y-1.5">
                           <Label htmlFor="pos-credit-mode">Credit type</Label>
                           <Select value={creditMode} onValueChange={(value: typeof creditMode) => setCreditMode(value)} disabled={charging}>
-                            <SelectTrigger id="pos-credit-mode" className="bg-white"><SelectValue /></SelectTrigger>
+                            <SelectTrigger id="pos-credit-mode" className="border-sky-300 bg-sky-50"><SelectValue /></SelectTrigger>
                             <SelectContent><SelectItem value="full">Full credit</SelectItem><SelectItem value="partial">Part credit</SelectItem></SelectContent>
                           </Select>
                         </div>
@@ -1704,7 +1724,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                           <div className="space-y-1.5">
                             <Label htmlFor="pos-credit-method">Pay remainder by</Label>
                             <Select value={creditRemainderMethod} onValueChange={(value: typeof creditRemainderMethod) => setCreditRemainderMethod(value)} disabled={charging}>
-                              <SelectTrigger id="pos-credit-method" className="bg-white"><SelectValue /></SelectTrigger>
+                              <SelectTrigger id="pos-credit-method" className="border-sky-300 bg-sky-50"><SelectValue /></SelectTrigger>
                               <SelectContent>
                                 <SelectItem value="cash">Cash</SelectItem>
                                 {posCardTerminals.map(terminal => <SelectItem key={terminal.method} value={terminal.method}>{terminal.label}</SelectItem>)}
@@ -1772,7 +1792,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 )}
               </section>
             ) : (
-            <form className="space-y-2 rounded-xl border border-teal-200 bg-gradient-to-r from-teal-50 to-cyan-50/60 px-2.5 py-2.5 sm:px-3" onSubmit={event => { event.preventDefault(); if (historyOpen) openOldInvoice(); else submitCode(); }}>
+            <form className="space-y-2 rounded-xl border border-sky-200 bg-sky-100 px-2.5 py-2.5 sm:px-3" onSubmit={event => { event.preventDefault(); if (historyOpen) openOldInvoice(); else submitCode(); }}>
               <div className="flex flex-wrap gap-2 sm:flex-nowrap">
                 <div className="relative min-w-[9rem] flex-1">
                   <Input
@@ -1782,17 +1802,17 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                     autoComplete="off"
                     autoCapitalize="off"
                     spellCheck={false}
-                    aria-label={historyOpen ? 'Bill reference' : 'Register input'}
-                    placeholder={historyOpen ? 'Enter bill reference' : 'Scan or enter a value'}
+                    aria-label={historyOpen ? 'Bill reference' : 'Barcode or Item Ref'}
+                    placeholder={historyOpen ? 'Enter bill reference' : 'Scan barcode or enter Item Ref'}
                     value={searchTerm}
                     readOnly={charging}
                     onChange={handleSearchChange}
                     onBlur={refocusSearch}
                     aria-describedby={scanMessage ? 'register-scan-message' : undefined}
-                    className="h-11 rounded-lg border-teal-200 bg-white font-mono text-base text-slate-950 placeholder:text-slate-500 focus-visible:border-teal-600 focus-visible:ring-teal-600"
+                    className="h-11 rounded-lg border-sky-300 bg-sky-50 font-mono text-base text-slate-950 placeholder:text-slate-500 focus-visible:border-sky-600 focus-visible:ring-sky-600"
                   />
                 </div>
-                <Button type="button" variant="outline" className="h-11 gap-1.5 rounded-lg border-teal-200 bg-white px-3 text-teal-950 hover:border-teal-400 hover:bg-teal-100 hover:text-teal-950" disabled={!searchTerm} onClick={clearSearch}><X /> Clear code</Button>
+                <Button type="button" variant="outline" className="h-11 gap-1.5 rounded-lg border-sky-300 bg-sky-50 px-3 text-sky-950 hover:border-sky-400 hover:bg-sky-200 hover:text-sky-950" disabled={!searchTerm} onClick={clearSearch}><X /> Clear code</Button>
                 <Button type="submit" className="h-11 gap-1.5 rounded-lg bg-teal-700 px-3 text-white hover:bg-teal-800" disabled={!historyOpen && (!searchTerm.trim() || loading || charging || needsClosing)}>
                   {historyOpen ? 'OLDINV' : <><Plus /> Add item</>}
                 </Button>
@@ -1816,11 +1836,12 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 <Button type="button" variant="outline" data-tone="reverse" disabled={billActionsDisabled || (!hasDraft && !completedBill && entryMode !== 'return')} onClick={clearCart}>
                   {completedBill ? <><Plus /> New bill</> : <><Trash2 /> Clear bill</>}
                 </Button>
-                <Button type="button" variant="outline" disabled={loading || needsClosing || billActionsDisabled} title="Find an item by name, SKU, or barcode" onClick={() => {
+                <Button type="button" variant="outline" disabled={loading || needsClosing || billActionsDisabled} title="Find an item by name, Item Ref, or barcode" onClick={() => {
                   setLookupTerm(searchTerm);
                   setShortcutDialog('plu');
                 }}>PLEU2</Button>
-                <Button type="button" variant="outline" disabled={!lastReceipt} title="Print the last receipt" onClick={() => window.print()}>PRINT</Button>
+                <Button type="button" variant="outline" disabled={!lastReceipt || printingReceipt} title="Print the last receipt"
+                  onClick={() => void handlePrintReceipt()}>{printingReceipt ? 'PRINTING…' : 'PRINT'}</Button>
                 <Button type="button" variant="outline" data-tone="adjustment" aria-pressed={selectedDiscountMode === 'percentage'}
                   disabled={discountShortcutDisabled} title="Apply a percentage discount" onClick={() => handleDiscountShortcut('percentage')}>DISC.</Button>
                 <Button type="button" variant="outline" data-tone="adjustment" aria-pressed={selectedDiscountMode === 'amount'}
@@ -1836,7 +1857,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 <Button type="button" variant="outline" disabled={billActionsDisabled} title={`Recall a held bill (${parkedBills.length})`} onClick={() => setParkedOpen(true)}>RECALL</Button>
                 <Button type="button" variant="outline" data-tone="reverse" aria-pressed={entryMode === 'return'}
                   disabled={entryMode === 'damage' || billActionsDisabled || needsClosing || changingParkedBill || (entryMode === 'return' && !searchTerm.trim())}
-                  title="Return the selected product or the entered barcode or SKU" onClick={addRegisterReturn}>Return</Button>
+                  title="Return the selected product or the entered barcode or Item Ref" onClick={addRegisterReturn}>Return</Button>
                 {entryMode === 'return' && <Button type="button" variant="outline" disabled={billActionsDisabled || needsClosing || changingParkedBill}
                   onClick={continueSaleWithReturns}>Add sale items</Button>}
               </div>
@@ -1853,17 +1874,17 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         </section>
 
         <aside aria-label="Register controls" className="min-h-0 space-y-2 lg:flex lg:flex-col lg:gap-2 lg:space-y-0 lg:overflow-y-auto">
-          <header className="shrink-0 space-y-0.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5">
+          <header className="shrink-0 space-y-0.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5">
             <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-              <h1 className="text-sm font-bold tracking-tight text-white">
+              <h1 className="text-sm font-bold tracking-tight text-slate-950">
                 {historyOpen ? 'Old invoice' : completedBill ? (completedBill.synced ? 'Completed bill' : 'Bill awaiting sync')
                   : entryMode === 'damage' ? 'Record damage' : entryMode === 'return' ? 'Refund' : returnCart.length > 0 ? (cart.length ? 'Sale and returns' : 'Refund') : 'Current bill'}
               </h1>
               <RegisterClock />
             </div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              {profile?.full_name && <span className="min-w-0 break-words text-xs font-medium text-slate-200">{profile.full_name}</span>}
-              <span className="whitespace-nowrap text-xs tabular-nums text-slate-200">Version {WINESTORE_RELEASE}</span>
+              {profile?.full_name && <span className="min-w-0 break-words text-xs font-medium text-slate-700">{profile.full_name}</span>}
+              <span className="whitespace-nowrap text-xs tabular-nums text-slate-700">Version {WINESTORE_RELEASE}</span>
               {entryMode === 'damage' && <Badge variant="outline" className="border-rose-200 bg-rose-50 text-rose-900">Damage mode</Badge>}
               {!historyOpen && returnCart.length > 0 && refundInvoice && (
                 <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-950">
@@ -1910,7 +1931,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
               )}
             </div>
           </header>
-          <section aria-label={historyOpen ? 'Invoice navigation' : 'Checkout'} className={`shrink-0 rounded-2xl border border-indigo-800/75 bg-gradient-to-br from-[#17213f] via-[#232757] to-[#35245c] p-2 text-white shadow-[0_16px_34px_-24px_rgba(49,46,129,0.85)] ${!historyOpen && showPaymentMethods ? 'lg:flex lg:flex-col lg:grow-[3]' : ''}`}>
+          <section aria-label={historyOpen ? 'Invoice navigation' : 'Checkout'} className={`shrink-0 rounded-2xl border border-sky-200 bg-sky-50 p-2 text-slate-900 shadow-sm ${!historyOpen && showPaymentMethods ? 'lg:flex lg:flex-col lg:grow-[3]' : ''}`}>
             {historyOpen ? (
               <div className="grid grid-cols-2 gap-2">
                 <Button type="button" variant="secondary" className="h-11" disabled={!canNavigateHistory || historyAtEnd === 'older'}
@@ -1945,7 +1966,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
             ) : splitOpen ? (
               <div className="grid grid-cols-2 content-center gap-x-2 gap-y-3 px-1 py-2 lg:grow" role="group" aria-label="Split payment amounts">
                 {splitFields.map(field => (
-                  <div key={field.method} className="min-w-0 text-sm font-semibold text-white">
+                  <div key={field.method} className="min-w-0 text-sm font-semibold">
                     {renderNumberField(field, 'pos-split-' + field.method, {
                       selected: splitField === field.method,
                       onFocus: () => setSplitField(field.method),
@@ -2188,7 +2209,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
             <DialogDescription>Select an item to add it to the current bill.</DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label htmlFor="register-lookup">Product name, SKU, or barcode</Label>
+            <Label htmlFor="register-lookup">Product name, Item Ref, or barcode</Label>
             <Input id="register-lookup" value={lookupTerm} autoComplete="off" onChange={event => setLookupTerm(event.target.value)} />
           </div>
           <div className="max-h-[50dvh] space-y-1 overflow-y-auto">

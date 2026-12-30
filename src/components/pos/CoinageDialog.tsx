@@ -7,7 +7,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { cashDenominations, formatCash, parseCashCount } from '@/lib/dailyCashWorksheet';
 import { isNumberDraft } from './RegisterKeypad';
-import { formatRegisterMoney, RegisterPrintReceipt, RegisterPrintTotal } from './RegisterBill';
+import { formatRegisterMoney, printRegisterReceipt, RegisterPrintReceipt, RegisterPrintTotal } from './RegisterBill';
 
 export function CoinageDialog({ trigger, clerk, terminalId, onCloseAutoFocus }: {
   trigger: ReactElement;
@@ -17,6 +17,8 @@ export function CoinageDialog({ trigger, clerk, terminalId, onCloseAutoFocus }: 
 }) {
   const [open, setOpen] = useState(false);
   const [counts, setCounts] = useState<Record<string, string>>({});
+  const [printing, setPrinting] = useState(false);
+  const [printError, setPrintError] = useState('');
   const counted = parseCashCount(counts);
   const rows = cashDenominations.map(value => {
     const count = counted?.counts[value] ?? 0;
@@ -27,8 +29,24 @@ export function CoinageDialog({ trigger, clerk, terminalId, onCloseAutoFocus }: 
   const total = counted?.total ?? 0;
 
   const changeOpen = (next: boolean) => {
-    if (!next) setCounts({});
+    if (!next) {
+      setCounts({});
+      setPrintError('');
+    }
     setOpen(next);
+  };
+
+  const printCoinage = async () => {
+    if (printing || !printRows.length) return;
+    setPrinting(true);
+    setPrintError('');
+    try {
+      await printRegisterReceipt('coinage');
+    } catch (error) {
+      setPrintError(error instanceof Error ? error.message : 'The coinage receipt could not be printed.');
+    } finally {
+      setPrinting(false);
+    }
   };
 
   return (
@@ -67,13 +85,14 @@ export function CoinageDialog({ trigger, clerk, terminalId, onCloseAutoFocus }: 
             </tbody>
           </table>
         </div>
+        {printError && <p className="px-5 py-2 text-sm text-destructive" role="alert">{printError}</p>}
         <DialogFooter className="gap-2 border-t bg-slate-50 px-5 py-4 sm:items-center sm:justify-between sm:space-x-0">
           <p className="text-base font-bold tabular-nums" aria-live="polite">Total {formatCash(total)}</p>
           <div className="flex gap-2">
             <Button type="button" variant="outline" disabled={!Object.values(counts).some(Boolean)}
               onClick={() => setCounts({})}>Clear</Button>
-            <Button type="button" disabled={!printRows.length} onClick={() => window.print()}>
-              <Printer aria-hidden="true" /> Print
+            <Button type="button" disabled={!printRows.length || printing} onClick={() => void printCoinage()}>
+              <Printer aria-hidden="true" /> {printing ? 'Printing…' : 'Print'}
             </Button>
           </div>
         </DialogFooter>

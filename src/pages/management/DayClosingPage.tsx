@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Check, ChevronDown, Clock3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -107,6 +108,7 @@ export default function DayClosingPage({ cashierSessionsHref = '/dashboard/cashi
   cashierSessionsHref?: string;
   readOnly?: boolean;
 }) {
+  const queryClient = useQueryClient();
   const [date, setDate] = useState(today);
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState('');
@@ -140,6 +142,7 @@ export default function DayClosingPage({ cashierSessionsHref = '/dashboard/cashi
       });
       if (failure) throw failure;
       setReload(value => value + 1);
+      void queryClient.invalidateQueries({ queryKey: ['safe-money'] });
     });
   }
 

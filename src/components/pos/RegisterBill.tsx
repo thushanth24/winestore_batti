@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Barcode, ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { posCardTerminalLabels } from '@/lib/posCardTerminals';
+import { sendReceiptToDirectPrinter, usesDirectReceiptPrinter } from '@/lib/directReceiptPrinting';
 import './registerReceipt.css';
 
 export interface RegisterLine {
@@ -103,9 +104,9 @@ export function RegisterBillTable({
 
   return (
     <div className={`flex max-h-[50dvh] flex-1 lg:max-h-none ${actionBelowNavigation ? 'min-h-60' : 'min-h-48'}`}>
-      <div ref={scrollRegion} className="min-w-0 flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500" role="region" aria-label="Bill items" tabIndex={0}>
+      <div ref={scrollRegion} className="min-w-0 flex-1 overflow-auto bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500" role="region" aria-label="Bill items" tabIndex={0}>
         <table className="w-full text-left text-sm">
-          <thead ref={tableHeader} className="sticky top-0 z-10 bg-slate-800 text-xs font-semibold text-white shadow-[0_1px_0_#334155]">
+          <thead ref={tableHeader} className="sticky top-0 z-10 bg-white text-xs font-semibold text-slate-700 shadow-[0_1px_0_#bae6fd]">
             <tr>
               <th scope="col" className="hidden px-4 py-2.5 sm:table-cell">#</th>
               <th scope="col" className="hidden px-2 py-2.5 md:table-cell">Item code</th>
@@ -123,11 +124,11 @@ export function RegisterBillTable({
               return (
                 <Fragment key={key}>
                   <tr ref={selected ? selectedRow : undefined}
-                    className={`${selected ? 'bg-indigo-100 shadow-[inset_4px_0_0_#4f46e5]' : 'even:bg-slate-50/50'} ${rowInteraction}`}
+                    className={`text-xs leading-4 ${selected ? 'bg-indigo-100 shadow-[inset_4px_0_0_#4f46e5]' : ''} ${rowInteraction}`}
                     onClick={canSelectItems ? event => selectRowOnClick(event, key) : undefined}>
-                    <td className="hidden px-4 py-2 tabular-nums text-slate-500 sm:table-cell">{index + 1}</td>
-                    <td className="hidden max-w-40 break-all px-2 py-2 font-mono text-xs text-slate-600 md:table-cell">{line.code || '—'}</td>
-                    <td className="px-3 py-2">
+                    <td className="hidden px-4 py-1 tabular-nums text-slate-500 sm:table-cell">{index + 1}</td>
+                    <td className="hidden max-w-40 break-all px-2 py-1 font-mono text-slate-600 md:table-cell">{line.code || '—'}</td>
+                    <td className="px-3 py-1">
                       {canSelectItems ? (
                         <button type="button" className={`text-left font-semibold underline-offset-4 hover:underline focus-visible:underline ${selected ? 'text-indigo-800' : 'text-slate-900'}`} aria-pressed={selected} onClick={() => onSelect(key)} disabled={busy}>
                           {line.name}
@@ -136,33 +137,33 @@ export function RegisterBillTable({
                       {line.kind !== 'sale' && <span className={`mt-0.5 block w-fit rounded-full px-2 py-0.5 text-xs font-medium ${adjustmentColors[line.kind]}`}>{kindLabels[line.kind]}</span>}
                       <span className="block text-xs tabular-nums text-slate-500 sm:hidden">Rs {formatRegisterMoney(line.unitPrice)} each</span>
                     </td>
-                    <td className="hidden whitespace-nowrap p-2 text-right tabular-nums sm:table-cell">{formatRegisterMoney(line.unitPrice)}</td>
-                    <td className="p-2 text-center tabular-nums">
+                    <td className="hidden whitespace-nowrap px-2 py-1 text-right tabular-nums sm:table-cell">{formatRegisterMoney(line.unitPrice)}</td>
+                    <td className="px-2 py-1 text-center tabular-nums">
                       <div className="inline-flex items-center gap-2.5 sm:gap-3">
                         {onAdjust && <Button size="icon" type="button" variant="outline" className="h-9 w-9 rounded-lg border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-950" disabled={busy} aria-label={'Decrease ' + line.name} onClick={() => onAdjust(line, -1)}><Minus className="h-4 w-4" /></Button>}
                         {onEditQuantity && (line.kind === 'sale' || line.kind === 'damage') ? (
-                          <Button type="button" variant="outline" className="h-9 min-w-14 px-2.5 font-semibold tabular-nums sm:min-w-16"
+                          <Button type="button" variant="outline" className="h-9 min-w-14 px-2.5 text-xs font-semibold tabular-nums sm:min-w-16"
                             disabled={busy} aria-haspopup="dialog" aria-label={`Set quantity for ${line.name}, currently ${line.quantity}`}
                             title="Set quantity" onClick={() => onEditQuantity(line)}>{line.quantity}</Button>
                         ) : <span className="min-w-4 font-semibold">{line.quantity}</span>}
                         {onAdjust && <Button size="icon" type="button" variant="outline" className="h-9 w-9 rounded-lg border-teal-200 bg-teal-50 text-teal-800 hover:border-teal-400 hover:bg-teal-100 hover:text-teal-950" disabled={busy} aria-label={'Increase ' + line.name} onClick={() => onAdjust(line, 1)}><Plus className="h-4 w-4" /></Button>}
                       </div>
                     </td>
-                    <td className={`whitespace-nowrap px-3 py-2 text-right font-bold tabular-nums sm:pr-4 ${lineAmount(line) < 0 ? 'text-amber-800' : 'text-slate-900'}`}>{formatRegisterMoney(lineAmount(line))}</td>
+                    <td className={`whitespace-nowrap px-3 py-1 text-right font-bold tabular-nums sm:pr-4 ${lineAmount(line) < 0 ? 'text-amber-800' : 'text-slate-900'}`}>{formatRegisterMoney(lineAmount(line))}</td>
                   </tr>
                   {!!line.bottleUnitPrice && (
-                    <tr className={`${selected ? 'bg-indigo-100' : 'bg-slate-50'} text-slate-600 ${rowInteraction}`}
+                    <tr className={`${selected ? 'bg-indigo-100' : ''} text-xs leading-4 text-slate-600 ${rowInteraction}`}
                       title={canSelectItems ? 'Select ' + line.name : undefined}
                       onClick={canSelectItems ? event => selectRowOnClick(event, key) : undefined}>
                       <td className="hidden sm:table-cell" />
                       <td className="hidden md:table-cell" />
-                      <td className="py-2 pl-6 pr-3">
+                      <td className="py-1 pl-6 pr-3">
                         Bottle charge
                         <span className="block text-xs tabular-nums sm:hidden">Rs {formatRegisterMoney(line.bottleUnitPrice)} each</span>
                       </td>
-                      <td className="hidden p-2 text-right tabular-nums sm:table-cell">{formatRegisterMoney(line.bottleUnitPrice)}</td>
-                      <td className="p-2 text-center tabular-nums">{line.quantity}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums sm:pr-4">{formatRegisterMoney(line.bottleUnitPrice * line.quantity)}</td>
+                      <td className="hidden px-2 py-1 text-right tabular-nums sm:table-cell">{formatRegisterMoney(line.bottleUnitPrice)}</td>
+                      <td className="px-2 py-1 text-center tabular-nums">{line.quantity}</td>
+                      <td className="whitespace-nowrap px-3 py-1 text-right tabular-nums sm:pr-4">{formatRegisterMoney(line.bottleUnitPrice * line.quantity)}</td>
                     </tr>
                   )}
                 </Fragment>
@@ -203,7 +204,7 @@ export function RegisterBillTable({
         </table>
       </div>
       {(onVoid || onVoidDiscount || actionBelowNavigation) && (
-        <div className="flex w-16 shrink-0 flex-col justify-center gap-3 border-l border-indigo-200 bg-gradient-to-b from-slate-50 to-indigo-50/80 p-2 sm:w-24 sm:px-3"
+        <div className="flex w-16 shrink-0 flex-col justify-center gap-3 border-l border-sky-200 bg-sky-50 p-2 sm:w-24 sm:px-3"
           role="group" aria-label="Bill item controls">
           <Button type="button" variant="outline" aria-label="Select previous bill line" title="Select previous bill line"
             className="h-11 w-full shrink-0 rounded-xl border-sky-500 bg-sky-300 p-0 text-sky-950 shadow-sm hover:bg-sky-200 hover:text-sky-950 focus-visible:ring-sky-600 disabled:border-slate-200 disabled:bg-white disabled:text-slate-500 disabled:opacity-100 sm:h-12"
@@ -248,7 +249,7 @@ export function RegisterPrintReceipt({ date, terminalId, clerk, details, childre
   coinage?: boolean;
 }) {
   return createPortal(
-    <section className={coinage ? 'register-receipt register-coinage-receipt' : 'register-receipt'}
+    <section className={`register-receipt ${coinage ? 'register-coinage-receipt' : 'register-sale-receipt'}`}
       aria-label={coinage ? 'Coinage printout' : 'Receipt'}>
       <header>
         <h1>New Palace Liquor Shop</h1>
@@ -274,6 +275,32 @@ export function RegisterPrintReceipt({ date, terminalId, clerk, details, childre
     </section>,
     document.body,
   );
+}
+
+export async function printRegisterReceipt(kind: 'sale' | 'coinage' = 'sale') {
+  const pageName = `register-${kind}-receipt`;
+  const receipt = document.querySelector<HTMLElement>(`body > .${pageName}`);
+  if (!receipt) return;
+  if (usesDirectReceiptPrinter()) {
+    await sendReceiptToDirectPrinter(receipt);
+    return;
+  }
+
+  receipt.classList.add('register-receipt-measuring');
+  const heightPx = receipt.getBoundingClientRect().height;
+  receipt.classList.remove('register-receipt-measuring');
+
+  // Match the 80 mm roll and 2 mm margins used by the receipt styles.
+  const heightMm = Math.ceil(heightPx * 25.4 / 96 + 4) + 1;
+  const ruleId = `register-${kind}-page-size`;
+  let pageRule = document.getElementById(ruleId);
+  if (!pageRule) {
+    pageRule = document.createElement('style');
+    pageRule.id = ruleId;
+    document.head.append(pageRule);
+  }
+  pageRule.textContent = `@page ${pageName} { size: 80mm ${heightMm}mm; margin: 2mm; }`;
+  window.print();
 }
 
 export function RegisterPrintTotal({ label, value, quantity }: { label: string; value: number; quantity?: number }) {

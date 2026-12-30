@@ -17,7 +17,18 @@ import { supabase } from '@/integrations/supabase/client';
 
 type Direction = 'deposit' | 'withdrawal';
 type Draft = { id: string; description: string; amount: string };
-type Entry = { id: string; entry_date: string; description: string; amount: number };
+type Entry = { id: string; entry_date: string; description: string; amount: number; day_closing_date?: string | null };
+type SafeDay = {
+  date: string;
+  opening_cash: number;
+  deposits: number;
+  withdrawals: number;
+  expected_cash: number;
+  counted_cash: number | null;
+  difference: number | null;
+  counted_at: string | null;
+  close_blocker?: string | null;
+};
 
 const historyPageSize = 10;
 const maxAmount = 999999999999.99;
@@ -25,6 +36,7 @@ const currency = new Intl.NumberFormat('en-LK', { style: 'currency', currency: '
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Colombo' }).format(new Date());
 const newDraft = (): Draft => ({ id: crypto.randomUUID(), description: '', amount: '' });
 const validAmount = (value: string) => /^\d*(?:\.\d{1,2})?$/.test(value) && Number(value) > 0 && Number(value) <= maxAmount;
+const validSafeCount = (value: string) => /^\d{1,12}(?:\.\d{1,2})?$/.test(value) && Number(value) <= maxAmount;
 
 function SafeMovements({ direction, active, readOnly }: { direction: Direction; active: boolean; readOnly: boolean }) {
   const deposit = direction === 'deposit';
@@ -51,14 +63,17 @@ function SafeMovements({ direction, active, readOnly }: { direction: Direction; 
     queryFn: async ({ signal }) => {
       if (!canRead) throw new Error('Safe Money is available to managers and admins.');
       const from = (page - 1) * historyPageSize;
-      const request = supabase.from('safe_money_entries').select('id,entry_date,description,amount', { count: 'exact' })
-        .eq('direction', direction);
-      if (filterDate) request.eq('entry_date', filterDate);
-      const { data, count, error } = await request
-        .order('entry_date', { ascending: false }).order('created_at', { ascending: false }).order('id', { ascending: false })
-        .range(from, from + historyPageSize - 1).abortSignal(signal);
+      const loadEntries = (columns: string) => {
+        const request = supabase.from('safe_money_entries').select(columns, { count: 'exact' }).eq('direction', direction);
+        if (filterDate) request.eq('entry_date', filterDate);
+        return request.order('entry_date', { ascending: false }).order('created_at', { ascending: false }).order('id', { ascending: false })
+          .range(from, from + historyPageSize - 1).abortSignal(signal).overrideTypes<Entry[], { merge: false }>();
+      };
+      const columns = 'id,entry_date,description,amount';
+      const result = await loadEntries(`${columns},day_closing_date`);
+      const { data, count, error } = result.error?.code === '42703' ? await loadEntries(columns) : result;
       if (error) throw error;
-      return { rows: (data ?? []) as Entry[], totalPages: Math.ceil((count ?? 0) / historyPageSize) };
+      return { rows: data ?? [], totalPages: Math.ceil((count ?? 0) / historyPageSize) };
     },
   });
 
@@ -198,8 +213,9 @@ function SafeMovements({ direction, active, readOnly }: { direction: Direction; 
                   <TableCell className="min-w-24 break-words">{row.description}</TableCell>
                   <TableCell className="whitespace-nowrap text-right tabular-nums">{currency.format(Number(row.amount))}</TableCell>
                   {canEdit && <TableCell className="pr-2 text-right">
-                    <Button type="button" variant="ghost" size="icon" aria-label={`Edit ${direction}: ${row.description}`} disabled={busy}
-                      onClick={() => { setEditing(row); setEditError(''); }}><Pencil className="size-4" /></Button>
+                    {row.day_closing_date ? <span className="whitespace-nowrap text-xs text-muted-foreground">From Day Closing</span>
+                      : <Button type="button" variant="ghost" size="icon" aria-label={`Edit ${direction}: ${row.description}`} disabled={busy}
+                        onClick={() => { setEditing(row); setEditError(''); }}><Pencil className="size-4" /></Button>}
                   </TableCell>}
                 </TableRow>)}</TableBody>
               </Table>
@@ -233,9 +249,123 @@ function SafeMovements({ direction, active, readOnly }: { direction: Direction; 
   </div>;
 }
 
+function SafeDayClosing({ active, readOnly }: { active: boolean; readOnly: boolean }) {
+  const { profile } = useAuth();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const [date, setDate] = useState(today);
+  const [countedCash, setCountedCash] = useState('');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const canRead = profile?.is_active && (profile.role === 'manager' || profile.role === 'admin');
+  const canClose = canRead && !readOnly && profile.role === 'manager';
+  const queryKey = ['safe-money', profile?.id, profile?.role, 'safe-day', date];
+  const day = useQuery({
+    queryKey,
+    enabled: active && Boolean(canRead),
+    queryFn: async ({ signal }) => {
+      const { data, error: failure } = await supabase.rpc('get_safe_cash_day', { p_date: date }).abortSignal(signal);
+      if (failure) throw failure;
+      return data as SafeDay;
+    },
+  });
+  const summary = day.data;
+  const closed = Boolean(summary?.counted_at);
+  const difference = summary && validSafeCount(countedCash)
+    ? (Math.round(Number(countedCash) * 100) - Math.round(summary.expected_cash * 100)) / 100 : null;
+
+  async function closeSafeDay() {
+    if (busy || !canClose || !summary || closed || summary.close_blocker || !validSafeCount(countedCash)) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { data, error: failure } = await supabase.rpc('close_safe_cash_day', {
+        p_date: date, p_counted_cash: Number(countedCash), p_expected_safe_cash: summary.expected_cash,
+      });
+      if (failure) throw failure;
+      queryClient.setQueryData(queryKey, data as SafeDay);
+      setConfirmOpen(false);
+      setCountedCash('');
+      toast({ title: 'Safe day closed' });
+    } catch (failure) {
+      const message = (failure as { message?: string })?.message ?? 'Could not close the safe day.';
+      setError(message);
+      if (message.startsWith('Safe cash has changed.')) {
+        setConfirmOpen(false);
+        void day.refetch();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Card className="max-w-3xl">
+    <CardHeader className="flex flex-wrap gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <CardTitle className="text-lg">Safe cash closing</CardTitle>
+      <Label className="grid gap-1.5">Safe date
+        <Input type="date" value={date} max={today()} disabled={busy} onChange={event => {
+          if (!event.target.value || event.target.value > today()) return;
+          setDate(event.target.value);
+          setCountedCash('');
+          setError('');
+        }} />
+      </Label>
+    </CardHeader>
+    <CardContent className="space-y-4">
+      {day.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading safe cash…</p>
+        : day.isError ? <div className="flex flex-wrap items-center gap-2" role="alert">
+          <p className="text-sm text-destructive">Could not load safe cash.</p>
+          <Button type="button" variant="outline" onClick={() => void day.refetch()}>Retry</Button>
+        </div> : summary && <>
+          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+            {([
+              ['Opening safe cash', summary.opening_cash], ['Deposits', summary.deposits],
+              ['Withdrawals', summary.withdrawals], ['Expected safe cash', summary.expected_cash],
+              ...(closed ? [['Final safe cash', summary.counted_cash], ['Difference', summary.difference]] : []),
+            ] as [string, number | null][]).map(([label, amount]) => <div key={label}>
+              <dt className="text-sm text-muted-foreground">{label}</dt>
+              <dd className="font-semibold tabular-nums">{amount === null ? 'Unrecorded' : currency.format(amount)}</dd>
+            </div>)}
+          </dl>
+          {closed && <p className="text-sm font-medium text-emerald-800" role="status">Safe day closed</p>}
+          {summary.close_blocker && <p className="text-sm text-muted-foreground">{summary.close_blocker}</p>}
+          {canClose && !closed && !summary.close_blocker && <form className="space-y-3" onSubmit={event => {
+            event.preventDefault();
+            if (!validSafeCount(countedCash)) return;
+            setError('');
+            setConfirmOpen(true);
+          }}>
+            <Label className="grid max-w-xs gap-1.5">Counted safe cash (Rs)
+              <Input type="number" inputMode="decimal" min="0" max={maxAmount} step="0.01" value={countedCash} required
+                disabled={busy} onChange={event => setCountedCash(event.target.value)} />
+            </Label>
+            {difference !== null && <p aria-live="polite" className="text-sm">Difference <strong>{currency.format(difference)}</strong></p>}
+            <p className="text-sm text-muted-foreground">Record all deposits and withdrawals for this date before closing the safe.</p>
+            <Button type="submit" disabled={busy || day.isFetching || !validSafeCount(countedCash)}>Close safe day</Button>
+          </form>}
+        </>}
+      {error && !confirmOpen && <p className="text-sm text-destructive" role="alert">{error}</p>}
+    </CardContent>
+    <Dialog open={confirmOpen} onOpenChange={open => { if (!busy) setConfirmOpen(open); }}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Close safe cash for {date}?</DialogTitle>
+          <DialogDescription>Finalize the safe count of {currency.format(Number(countedCash))}. Further deposits or withdrawals cannot be posted to this safe date.</DialogDescription>
+        </DialogHeader>
+        {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmOpen(false)}>Cancel</Button>
+          <Button type="button" disabled={busy} onClick={() => void closeSafeDay()}>{busy ? 'Closing…' : 'Confirm safe close'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </Card>;
+}
+
 export default function SafeMoneyPage({ readOnly = false }: { readOnly?: boolean }) {
   const [params, setParams] = useSearchParams();
-  const active = params.get('tab') === 'withdrawal' ? 'withdrawal' : 'deposit';
+  const tab = params.get('tab');
+  const active = tab === 'withdrawal' || tab === 'closing' ? tab : 'deposit';
   const { profile } = useAuth();
   return <section className="space-y-4">
     <header className="space-y-1">
@@ -243,15 +373,19 @@ export default function SafeMoneyPage({ readOnly = false }: { readOnly?: boolean
       <p className="text-sm text-muted-foreground">{readOnly || profile?.role === 'admin' ? 'View deposits and withdrawals for the shared safe.' : 'Record deposits and withdrawals for the shared safe.'}</p>
     </header>
     <Tabs value={active} onValueChange={tab => setParams({ tab }, { replace: true })}>
-      <TabsList>
+      <TabsList className="h-auto flex-wrap justify-start">
         <TabsTrigger value="deposit">Deposits</TabsTrigger>
         <TabsTrigger value="withdrawal">Withdrawals</TabsTrigger>
+        <TabsTrigger value="closing">{readOnly || profile?.role === 'admin' ? 'Safe closing' : 'Close safe day'}</TabsTrigger>
       </TabsList>
       <TabsContent value="deposit" forceMount className="data-[state=inactive]:hidden">
         <SafeMovements key={profile?.id} direction="deposit" active={active === 'deposit'} readOnly={readOnly} />
       </TabsContent>
       <TabsContent value="withdrawal" forceMount className="data-[state=inactive]:hidden">
         <SafeMovements key={profile?.id} direction="withdrawal" active={active === 'withdrawal'} readOnly={readOnly} />
+      </TabsContent>
+      <TabsContent value="closing" forceMount className="data-[state=inactive]:hidden">
+        <SafeDayClosing key={profile?.id} active={active === 'closing'} readOnly={readOnly} />
       </TabsContent>
     </Tabs>
   </section>;

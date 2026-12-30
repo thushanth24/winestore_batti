@@ -9,6 +9,9 @@ export default defineConfig({
     host: "::",
     port: 8080,
   },
+  optimizeDeps: {
+    include: ['html2canvas'],
+  },
   plugins: [
     react(),
     VitePWA({

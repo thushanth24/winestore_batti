@@ -15,7 +15,6 @@ import '@/types/supabase_rpc';
 
 interface StaffAccount {
   id: string;
-  email: string;
   full_name: string;
   is_active: boolean;
   pin_enabled: boolean;
@@ -80,7 +79,7 @@ export default function StaffManagementPage() {
           throw new Error(response?.error || 'Could not create the staff account.');
         }
         toast({ title: 'Staff account created' });
-        openDialog({ action: 'pin', account: { id: data.id, full_name: name.trim(), email: email.trim(), is_active: true, pin_enabled: false } });
+        openDialog({ action: 'pin', account: { id: data.id, full_name: name.trim(), is_active: true, pin_enabled: false } });
       } else if (dialog.action === 'pin') {
         if (!clearPin && (!isValidPin(pin) || (needsCurrentPin && !isValidPin(currentPin)))) {
           throw new Error(`Enter each required ${PIN_LENGTH}-digit PIN.`);
@@ -133,7 +132,6 @@ export default function StaffManagementPage() {
               return <TableRow key={row.id}>
                 <TableCell><span className="font-medium">{row.full_name}</span>
                   {self && <Badge variant="outline" className="ml-2">You</Badge>}
-                  <div className="text-xs text-muted-foreground">{row.email}</div>
                 </TableCell>
                 <TableCell><Badge variant={row.is_active ? 'outline' : 'secondary'}>{row.is_active ? 'Active' : 'Inactive'}</Badge></TableCell>
                 <TableCell className="whitespace-nowrap">{row.pin_enabled ? 'PIN set' : 'PIN not set'}</TableCell>
