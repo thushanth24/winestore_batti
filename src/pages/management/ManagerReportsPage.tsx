@@ -31,7 +31,7 @@ const reportGroups: { title: string; entries: ReportEntry[] }[] = [
   { title: 'Cash and sales', entries: [
     { id: 'daily-cash', title: 'Daily cash reconciliation', description: 'Pay-ins, cash-outs, safe activity, drawer variances, credit sales and repayments.', icon: BarChart3, View: DailyCashReconciliationReport },
     { id: 'day-closing', title: 'Day closing', description: 'Sales totals, settlement by register and saved closing reports.', icon: Receipt, View: () => <DayClosingPage readOnly cashierSessionsHref={`${reportsPath}/cashier-sessions`} /> },
-    { id: 'cashier-sessions', title: 'Cashier sessions', description: 'Opening and closing cash by cashier and register.', icon: Wallet, View: () => <CashierSessionsPage readOnly /> },
+    { id: 'cashier-sessions', title: 'Cashier sessions', description: 'Opening and closing cash for each cashier session.', icon: Wallet, View: () => <CashierSessionsPage readOnly /> },
     { id: 'safe-money', title: 'Safe Money', description: 'Deposit and withdrawal history.', icon: Wallet, View: () => <SafeMoneyPage readOnly /> },
     { id: 'customers-credit', title: 'Customers & Credit', description: 'Account balances, purchases and credit ledger history.', icon: Users, View: () => <CustomersCreditPage readOnly /> },
   ] },

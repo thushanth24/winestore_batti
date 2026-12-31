@@ -1,7 +1,7 @@
-import { useState, useEffect, useRef } from 'react';
-import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
-import { parsePriceList } from '@/lib/priceListParser';
+import { useSupplierOptions } from '@/hooks/useSupplierOptions';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,10 +12,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Plus, Edit, Upload } from 'lucide-react';
+import { Plus, Edit } from 'lucide-react';
 import { usePagination } from '@/hooks/usePagination';
-import { PaginationControls } from '@/components/ui/PaginationControls';
+import { RowsPerPage } from '@/components/ui/PaginationControls';
 import { ProductProfile } from '@/components/products/ProductProfile';
+import { isUntrackedPackaging } from '@/lib/packaging';
+import { purchaseDecimal } from '@/lib/purchasing';
 
 interface Product {
   id: string;
@@ -31,6 +33,7 @@ interface Product {
   updated_at: string;
   pos_bottle_unit_price?: number;
   category_id: string | null;
+  supplier_id?: string | null;
   categories?: {
     name: string;
   };
@@ -43,10 +46,16 @@ interface Category {
 }
 
 const PRODUCT_IMAGE_BUCKET = 'bar-products';
-const EMPTY_PRODUCT_FORM = { name: '', sku: '', barcode: '', price: '', low_stock_alert: '0', category_id: 'none', image_url: '', is_active: true };
+const EMPTY_PRODUCT_FORM = {
+  name: '', sku: '', barcode: '', price: '', low_stock_alert: '0', category_id: 'none', image_url: '', is_active: true,
+  bottleChargeEnabled: false, bottleChargePrice: '', supplierId: '',
+};
 
 export default function ProductsPage() {
-  const { compact, pageSize } = useDashboardPageSize(10, 360, 88, 190);
+  const [pageSize, setPageSize] = useState(5);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLDivElement>(null);
+  const paginationRef = useRef<HTMLDivElement>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [mainCategories, setMainCategories] = useState<{ id: string; name: string }[]>([]);
@@ -66,10 +75,11 @@ export default function ProductsPage() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const importInputRef = useRef<HTMLInputElement>(null);
   const { user } = useAuth();
   const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const suppliers = useSupplierOptions(dialogOpen && Boolean(editingProduct));
+  const selectedSupplierAvailable = suppliers.data?.some(supplier => supplier.id === formData.supplierId);
   const categoryById = new Map(categories.map(category => [category.id, category]));
   const mainById = new Map(mainCategories.map(category => [category.id, category.name]));
   const mainIdFor = (categoryId: string | null) => categoryById.get(categoryId ?? '')?.main_category_id ?? 'none';
@@ -80,84 +90,6 @@ export default function ProductsPage() {
   const productCategoryLabel = (product: Product) => {
     const category = categoryById.get(product.category_id ?? '');
     return category ? categoryLabel(category) : product.categories?.name || 'Uncategorized';
-  };
-
-  // Bulk-add products from a price list Excel file: name, category and price come
-  // from the file; everything else is optional and left empty. Existing products
-  // (matched by name) are skipped — this never changes their prices.
-  const handleImportFile = async (file: File) => {
-    setImporting(true);
-    try {
-      const { rows, skipped } = parsePriceList(await file.arrayBuffer());
-
-      const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
-      const existingNames = new Set(products.map((p) => norm(p.name)));
-      const toAdd = rows.filter((r) => r.price > 0 && !existingNames.has(norm(r.name)));
-      // The same product can only be added once even if the file repeats it.
-      const seen = new Set<string>();
-      const unique = toAdd.filter((r) => !seen.has(norm(r.name)) && seen.add(norm(r.name)));
-
-      if (unique.length === 0) {
-        toast({
-          title: 'Nothing to import',
-          description: `All ${rows.length} products in the file already exist.`,
-        });
-        return;
-      }
-
-      const { data: currentCategories, error: categoryError } = await supabase.from('categories').select('id, name');
-      if (categoryError) throw categoryError;
-      const neededCategories = new Map(unique.map(row => [norm(row.category), row.category]));
-      const catByName = new Map<string, string>();
-      for (const category of currentCategories) {
-        const key = norm(category.name);
-        if (!neededCategories.has(key)) continue;
-        if (catByName.has(key)) {
-          throw new Error('More than one subcategory is named ' + category.name + '. Choose the main category in Products.');
-        }
-        catByName.set(key, category.id);
-      }
-      for (const [key, cat] of neededCategories) {
-        if (!catByName.has(key)) {
-          const { data: newCat, error } = await supabase
-            .from('categories')
-            .insert([{ name: cat }])
-            .select('id')
-            .single();
-          if (error) throw error;
-          catByName.set(key, newCat.id);
-        }
-      }
-
-      const stamp = Date.now().toString(36).toUpperCase();
-      const { error: insertError } = await supabase.from('products').insert(
-        unique.map((r, i) => ({
-          name: r.name,
-          sku: `IMP-${stamp}-${String(i + 1).padStart(3, '0')}`,
-          price: r.price,
-          category_id: catByName.get(norm(r.category)) || null,
-          current_stock: 0,
-          created_by: user?.id,
-        }))
-      );
-      if (insertError) throw insertError;
-
-      toast({
-        title: 'Import complete',
-        description:
-          `${unique.length} product${unique.length === 1 ? '' : 's'} added, ` +
-          `${rows.length - unique.length} already existed` +
-          (skipped.length > 0 ? `, ${skipped.length} row${skipped.length === 1 ? '' : 's'} had no price` : '') + '.',
-      });
-      fetchProducts();
-      fetchCategories();
-      fetchCategories();
-    } catch (error: any) {
-      toast({ title: 'Import failed', description: error.message, variant: 'destructive' });
-    } finally {
-      setImporting(false);
-      if (importInputRef.current) importInputRef.current.value = '';
-    }
   };
 
   // Filter products based on search term and barcode presence
@@ -182,7 +114,34 @@ export default function ProductsPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
+    sizeControl,
   } = usePagination({ data: filteredProducts, itemsPerPage: pageSize });
+
+  useLayoutEffect(() => {
+    const table = tableRef.current;
+    const toolbar = toolbarRef.current;
+    const viewport = table?.closest('main');
+    if (!table || !toolbar || !viewport) return;
+
+    const measure = () => {
+      const rowHeight = table.querySelector('[data-catalog-product]')?.getBoundingClientRect().height;
+      if (!rowHeight) return;
+      const tableOffset = table.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop;
+      const bottomPadding = parseFloat(getComputedStyle(viewport).paddingBottom);
+      const headingHeight = table.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+      const paginationHeight = paginationRef.current?.getBoundingClientRect().height ?? 0;
+      const available = viewport.clientHeight - tableOffset - bottomPadding - headingHeight - paginationHeight;
+      setPageSize(Math.max(1, Math.floor((available - 1) / rowHeight)));
+    };
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    observer.observe(toolbar);
+    observer.observe(table);
+    if (paginationRef.current) observer.observe(paginationRef.current);
+    measure();
+    return () => observer.disconnect();
+  }, [loading]);
 
   useEffect(() => {
     fetchProducts();
@@ -193,7 +152,7 @@ export default function ProductsPage() {
     try {
       const { data, error } = await supabase
         .from('products')
-        .select('*, categories(name)')
+        .select('*, categories(name), pos_bottle_unit_price')
         .order('created_at', { ascending: false });
 
       if (error) throw error;
@@ -237,6 +196,18 @@ export default function ProductsPage() {
       return;
     }
 
+    const chargeEnabled = formData.bottleChargeEnabled && !isUntrackedPackaging(formData);
+    const chargeCents = chargeEnabled ? purchaseDecimal(formData.bottleChargePrice, 2) : 0n;
+    if (chargeCents === null || chargeCents > 9999999999n || (chargeEnabled && chargeCents === 0n)) {
+      toast({ title: 'Invalid bottle charge', description: 'Enter a positive amount with up to two decimal places.', variant: 'destructive' });
+      return;
+    }
+    const bottleCharge = Number(chargeCents) / 100;
+    const savedCharge = Number(editingProduct?.pos_bottle_unit_price ?? 0);
+    const barcode = formData.barcode.trim() || null;
+    const itemRefChanged = editingProduct && (editingProduct.sku !== formData.sku || editingProduct.barcode !== barcode);
+    const supplierChanged = editingProduct && (editingProduct.supplier_id ?? '') !== formData.supplierId;
+
     try {
       let imageUrl = formData.image_url || null;
 
@@ -261,22 +232,26 @@ export default function ProductsPage() {
       const productData = {
         name: formData.name,
         sku: formData.sku,
-        barcode: formData.barcode.trim() || null,
+        barcode,
         image_url: imageUrl,
         is_active: formData.is_active,
         price: parseFloat(formData.price),
         low_stock_alert: lowStockAlert,
         category_id: formData.category_id === 'none' ? null : formData.category_id || null,
         created_by: user?.id,
+        ...((bottleCharge !== savedCharge || (savedCharge > 0 && itemRefChanged)) && { bottle_charge_override: bottleCharge }),
       };
 
       if (editingProduct) {
         const { error } = await supabase
           .from('products')
-          .update(productData)
-          .eq('id', editingProduct.id);
+          .update({ ...productData, ...(supplierChanged && { supplier_id: formData.supplierId || null }) })
+          .eq('id', editingProduct.id)
+          .select('id').single();
 
         if (error) throw error;
+
+        if (supplierChanged) void queryClient.invalidateQueries({ queryKey: ['grn-product-catalog'] });
 
         toast({
           title: 'Success',
@@ -320,6 +295,7 @@ export default function ProductsPage() {
   };
 
   const openEditDialog = (product: Product) => {
+    const bottleCharge = Number(product.pos_bottle_unit_price ?? 0);
     setEditingProduct(product);
     setFormMain(mainIdFor(product.category_id));
     setFormData({
@@ -331,6 +307,9 @@ export default function ProductsPage() {
       category_id: product.category_id || 'none',
       image_url: product.image_url || '',
       is_active: product.is_active !== false,
+      bottleChargeEnabled: bottleCharge > 0,
+      bottleChargePrice: bottleCharge > 0 ? String(bottleCharge) : '',
+      supplierId: product.supplier_id ?? '',
     });
     setImageFile(null);
     setImagePreview(product.image_url || null);
@@ -382,101 +361,66 @@ export default function ProductsPage() {
   }
 
   return (
-    <div
-      className={compact ? 'w-full space-y-3' : 'w-full px-6 py-8 flex-1 overflow-y-auto'}
-      style={compact ? undefined : { maxHeight: 'calc(100vh - 180px)' }}
-    >
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 p-4 sm:p-6 bg-gradient-to-r from-blue-600 to-purple-600 rounded-xl text-white shadow-lg">
-        <div className="w-full">
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight mb-4 sm:mb-0">Products</h1>
-          <div className="mt-2 w-full sm:w-96">
-            <div className="relative w-full">
-              <Input
-                type="text"
-                placeholder="Search products by name, SKU or barcode..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full bg-white/20 border-white/30 text-white placeholder-opacity-100 placeholder-gray-200 focus-visible:ring-white/70 focus:bg-white/30 transition-colors"
-              />
-              {!searchTerm && (
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-200 pointer-events-none">
-                  Search products by name, SKU or barcode...
-                </span>
-              )}
-            </div>
+    <div className="w-full space-y-3">
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <div ref={toolbarRef} className="space-y-2 rounded-xl bg-gradient-to-r from-blue-600 to-purple-600 p-3 text-white shadow-lg sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Products</h1>
+            <DialogTrigger asChild>
+              <Button size="sm" onClick={openCreateDialog} disabled={!categoriesReady}
+                className="bg-gradient-to-r from-green-500 to-emerald-600 font-semibold text-white">
+                <Plus className="mr-1.5 size-4" />
+                Add product
+              </Button>
+            </DialogTrigger>
           </div>
-          <div className="mt-3 flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-            <div className="w-full sm:w-56">
-              <Select value={mainFilter} onValueChange={value => { setMainFilter(value); setCategoryFilter('all'); }}>
-                <SelectTrigger aria-label="Filter by main category" className="w-full bg-white/20 border-white/30 text-white focus:ring-white/70">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All main categories</SelectItem>
-                  <SelectItem value="none">No main category</SelectItem>
-                  {mainCategories.map(category => <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="w-full sm:w-56">
-              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                <SelectTrigger aria-label="Filter by subcategory" className="w-full bg-white/20 border-white/30 text-white focus:ring-white/70">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All subcategories</SelectItem>
-                  {categories.filter(category => mainFilter === 'all' || mainIdFor(category.id) === mainFilter).map(category => (
-                    <SelectItem key={category.id} value={category.id}>
-                      {mainFilter === 'all' ? categoryLabel(category) : category.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="w-full sm:w-56">
-              <Select value={barcodeFilter} onValueChange={(value) => setBarcodeFilter(value as 'all' | 'with' | 'without')}>
-                <SelectTrigger className="w-full bg-white/20 border-white/30 text-white focus:ring-white/70">
-                  <SelectValue placeholder="Filter by barcode" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Products</SelectItem>
-                  <SelectItem value="with">With Barcode</SelectItem>
-                  <SelectItem value="without">Without Barcode</SelectItem>
-                </SelectContent>
-              </Select>
+          <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <Input
+              type="text"
+              aria-label="Search products by name, SKU or barcode"
+              placeholder="Search by name, SKU or barcode"
+              value={searchTerm}
+              onChange={(e) => { setSearchTerm(e.target.value); goToPage(1); }}
+              className="h-9 w-full border-white/30 bg-white/20 text-white placeholder:text-gray-200 focus-visible:ring-white/70"
+            />
+            <div className="grid min-w-0 grid-cols-3 gap-2">
+                <Select value={mainFilter} onValueChange={value => { setMainFilter(value); setCategoryFilter('all'); goToPage(1); }}>
+                  <SelectTrigger aria-label="Filter by main category" className="h-9 min-w-0 border-white/30 bg-white/20 px-2 text-white focus:ring-white/70">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All main categories</SelectItem>
+                    <SelectItem value="none">No main category</SelectItem>
+                    {mainCategories.map(category => <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Select value={categoryFilter} onValueChange={value => { setCategoryFilter(value); goToPage(1); }}>
+                  <SelectTrigger aria-label="Filter by subcategory" className="h-9 min-w-0 border-white/30 bg-white/20 px-2 text-white focus:ring-white/70">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All subcategories</SelectItem>
+                    {categories.filter(category => mainFilter === 'all' || mainIdFor(category.id) === mainFilter).map(category => (
+                      <SelectItem key={category.id} value={category.id}>
+                        {mainFilter === 'all' ? categoryLabel(category) : category.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select value={barcodeFilter} onValueChange={(value) => { setBarcodeFilter(value as 'all' | 'with' | 'without'); goToPage(1); }}>
+                  <SelectTrigger aria-label="Filter by barcode" className="h-9 min-w-0 border-white/30 bg-white/20 px-2 text-white focus:ring-white/70">
+                    <SelectValue placeholder="Filter by barcode" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Products</SelectItem>
+                    <SelectItem value="with">With Barcode</SelectItem>
+                    <SelectItem value="without">Without Barcode</SelectItem>
+                  </SelectContent>
+                </Select>
             </div>
           </div>
         </div>
-        <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".xlsx,.xls"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) handleImportFile(file);
-            }}
-          />
-          <Button
-            onClick={() => importInputRef.current?.click()}
-            disabled={importing}
-            className="w-full sm:w-auto bg-gradient-to-r from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white font-semibold shadow-md transition-all hover:scale-105"
-          >
-            <Upload className="mr-2 h-5 w-5" />
-            {importing ? 'Importing...' : 'Import Excel'}
-          </Button>
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger asChild>
-            <Button
-              onClick={openCreateDialog}
-              disabled={!categoriesReady}
-              className="w-full sm:w-auto bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-semibold shadow-md transition-all hover:scale-105"
-            >
-              <Plus className="mr-2 h-5 w-5" />
-              Add New Product
-            </Button>
-          </DialogTrigger>
+
           <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[500px] rounded-xl border-0 shadow-2xl bg-gradient-to-b from-white to-gray-50">
             <DialogHeader>
               <DialogTitle className="text-2xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
@@ -512,6 +456,21 @@ export default function ProductsPage() {
                   onChange={(e) => setFormData({ ...formData, barcode: e.target.value })}
                 />
               </div>
+              {editingProduct && <div className="space-y-2">
+                <Label htmlFor="product-supplier">Supplier</Label>
+                <select id="product-supplier" value={formData.supplierId} disabled={!suppliers.data}
+                  onChange={event => setFormData(data => ({ ...data, supplierId: event.target.value }))}
+                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                  <option value="">{suppliers.isPending ? 'Loading suppliers…' : 'No supplier assigned'}</option>
+                  {formData.supplierId && !selectedSupplierAvailable && <option value={formData.supplierId} disabled>
+                    {suppliers.isPending ? 'Loading suppliers…' : 'Assigned supplier unavailable'}
+                  </option>}
+                  {suppliers.data?.map(supplier => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
+                </select>
+                {suppliers.isError && <p role="alert" className="text-sm text-destructive">
+                  Suppliers could not be loaded. <Button type="button" variant="link" onClick={() => void suppliers.refetch()}>Retry</Button>
+                </p>}
+              </div>}
               <div className="space-y-2">
                 <Label htmlFor="image">Product Image</Label>
                 {imagePreview && (
@@ -562,6 +521,18 @@ export default function ProductsPage() {
                   required
                 />
               </div>
+              {!isUntrackedPackaging(formData) && <div className="space-y-2 rounded-md border p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor="product-bottle-charge">Bottle charge</Label>
+                  <Switch id="product-bottle-charge" checked={formData.bottleChargeEnabled}
+                    onCheckedChange={bottleChargeEnabled => setFormData(data => ({ ...data, bottleChargeEnabled }))} />
+                </div>
+                {formData.bottleChargeEnabled && <Label className="grid gap-1.5">Charge per bottle (Rs)
+                  <Input type="number" inputMode="decimal" min="0.01" max="99999999.99" step="0.01" required
+                    value={formData.bottleChargePrice}
+                    onChange={event => setFormData(data => ({ ...data, bottleChargePrice: event.target.value }))} />
+                </Label>}
+              </div>}
               <div className="space-y-2">
                 <Label htmlFor="low-stock-alert">Low stock alert</Label>
                 <Input id="low-stock-alert" type="number" min="0" max="2147483647" step="1" required
@@ -582,101 +553,100 @@ export default function ProductsPage() {
             </form>
           </DialogContent>
         </Dialog>
-        </div>
-      </div>
 
       <Card className="border-0 shadow-xl overflow-hidden">
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table className="min-w-full divide-y divide-gray-200">
-              <TableHeader className="bg-gray-50 hidden sm:table-header-group">
+          <div ref={tableRef}>
+            <Table className="w-full table-fixed">
+              <TableHeader className="hidden bg-gray-50 md:table-header-group">
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">Name</TableHead>
-                  <TableHead className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">Price</TableHead>
-                  <TableHead className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">Stock</TableHead>
-                  <TableHead className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">Main category / Subcategory</TableHead>
-                  <TableHead className="px-3 sm:px-6 py-3 text-right text-xs font-medium text-gray-700 uppercase tracking-wider">Actions</TableHead>
+                  <TableHead className="h-9 w-[39%] px-3">Name</TableHead>
+                  <TableHead className="h-9 w-[13%] px-2">Price</TableHead>
+                  <TableHead className="h-9 w-[15%] px-2">Stock</TableHead>
+                  <TableHead className="h-9 w-[23%] px-2">Category</TableHead>
+                  <TableHead className="h-9 w-[10%] px-2 text-right"><span className="sr-only">Actions</span></TableHead>
                 </TableRow>
               </TableHeader>
             <TableBody className="bg-white divide-y divide-gray-200">
               {paginatedProducts.map((product) => (
                 <TableRow 
                   key={product.id}
-                  className="hover:bg-blue-50 transition-colors duration-150 block sm:table-row"
+                  data-catalog-product
+                  className="relative block h-[4.75rem] hover:bg-blue-50 md:static md:table-row md:h-[3.75rem]"
                 >
-                  <TableCell className="px-4 sm:px-6 py-3 whitespace-nowrap block sm:table-cell">
-                    <div className="flex items-center gap-3">
+                  <TableCell className="block px-3 py-2 pr-14 md:table-cell md:pr-2">
+                    <div className="flex min-w-0 items-center gap-2">
                       {product.image_url ? (
                         <img
                           src={product.image_url}
                           alt={product.name}
-                          className="h-10 w-10 object-cover rounded-md border border-gray-200 shrink-0"
+                          className="size-8 shrink-0 rounded-md border border-gray-200 object-cover md:size-9"
                         />
                       ) : (
-                        <div className="h-10 w-10 rounded-md border border-gray-200 bg-gray-50 shrink-0" />
+                        <div className="size-8 shrink-0 rounded-md border border-gray-200 bg-gray-50 md:size-9" />
                       )}
                       <div className="min-w-0">
-                        <div className="text-sm font-medium text-gray-900">
-                          <button type="button" aria-haspopup="dialog" className="whitespace-normal text-left font-semibold text-blue-700 underline-offset-4 hover:underline focus-visible:underline"
+                        <div className="flex min-w-0 items-center text-sm font-medium text-gray-900">
+                          <button type="button" title={product.name} aria-haspopup="dialog" className="min-w-0 truncate text-left font-semibold text-blue-700 underline-offset-4 hover:underline focus-visible:underline"
                             onClick={event => { profileTrigger.current = event.currentTarget; setViewedProduct(product); }}>{product.name}</button>
-                          {product.is_active === false && <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">Inactive</span>}
+                          {product.is_active === false && <span className="ml-1 shrink-0 rounded bg-slate-100 px-1.5 text-xs text-slate-600">Inactive</span>}
                         </div>
-                        <div className="text-xs text-gray-500">
+                        <div className="truncate text-xs text-gray-500">
                           SKU: {product.sku}
                           {product.barcode && <> • Barcode: {product.barcode}</>}
                         </div>
                       </div>
                     </div>
-                    <div className="sm:hidden mt-1 flex flex-wrap gap-2">
-                      <span className="text-sm font-semibold text-green-600">Rs{product.price.toFixed(2)}</span>
-                      <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${
+                    <div className="mt-1 flex min-w-0 items-center gap-1.5 md:hidden">
+                      <span className="shrink-0 text-xs font-semibold text-green-600">Rs {product.price.toFixed(2)}</span>
+                      <span className={`shrink-0 rounded-full px-1.5 text-xs font-semibold leading-5 ${
                         product.current_stock > 10 ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
                       }`}>
                         {product.current_stock} in stock
                       </span>
-                      <span className="px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full bg-purple-100 text-purple-800">
+                      <span className="min-w-0 truncate rounded-full bg-purple-100 px-1.5 text-xs font-semibold leading-5 text-purple-800">
                         {productCategoryLabel(product)}
                       </span>
                     </div>
                   </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-green-600 hidden sm:table-cell">
-                    Rs{product.price.toFixed(2)}
+                  <TableCell className="hidden whitespace-nowrap px-2 py-2 text-sm font-semibold text-green-600 md:table-cell">
+                    Rs {product.price.toFixed(2)}
                   </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap hidden sm:table-cell">
-                    <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${
+                  <TableCell className="hidden whitespace-nowrap px-2 py-2 md:table-cell">
+                    <span className={`inline-flex rounded-full px-1.5 text-xs font-semibold leading-5 ${
                       product.current_stock > 10 ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
                     }`}>
                       {product.current_stock} in stock
                     </span>
                   </TableCell>
-                  <TableCell className="px-6 py-4 whitespace-nowrap hidden sm:table-cell">
-                    <span className="px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full bg-purple-100 text-purple-800">
+                  <TableCell className="hidden px-2 py-2 md:table-cell">
+                    <span title={productCategoryLabel(product)} className="inline-block max-w-full truncate rounded-full bg-purple-100 px-2 text-xs font-semibold leading-5 text-purple-800">
                       {productCategoryLabel(product)}
                     </span>
                   </TableCell>
-                  <TableCell className="px-4 sm:px-6 py-3 whitespace-nowrap text-right text-sm font-medium">
+                  <TableCell className="absolute right-3 top-1/2 block -translate-y-1/2 whitespace-nowrap p-0 text-right md:static md:table-cell md:translate-y-0 md:px-2">
                     <Button
                       variant="outline"
                       size="sm"
+                      aria-label={`Edit ${product.name}`}
                       onClick={() => openEditDialog(product)}
                       disabled={!categoriesReady}
-                      className="w-full sm:w-auto justify-center text-blue-600 hover:text-white hover:bg-blue-600 border-blue-200 hover:border-blue-600 transition-colors"
+                      className="h-8 justify-center border-blue-200 px-2 text-blue-600 transition-colors hover:border-blue-600 hover:bg-blue-600 hover:text-white"
                     >
-                      <Edit className="h-4 w-4 sm:mr-1" />
-                      <span className="sm:inline hidden">Edit</span>
+                      <Edit className="size-4" />
+                      <span className="ml-1 hidden xl:inline">Edit</span>
                     </Button>
                   </TableCell>
                 </TableRow>
               ))}
-              {products.length === 0 && (
+              {filteredProducts.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="px-6 py-8 text-center text-gray-500">
+                  <TableCell colSpan={5} className="px-6 py-8 text-center text-gray-500">
                     <div className="flex flex-col items-center justify-center space-y-2">
                       <svg className="h-12 w-12 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4.5L4 7m16 0l-8 4.5M4 7v9.5l8 4.5m0-14l8 4.5M4 16.5l8 4.5m8-4.5l-8-4.5m8 4.5V7" />
                       </svg>
-                      <p className="text-lg font-medium">No products found</p>
-                      <p className="text-sm">Add your first product to get started</p>
+                      <p className="text-lg font-medium">{products.length ? 'No products match these filters.' : 'No products yet.'}</p>
                     </div>
                   </TableCell>
                 </TableRow>
@@ -685,29 +655,30 @@ export default function ProductsPage() {
           </Table>
           </div>
           
-          {products.length > 0 && (
-            <div className="mt-4 sm:mt-6 flex flex-col sm:flex-row justify-between items-center gap-3 sm:gap-4 bg-white p-3 sm:p-4 border-t">
-              <div className="text-xs sm:text-sm text-gray-600 font-medium text-center sm:text-left mb-2 sm:mb-0">
-                <div className="sm:inline">Page {currentPage} of {totalPages}</div>
-                <span className="hidden sm:inline"> • </span>
-                <div className="sm:inline">{products.length} total products</div>
-              </div>
-              <div className="flex space-x-2 w-full sm:w-auto">
+          {filteredProducts.length > 0 && (
+            <div ref={paginationRef} className="flex flex-wrap items-center justify-between gap-2 border-t bg-white px-3 py-2">
+              <RowsPerPage {...sizeControl} />
+              <div className="flex items-center gap-2">
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => goToPage(currentPage - 1)}
                   disabled={!canGoPrevious}
-                  className="flex-1 sm:flex-none px-3 sm:px-4 py-2 text-xs sm:text-sm border border-gray-300 rounded-lg hover:bg-gray-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="h-8 px-2"
                 >
                   ← Prev
                 </Button>
+                <span className="whitespace-nowrap text-xs text-muted-foreground" aria-live="polite">
+                  {currentPage} / {totalPages}
+                </span>
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => goToPage(currentPage + 1)}
                   disabled={!canGoNext}
-                  className="flex-1 sm:flex-none px-3 sm:px-4 py-2 text-xs sm:text-sm border border-gray-300 rounded-lg hover:bg-gray-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="h-8 px-2"
                 >
                   Next →
                 </Button>

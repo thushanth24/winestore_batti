@@ -40,7 +40,7 @@ export default function CustomersCreditPage({ readOnly = false }: { readOnly?: b
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
-  const [historyId, setHistoryId] = useState<string | null>(null);
+  const [customerDetails, setCustomerDetails] = useState<{ id: string; edit: boolean } | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [method, setMethod] = useState<PaymentMethod | 'split'>('cash');
   const [saving, setSaving] = useState(false);
@@ -54,7 +54,7 @@ export default function CustomersCreditPage({ readOnly = false }: { readOnly?: b
     customer.name.toLowerCase().includes(query) || (customer.phone ?? '').toLowerCase().includes(query),
   );
   const page = usePagination({ data: filtered, itemsPerPage: pageSize });
-  const historyCustomer = customers.find((customer) => customer.id === historyId);
+  const historyCustomer = customers.find((customer) => customer.id === customerDetails?.id);
   const paymentCustomer = customers.find((customer) => customer.id === paymentId);
 
   const loadCustomers = useCallback(async (signal?: AbortSignal) => {
@@ -200,7 +200,8 @@ export default function CustomersCreditPage({ readOnly = false }: { readOnly?: b
               {page.currentData.map((customer) => (
                 <TableRow key={customer.id}>
                   <TableCell>
-                    <button type="button" className="text-left font-semibold underline-offset-4 hover:underline" onClick={() => setHistoryId(customer.id)}>
+                    <button type="button" className="text-left font-semibold underline-offset-4 hover:underline"
+                      onClick={() => setCustomerDetails({ id: customer.id, edit: false })}>
                       {customer.name}
                     </button>
                     {customer.phone && <p className="text-xs text-muted-foreground">{customer.phone}</p>}
@@ -211,14 +212,18 @@ export default function CustomersCreditPage({ readOnly = false }: { readOnly?: b
                   </TableCell>
                   <TableCell className="text-right font-semibold tabular-nums">{money(Number(customer.outstanding_balance))}</TableCell>
                   {!readOnly && <TableCell className="text-right">
-                    {customer.is_active && Number(customer.outstanding_balance) > 0 && (
-                      <Button size="sm" variant="outline" onClick={() => {
-                        setMethod('cash');
-                        setFormError('');
-                        setRepaymentUnconfirmed(false);
-                        setPaymentId(customer.id);
-                      }}>Repay</Button>
-                    )}
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      <Button type="button" size="sm" variant="outline" aria-label={`Edit ${customer.name}`}
+                        onClick={() => setCustomerDetails({ id: customer.id, edit: true })}>Edit</Button>
+                      {customer.is_active && Number(customer.outstanding_balance) > 0 && (
+                        <Button size="sm" variant="outline" onClick={() => {
+                          setMethod('cash');
+                          setFormError('');
+                          setRepaymentUnconfirmed(false);
+                          setPaymentId(customer.id);
+                        }}>Repay</Button>
+                      )}
+                    </div>
                   </TableCell>}
                 </TableRow>
               ))}
@@ -227,7 +232,7 @@ export default function CustomersCreditPage({ readOnly = false }: { readOnly?: b
               </TableCell></TableRow>}
             </TableBody>
           </Table>
-          {page.totalPages > 1 && <div className="border-t p-2"><DashboardPagination page={page} /></div>}
+          {page.totalItems > 0 && <div className="border-t p-2"><DashboardPagination page={page} /></div>}
         </>}
       </div>
 
@@ -248,7 +253,8 @@ export default function CustomersCreditPage({ readOnly = false }: { readOnly?: b
       </Dialog>}
 
       {historyCustomer && <CreditCustomerHistory key={historyCustomer.id} customer={historyCustomer} readOnly={readOnly}
-        onClose={() => setHistoryId(null)} onSaved={() => void loadCustomers()} />}
+        initiallyEditing={customerDetails?.edit}
+        onClose={() => setCustomerDetails(null)} onSaved={() => void loadCustomers()} />}
 
       {!readOnly && <Dialog open={Boolean(paymentCustomer)} onOpenChange={(open) => { if (!open && !saving) setPaymentId(null); }}>
         {paymentCustomer && <DialogContent className="max-h-[90dvh] overflow-y-auto">

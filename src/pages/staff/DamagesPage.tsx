@@ -1,4 +1,5 @@
 import { DashboardPagination } from '@/components/layout/DashboardPagination';
+import { RowsPerPage } from '@/components/ui/PaginationControls';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { useState, useEffect } from 'react';
@@ -81,6 +82,7 @@ export default function DamagesPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
+    sizeControl,
   } = usePagination({ data: damages, itemsPerPage: pageSize });
 
   useEffect(() => {
@@ -409,7 +411,7 @@ export default function DamagesPage() {
                     </TableHeader>
                     <TableBody className="bg-white divide-y divide-gray-200">
                       {draftPage.currentData.map((entry, pageIndex) => {
-                        const index = (draftPage.currentPage - 1) * draftPageSize + pageIndex;
+                        const index = (draftPage.currentPage - 1) * draftPage.itemsPerPage + pageIndex;
                         const selectedProduct = products.find(p => p.id === entry.product_id);
                         return (
                           <TableRow key={index} className="flex flex-col gap-2 p-3 hover:bg-slate-50 sm:table-row sm:p-0">
@@ -600,6 +602,7 @@ export default function DamagesPage() {
           
           {damages.length > 0 && (
             <div className="flex flex-col gap-3 border-t bg-slate-50/50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <RowsPerPage {...sizeControl} />
               <div className="text-xs text-slate-500">
                 Page {currentPage} of {totalPages} · {damages.length} recent reports
               </div>

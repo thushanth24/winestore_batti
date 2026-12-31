@@ -1,5 +1,6 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
+import { RowsPerPage } from '@/components/ui/PaginationControls';
 import { useState, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { usePagination } from '@/hooks/usePagination';
@@ -82,6 +83,8 @@ export default function ReportsPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
+    itemsPerPage,
+    sizeControl,
   } = usePagination({ data: sales, itemsPerPage: pageSize });
 
   useEffect(() => {
@@ -665,6 +668,7 @@ export default function ReportsPage() {
             </Table>
           </div>
           
+          {sales.length > 0 && <div className="border-t px-4 py-2 sm:px-6"><RowsPerPage {...sizeControl} /></div>}
           {/* Pagination Controls */}
           {totalPages > 1 && (
             <div className="flex items-center justify-between px-4 py-3 border-t sm:px-6">
@@ -691,9 +695,9 @@ export default function ReportsPage() {
               <div className="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
                 <div>
                   <p className="text-sm text-gray-700">
-                    Showing <span className="font-medium">{(currentPage - 1) * 10 + 1}</span> to{' '}
+                    Showing <span className="font-medium">{(currentPage - 1) * itemsPerPage + 1}</span> to{' '}
                     <span className="font-medium">
-                      {Math.min(currentPage * 10, sales.length)}
+                      {Math.min(currentPage * itemsPerPage, sales.length)}
                     </span>{' '}
                     of <span className="font-medium">{sales.length}</span> results
                   </p>

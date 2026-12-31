@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/useAuth';
+import { usePageSize } from '@/hooks/usePageSize';
 import { supabase } from '@/integrations/supabase/client';
 
 type Direction = 'deposit' | 'withdrawal';
@@ -30,7 +31,6 @@ type SafeDay = {
   close_blocker?: string | null;
 };
 
-const historyPageSize = 10;
 const maxAmount = 999999999999.99;
 const currency = new Intl.NumberFormat('en-LK', { style: 'currency', currency: 'LKR' });
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Colombo' }).format(new Date());
@@ -44,6 +44,8 @@ function SafeMovements({ direction, active, readOnly }: { direction: Direction; 
   const [drafts, setDrafts] = useState(() => [newDraft()]);
   const [filterDate, setFilterDate] = useState('');
   const [page, setPage] = useState(1);
+  const historySize = usePageSize(10, () => setPage(1));
+  const historyPageSize = historySize.pageSize;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<Entry | null>(null);
@@ -58,7 +60,7 @@ function SafeMovements({ direction, active, readOnly }: { direction: Direction; 
   const historyKey = ['safe-money', profile?.id, profile?.role, direction];
 
   const history = useQuery({
-    queryKey: [...historyKey, filterDate, page],
+    queryKey: [...historyKey, filterDate, page, historyPageSize],
     enabled: active && Boolean(canRead),
     queryFn: async ({ signal }) => {
       if (!canRead) throw new Error('Safe Money is available to managers and admins.');
@@ -220,7 +222,7 @@ function SafeMovements({ direction, active, readOnly }: { direction: Direction; 
                 </TableRow>)}</TableBody>
               </Table>
               <PaginationControls currentPage={page} onPageChange={setPage} totalPages={totalPages}
-                canGoPrevious={page > 1} canGoNext={page < totalPages} compact />
+                canGoPrevious={page > 1} canGoNext={page < totalPages} sizeControl={historySize} compact />
             </> : <p className="text-sm text-muted-foreground">No safe {direction}s {filterDate ? 'on this date.' : 'recorded yet.'}</p>}
       </CardContent>
     </Card>

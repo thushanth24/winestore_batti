@@ -12,7 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { PaginationControls } from '@/components/ui/PaginationControls';
+import { PaginationControls, RowsPerPage } from '@/components/ui/PaginationControls';
 import { usePagination } from '@/hooks/usePagination';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Loader2, RefreshCw, ClipboardCheck, Eye, Pencil, ShieldCheck, Camera } from 'lucide-react';
@@ -88,6 +88,7 @@ export default function StockUpdatePage() {
     goToPage,
     canGoNext,
     canGoPrevious,
+    sizeControl,
   } = usePagination({ data: filteredProducts, itemsPerPage: pageSize });
 
   const fetchStockSessionsForDate = useCallback(async (date: string) => {
@@ -806,6 +807,7 @@ export default function StockUpdatePage() {
                 </Table>
               </div>
 
+              <div className="md:hidden"><RowsPerPage {...sizeControl} /></div>
               {totalPages > 1 && (
                 <div className="flex items-center justify-between gap-2 md:hidden">
                   <Button
@@ -841,6 +843,7 @@ export default function StockUpdatePage() {
                   onPageChange={goToPage}
                   canGoNext={canGoNext}
                   canGoPrevious={canGoPrevious}
+                  sizeControl={sizeControl}
                 />
               </div>
             </>

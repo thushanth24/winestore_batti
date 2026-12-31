@@ -135,7 +135,7 @@ export function Sidebar({ mobile = false }: { mobile?: boolean }) {
           </div>
           <div className="min-w-0">
             <p className="font-display truncate text-xl font-semibold tracking-tight text-white">
-              WineStore
+              {role === 'manager' ? 'New Palace' : 'WineStore'}
             </p>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#e5bf77]">Store operations</p>
           </div>

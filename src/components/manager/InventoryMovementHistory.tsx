@@ -3,6 +3,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { RowsPerPage } from '@/components/ui/PaginationControls';
+import { usePageSize } from '@/hooks/usePageSize';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 interface Movement {
@@ -18,11 +20,13 @@ interface Movement {
 
 const PAGE_SIZE = 20;
 
-export function InventoryMovementHistory({ pageSize = PAGE_SIZE }: { pageSize?: number }) {
+export function InventoryMovementHistory({ pageSize: defaultSize = PAGE_SIZE }: { pageSize?: number }) {
   const [enabled, setEnabled] = useState(false);
   const [entry, setEntry] = useState('');
   const [filter, setFilter] = useState('');
   const [page, setPage] = useState(0);
+  const sizeControl = usePageSize(defaultSize, () => setPage(0));
+  const pageSize = sizeControl.pageSize;
   const [rows, setRows] = useState<Movement[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -76,9 +80,12 @@ export function InventoryMovementHistory({ pageSize = PAGE_SIZE }: { pageSize?: 
               </TableRow>;
             })}</TableBody>
           </Table>}
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" disabled={page === 0} onClick={() => setPage(value => value - 1)}>Previous</Button>
-            <Button variant="outline" disabled={rows.length <= pageSize} onClick={() => setPage(value => value + 1)}>Next</Button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <RowsPerPage {...sizeControl} />
+            <div className="flex gap-2">
+              <Button variant="outline" disabled={page === 0} onClick={() => setPage(value => value - 1)}>Previous</Button>
+              <Button variant="outline" disabled={rows.length <= pageSize} onClick={() => setPage(value => value + 1)}>Next</Button>
+            </div>
           </div>
         </>}
       </CardContent>}

@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RowsPerPage } from '@/components/ui/PaginationControls';
+import { usePageSize } from '@/hooks/usePageSize';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
@@ -33,24 +35,26 @@ interface Purchase {
   sale_transaction_payments: Array<{ id: string; method: string; amount: number }>;
 }
 
-const pageSize = 15;
 const currency = new Intl.NumberFormat('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money = (value: number) => `Rs ${currency.format(value)}`;
 const readable = (value: string) => value.replace(/_/g, ' ');
 
-export function CreditCustomerHistory({ customer, onClose, onSaved, readOnly = false }: {
+export function CreditCustomerHistory({ customer, onClose, onSaved, readOnly = false, initiallyEditing = false }: {
   customer: Customer;
   onClose: () => void;
   onSaved: () => void;
   readOnly?: boolean;
+  initiallyEditing?: boolean;
 }) {
   const [tab, setTab] = useState('purchases');
   const [page, setPage] = useState(0);
+  const sizeControl = usePageSize(15, () => setPage(0));
+  const pageSize = sizeControl.pageSize;
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [pending, setPending] = useState(true);
   const [error, setError] = useState('');
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(initiallyEditing && !readOnly);
   const [saving, setSaving] = useState(false);
   const [contact, setContact] = useState(customer);
 
@@ -80,7 +84,7 @@ export function CreditCustomerHistory({ customer, onClose, onSaved, readOnly = f
     void load().catch(error => { if (current) setError(error.message || 'History could not be loaded.'); })
       .finally(() => { if (current) setPending(false); });
     return () => { current = false; };
-  }, [customer.id, page, tab]);
+  }, [customer.id, page, pageSize, tab]);
 
   const saveContact = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -113,12 +117,13 @@ export function CreditCustomerHistory({ customer, onClose, onSaved, readOnly = f
         <span>{contact.phone || 'No phone number'}</span>
         <span>Limit {contact.credit_limit === null ? 'unlimited' : money(contact.credit_limit)}</span>
         <strong>Outstanding {money(customer.outstanding_balance)}</strong>
-        {!readOnly && <Button className="ml-auto" type="button" variant="outline" onClick={() => { setEditing(!editing); setError(''); }}>Edit customer</Button>}
+        {!readOnly && <Button className="ml-auto" type="button" variant="outline" disabled={saving}
+          onClick={() => { setEditing(!editing); setError(''); }}>{editing ? 'Cancel edit' : 'Edit customer'}</Button>}
       </div>
       {!readOnly && editing && <form className="grid items-end gap-3 rounded-md border p-3 sm:grid-cols-4" onSubmit={saveContact}>
         <Label>Name<Input name="name" defaultValue={contact.name} required /></Label>
         <Label>Phone<Input name="phone" type="tel" defaultValue={contact.phone ?? ''} /></Label>
-        <Label>Credit limit<Input name="limit" type="number" min="0" step="0.01" placeholder="Unlimited" defaultValue={contact.credit_limit ?? ''} /></Label>
+        <Label>Credit limit<Input name="limit" type="number" min="0" max="9999999999.99" step="0.01" placeholder="Unlimited" defaultValue={contact.credit_limit ?? ''} /></Label>
         <Button disabled={saving} type="submit">Save customer</Button>
       </form>}
       <Tabs value={tab} onValueChange={section => { setTab(section); setPage(0); }}>
@@ -143,9 +148,12 @@ export function CreditCustomerHistory({ customer, onClose, onSaved, readOnly = f
           <TableCell className="text-right">{entry.entry_type === 'sale' ? '+' : '−'}{money(entry.amount)}</TableCell><TableCell className="text-right">{money(entry.balance_after)}</TableCell>
         </TableRow>)}</TableBody>
       </Table>}
-      <div className="flex justify-end gap-2">
-        <Button variant="outline" disabled={pending || page === 0} onClick={() => setPage(value => value - 1)}>Previous</Button>
-        <Button variant="outline" disabled={pending || rowCount <= pageSize} onClick={() => setPage(value => value + 1)}>Next</Button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <RowsPerPage {...sizeControl} />
+        <div className="flex gap-2">
+          <Button variant="outline" disabled={pending || page === 0} onClick={() => setPage(value => value - 1)}>Previous</Button>
+          <Button variant="outline" disabled={pending || rowCount <= pageSize} onClick={() => setPage(value => value + 1)}>Next</Button>
+        </div>
       </div>
     </DialogContent>
   </Dialog>;

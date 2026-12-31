@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
@@ -11,11 +12,13 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/useAuth';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DashboardPagination } from '@/components/layout/DashboardPagination';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { usePagination } from '@/hooks/usePagination';
 import { purchasingToday as colomboToday, readAllPurchasingRows as readAll } from '@/lib/purchasing';
 
 interface Supplier { id: string; name: string }
+interface SupplierDetails extends Supplier { phone: string | null; email: string | null }
 interface Product { id: string; name: string; sku: string }
 interface Payment { payment_date: string; method: string; amount: number; reference: string | null }
 interface Invoice {
@@ -61,12 +64,22 @@ function csvValue(input: string | number) {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
+function SupplierFields({ supplier }: { supplier?: SupplierDetails }) {
+  return <>
+    <Label>Name<Input name="name" required defaultValue={supplier?.name} /></Label>
+    <Label>Phone<Input name="phone" type="tel" defaultValue={supplier?.phone ?? ''} /></Label>
+    <Label>Email<Input name="email" type="email" defaultValue={supplier?.email ?? ''} /></Label>
+  </>;
+}
+
 export default function SupplierPurchasingPage() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const { profile } = useAuth();
   const canRecordPayment = profile?.role === 'admin' || profile?.role === 'super_admin';
   const [params] = useSearchParams();
   const [tab, setTab] = useState(params.get('tab') === 'supplier' ? 'supplier' : 'register');
+  const [editingSupplierId, setEditingSupplierId] = useState<string | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [month, setMonth] = useState(() => {
     const requested = params.get('month');
@@ -80,6 +93,13 @@ export default function SupplierPurchasingPage() {
   const attempts = useRef<Record<string, { fingerprint: string; id: string }>>({});
   const { pageSize } = useDashboardPageSize(12, 475, 70, 125);
   const invoicesPage = usePagination({ data: invoices, itemsPerPage: pageSize });
+  const suppliers = useQuery({
+    queryKey: ['supplier-directory'],
+    enabled: tab === 'supplier',
+    queryFn: () => readAll<SupplierDetails>((from, to) => supabase.from('suppliers')
+      .select('id,name,phone,email').order('name').order('id').range(from, to)),
+  });
+  const suppliersPage = usePagination({ data: suppliers.data ?? [], itemsPerPage: pageSize });
 
   const monthlyAmounts = invoices.reduce((sum, invoice) => ({
     subtotal: sum.subtotal + Number(invoice.subtotal), vat: sum.vat + Number(invoice.vat_total),
@@ -124,16 +144,28 @@ export default function SupplierPurchasingPage() {
     return attempts.current[action].id;
   };
 
-  const createSupplier = (event: FormEvent<HTMLFormElement>) => {
+  const saveSupplier = (event: FormEvent<HTMLFormElement>, supplier?: SupplierDetails) => {
     event.preventDefault();
     const element = event.currentTarget;
     const data = new FormData(element);
-    void run('Supplier added', async () => {
-      const { error } = await supabase.from('suppliers').insert({
-        name: value(data, 'name'), phone: value(data, 'phone') || null, email: value(data, 'email') || null,
-      });
+    const details = {
+      name: value(data, 'name'), phone: value(data, 'phone') || null, email: value(data, 'email') || null,
+    };
+    void run(supplier ? 'Supplier updated' : 'Supplier added', async () => {
+      if (!details.name) throw new Error('Enter the supplier name.');
+      const request = supplier
+        ? supabase.from('suppliers').update(details).eq('id', supplier.id)
+        : supabase.from('suppliers').insert(details);
+      const { data: savedSupplier, error } = await request.select('id').maybeSingle();
+      if (error?.code === '23505') throw new Error('A supplier with that name already exists.');
       if (error) throw error;
-      element.reset();
+      if (!savedSupplier) throw new Error('The supplier could not be saved. Check your access and try again.');
+      if (supplier) setEditingSupplierId(null);
+      else element.reset();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['supplier-directory'] }),
+        queryClient.invalidateQueries({ queryKey: ['grn-suppliers'] }),
+      ]);
     });
   };
 
@@ -177,15 +209,63 @@ export default function SupplierPurchasingPage() {
         <TabsTrigger value="supplier">Add supplier</TabsTrigger>
       </TabsList>
 
-      <TabsContent value="supplier">
+      <TabsContent value="supplier" className="space-y-4">
         <Card><CardHeader><CardTitle>Add Supplier</CardTitle></CardHeader><CardContent>
-          <form className="grid items-end gap-3 lg:grid-cols-4" onSubmit={createSupplier}>
-            <Label>Name<Input name="name" required /></Label>
-            <Label>Phone<Input name="phone" type="tel" /></Label>
-            <Label>Email<Input name="email" type="email" /></Label>
+          <form className="grid items-end gap-3 lg:grid-cols-4" onSubmit={event => saveSupplier(event)}>
+            <SupplierFields />
             <Button disabled={busy} type="submit">Add Supplier</Button>
           </form>
         </CardContent></Card>
+        <Card>
+          <CardHeader><CardTitle>Existing Suppliers</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            {suppliers.isPending ? <p role="status">Loading suppliers…</p>
+              : suppliers.isError ? <p role="alert" className="text-sm text-destructive">
+                Suppliers could not be loaded. <Button type="button" variant="link" onClick={() => void suppliers.refetch()}>Retry</Button>
+              </p> : !suppliersPage.totalItems ? <p className="text-sm text-muted-foreground">No suppliers added yet.</p> : <>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Name</TableHead><TableHead>Phone</TableHead><TableHead>Email</TableHead>
+                      <TableHead className="text-right"><span className="sr-only">Actions</span></TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {suppliersPage.currentData.map(supplier => <TableRow key={supplier.id}>
+                      <TableCell className="font-medium">{supplier.name}</TableCell>
+                      <TableCell>{supplier.phone ?? '—'}</TableCell>
+                      <TableCell className="break-all">{supplier.email ?? '—'}</TableCell>
+                      <TableCell className="text-right">
+                        <Dialog open={editingSupplierId === supplier.id} onOpenChange={open => {
+                          if (!busy) setEditingSupplierId(open ? supplier.id : null);
+                        }}>
+                          <DialogTrigger asChild>
+                            <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Edit ${supplier.name}`}>Edit</Button>
+                          </DialogTrigger>
+                          <DialogContent>
+                            <DialogHeader>
+                              <DialogTitle>Edit supplier</DialogTitle>
+                              <DialogDescription>{supplier.name}</DialogDescription>
+                            </DialogHeader>
+                            <form onSubmit={event => saveSupplier(event, supplier)}>
+                              <fieldset disabled={busy} className="min-w-0 space-y-3">
+                                <SupplierFields supplier={supplier} />
+                                <div className="flex justify-end gap-2">
+                                  <Button type="button" variant="outline" onClick={() => setEditingSupplierId(null)}>Cancel</Button>
+                                  <Button type="submit">{busy ? 'Saving…' : 'Save changes'}</Button>
+                                </div>
+                              </fieldset>
+                            </form>
+                          </DialogContent>
+                        </Dialog>
+                      </TableCell>
+                    </TableRow>)}
+                  </TableBody>
+                </Table>
+                <DashboardPagination page={suppliersPage} />
+              </>}
+          </CardContent>
+        </Card>
       </TabsContent>
       <TabsContent value="register">
         <Card><CardHeader><CardTitle>Monthly Invoice Register</CardTitle></CardHeader><CardContent className="space-y-4">
@@ -278,7 +358,9 @@ export default function SupplierPurchasingPage() {
                       <section className="space-y-2" aria-label="Invoice details">
                         <h3 className="font-semibold text-slate-900">Invoice details</h3>
                         <p className="text-sm text-slate-600">
-                          {invoice.supplier_purchase_orders ? `Book ${invoice.book_number} · PO ${invoice.supplier_purchase_orders.order_number}` : `GRN ${invoice.book_number}`}
+                          {invoice.supplier_purchase_orders
+                            ? `Book ${invoice.book_number} · PO ${invoice.supplier_purchase_orders.order_number}`
+                            : /^GRN-/i.test(invoice.book_number) ? invoice.book_number : `GRN ${invoice.book_number}`}
                           {' · Received '}{invoice.received_date}
                           {invoice.payment_terms && ` · ${invoice.payment_terms === 'credit' ? 'Credit' : 'Cash'} terms`}
                           {invoice.due_date && ` · Due ${invoice.due_date}`}

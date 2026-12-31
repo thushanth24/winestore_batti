@@ -1,4 +1,5 @@
 import { DashboardTabPanel } from '@/components/layout/DashboardTabPanel';
+import { DashboardPagination } from '@/components/layout/DashboardPagination';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
@@ -6,18 +7,18 @@ import { useAuth } from '@/hooks/useAuth';
 import { useDashboardPageSize } from '@/hooks/useDashboardPageSize';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
-import { Package, AlertTriangle, TrendingDown, Filter, Download } from 'lucide-react';
+import { Package, AlertTriangle, ChevronRight, TrendingDown, Filter, Download } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { usePagination } from '@/hooks/usePagination';
 import { PaginationControls } from '@/components/ui/PaginationControls';
 import { generateCategoryStockPDF, downloadPDF, exportToExcel } from '@/lib/categoryPdfUtils';
 import { MonthlyStockSummary } from '@/components/manager/MonthlyStockSummary';
 import { ItemMovementReport } from '@/components/manager/ItemMovementReport';
-import { InventoryMovementHistory } from '@/components/manager/InventoryMovementHistory';
 
 interface Category {
   id: string;
@@ -48,6 +49,32 @@ interface StockUpdateWithProduct {
   };
 }
 
+function StockStatusItems({ products }: { products: ProductWithStock[] }) {
+  const page = usePagination({ data: products, itemsPerPage: 10 });
+
+  if (products.length === 0) return <p className="text-sm text-muted-foreground">No products match this stock status.</p>;
+
+  return <div className="min-h-0 space-y-3">
+    <div className="max-h-[50dvh] overflow-y-auto rounded-md border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Product</TableHead><TableHead>SKU</TableHead><TableHead className="text-right">Stock</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {page.currentData.map(product => <TableRow key={product.id}>
+            <TableCell className="font-medium">{product.name}</TableCell>
+            <TableCell className="break-all">{product.sku}</TableCell>
+            <TableCell className="text-right tabular-nums">{product.current_stock}</TableCell>
+          </TableRow>)}
+        </TableBody>
+      </Table>
+    </div>
+    <DashboardPagination page={page} />
+  </div>;
+}
+
 export default function StockOverviewPage({ showReportsLink = true }: { showReportsLink?: boolean }) {
   const { profile } = useAuth();
   const manager = profile?.role === 'manager';
@@ -68,6 +95,7 @@ export default function StockOverviewPage({ showReportsLink = true }: { showRepo
     goToPage: goToProductsPage,
     canGoNext: productsCanGoNext,
     canGoPrevious: productsCanGoPrevious,
+    sizeControl: productsSizeControl,
   } = usePagination({ data: filteredProducts, itemsPerPage: pageSize });
 
   const {
@@ -77,6 +105,7 @@ export default function StockOverviewPage({ showReportsLink = true }: { showRepo
     goToPage: goToUpdatesPage,
     canGoNext: updatesCanGoNext,
     canGoPrevious: updatesCanGoPrevious,
+    sizeControl: updatesSizeControl,
   } = usePagination({ data: recentUpdates, itemsPerPage: historyPageSize });
 
   useEffect(() => {
@@ -274,6 +303,12 @@ export default function StockOverviewPage({ showReportsLink = true }: { showRepo
 
   const lowStockProducts = filteredProducts.filter(p => p.current_stock > 0 && p.current_stock <= 10);
   const outOfStockProducts = filteredProducts.filter(p => p.current_stock <= 0);
+  const stockAlerts = [
+    { label: 'Low Stock Items', description: 'Products with 1–10 units in stock.', products: lowStockProducts,
+      Icon: TrendingDown, iconClass: 'bg-amber-100 text-amber-600', countClass: 'text-orange-600' },
+    { label: 'Out of Stock', description: 'Products with zero or negative stock.', products: outOfStockProducts,
+      Icon: AlertTriangle, iconClass: 'bg-red-100 text-red-600', countClass: 'text-red-600' },
+  ];
 
   if (loading) {
     return (
@@ -426,7 +461,6 @@ export default function StockOverviewPage({ showReportsLink = true }: { showRepo
         <TabsList className="flex h-auto flex-wrap justify-start gap-1">
           <TabsTrigger value="stock">Stock</TabsTrigger>
           <TabsTrigger value="summary">Summary</TabsTrigger>
-          <TabsTrigger value="movements">Movements</TabsTrigger>
           {!manager && <TabsTrigger value="movement-report">Movement report</TabsTrigger>}
           {!manager && <TabsTrigger value="monthly-summary">Monthly summary</TabsTrigger>}
           <TabsTrigger value="updates">Recent updates</TabsTrigger>
@@ -450,28 +484,29 @@ export default function StockOverviewPage({ showReportsLink = true }: { showRepo
             </p>
           </CardContent>
         </Card>
-        <Card className="border-0 shadow-md hover:shadow-lg transition-shadow duration-200">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 bg-gradient-to-r from-blue-50 to-indigo-50">
-            <CardTitle className="text-sm font-medium">Low Stock Items</CardTitle>
-            <div className="p-2 rounded-full bg-amber-100 text-amber-600">
-              <TrendingDown className="h-4 w-4" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-orange-600">{lowStockProducts.length}</div>
-          </CardContent>
-        </Card>
-        <Card className="border-0 shadow-md hover:shadow-lg transition-shadow duration-200">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 bg-gradient-to-r from-blue-50 to-indigo-50">
-            <CardTitle className="text-sm font-medium">Out of Stock</CardTitle>
-            <div className="p-2 rounded-full bg-red-100 text-red-600">
-              <AlertTriangle className="h-4 w-4" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-red-600">{outOfStockProducts.length}</div>
-          </CardContent>
-        </Card>
+        {stockAlerts.map(({ label, description, products: matchingProducts, Icon, iconClass, countClass }) => (
+          <Dialog key={label}>
+            <DialogTrigger asChild>
+              <button type="button" className="flex min-w-0 flex-col overflow-hidden rounded-xl bg-card text-left shadow-md transition-shadow hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <span className="flex w-full items-center justify-between gap-2 bg-gradient-to-r from-blue-50 to-indigo-50 px-6 pb-2 pt-6">
+                  <span className="text-sm font-medium">{label}</span>
+                  <span className={`rounded-full p-2 ${iconClass}`}><Icon className="size-4" aria-hidden="true" /></span>
+                </span>
+                <span className="flex w-full items-center justify-between px-6 pb-6">
+                  <span className={`text-2xl font-bold ${countClass}`}>{matchingProducts.length}</span>
+                  <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
+                </span>
+              </button>
+            </DialogTrigger>
+            <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] overflow-y-auto sm:max-w-2xl">
+              <DialogHeader>
+                <DialogTitle>{label}</DialogTitle>
+                <DialogDescription>{description}</DialogDescription>
+              </DialogHeader>
+              <StockStatusItems products={matchingProducts} />
+            </DialogContent>
+          </Dialog>
+        ))}
       </div>
 
       </DashboardTabPanel>
@@ -566,6 +601,7 @@ export default function StockOverviewPage({ showReportsLink = true }: { showRepo
                   onPageChange={goToProductsPage}
                   canGoNext={productsCanGoNext}
                   canGoPrevious={productsCanGoPrevious}
+                  sizeControl={productsSizeControl}
                 />
               </div>
             )}
@@ -577,10 +613,6 @@ export default function StockOverviewPage({ showReportsLink = true }: { showRepo
           <DashboardTabPanel compact={compact} value="monthly-summary"><MonthlyStockSummary /></DashboardTabPanel>
           <DashboardTabPanel compact={compact} value="movement-report"><ItemMovementReport /></DashboardTabPanel>
         </>}
-        <DashboardTabPanel compact={compact} value="movements">
-          <InventoryMovementHistory pageSize={compact ? historyPageSize : undefined} />
-        </DashboardTabPanel>
-
         <DashboardTabPanel compact={compact} value="updates">
 
         <Card className="min-w-0 overflow-hidden border-0 shadow-md transition-shadow duration-200 hover:shadow-lg">
@@ -669,6 +701,7 @@ export default function StockOverviewPage({ showReportsLink = true }: { showRepo
                   onPageChange={goToUpdatesPage}
                   canGoNext={updatesCanGoNext}
                   canGoPrevious={updatesCanGoPrevious}
+                  sizeControl={updatesSizeControl}
                 />
               </div>
             )}

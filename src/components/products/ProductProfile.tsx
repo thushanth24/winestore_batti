@@ -6,6 +6,7 @@ import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/di
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/hooks/useAuth';
+import { useSupplierOptions } from '@/hooks/useSupplierOptions';
 import { supabase } from '@/integrations/supabase/client';
 
 interface ProfileProduct {
@@ -19,6 +20,7 @@ interface ProfileProduct {
   is_active?: boolean;
   pos_bottle_unit_price?: number | null;
   image_url?: string | null;
+  supplier_id?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -162,6 +164,10 @@ export function ProductProfile({ product, category, onEdit }: {
   const { profile } = useAuth();
   const canViewPurchases = profile?.role === 'admin' || profile?.role === 'super_admin';
   const canViewMovements = canViewPurchases || profile?.role === 'manager';
+  const suppliers = useSupplierOptions(canViewMovements && Boolean(product.supplier_id));
+  const supplierName = suppliers.data?.find(supplier => supplier.id === product.supplier_id)?.name;
+  const supplierLabel = !product.supplier_id ? 'No supplier assigned'
+    : supplierName ?? (suppliers.isLoading ? 'Loading supplier…' : 'Supplier unavailable');
   const purchases = useSupplierPurchases(product.id, canViewPurchases ? profile?.id : undefined);
   const latestPurchase = purchases.data?.pages[0]?.[0];
   const latestCost = latestPurchase?.supplier_invoice_lines[0]?.unit_cost;
@@ -184,7 +190,7 @@ export function ProductProfile({ product, category, onEdit }: {
         <RecordField label="Category" value={category} />
         <RecordField label="Item reference (SKU)" value={product.sku} code />
         <RecordField label="Barcode" value={product.barcode} code />
-        <RecordField label="Item ID" value={product.id} code />
+        <RecordField label="Supplier" value={supplierLabel} />
         <RecordField label="Current stock" value={stock} />
         {canViewMovements && <RecordField label="Low stock alert" value={(product.low_stock_alert ?? 0).toLocaleString('en-LK')} />}
         <RecordField label="Created" value={product.created_at ? dateTime.format(new Date(product.created_at)) : null} />

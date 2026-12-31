@@ -1,4 +1,5 @@
 import { PaginationControls } from '@/components/ui/PaginationControls';
+import type { PageSizeControl } from '@/hooks/usePageSize';
 
 export function DashboardPagination({ page }: {
   page: {
@@ -7,6 +8,7 @@ export function DashboardPagination({ page }: {
     goToPage: (page: number) => void;
     canGoNext: boolean;
     canGoPrevious: boolean;
+    sizeControl: PageSizeControl;
   };
 }) {
   return (
@@ -17,6 +19,7 @@ export function DashboardPagination({ page }: {
       onPageChange={page.goToPage}
       canGoNext={page.canGoNext}
       canGoPrevious={page.canGoPrevious}
+      sizeControl={page.sizeControl}
     />
   );
 }

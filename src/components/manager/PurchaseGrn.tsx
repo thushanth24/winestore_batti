@@ -10,12 +10,12 @@ import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { supabase } from '@/integrations/supabase/client';
+import { useSupplierOptions } from '@/hooks/useSupplierOptions';
 import {
   defaultPurchaseVatRate, purchaseAmount, purchaseDecimal, purchaseInvoiceAmounts, purchaseMoney,
   purchasingToday, readAllPurchasingRows,
 } from '@/lib/purchasing';
 
-type Supplier = { id: string; name: string };
 type Product = { id: string; name: string; sku: string; barcode: string | null; price: number; purchase_price: number | null };
 type Line = { product: Product; quantity: string; free: string; unitCost: string; discount: string; vat: string };
 
@@ -34,6 +34,7 @@ const lineFields = [
 const clean = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
 
 export function PurchaseGrn() {
+  const [supplierId, setSupplierId] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
   const [finderOpen, setFinderOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -51,17 +52,15 @@ export function PurchaseGrn() {
   const search = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
 
-  const suppliers = useQuery({
-    queryKey: ['grn-suppliers'],
-    queryFn: () => readAllPurchasingRows<Supplier>((from, to) =>
-      supabase.from('suppliers').select('id,name').order('name').order('id').range(from, to)),
-  });
+  const suppliers = useSupplierOptions();
   const catalog = useQuery({
-    queryKey: ['grn-product-catalog'],
-    enabled: finderOpen,
+    queryKey: ['grn-product-catalog', supplierId],
+    enabled: finderOpen && Boolean(supplierId),
     queryFn: () => readAllPurchasingRows<Product>((from, to) => supabase.from('products')
-      .select('id,name,sku,barcode,price,purchase_price').order('name').order('id').range(from, to)),
+      .select('id,name,sku,barcode,price,purchase_price')
+      .eq('supplier_id', supplierId).order('name').order('id').range(from, to)),
   });
+  const supplierName = suppliers.data?.find(supplier => supplier.id === supplierId)?.name;
   const term = query.trim().toLowerCase();
   const selected = new Set(lines.map(line => line.product.id));
   const products = catalog.data ?? [];
@@ -111,6 +110,10 @@ export function PurchaseGrn() {
     if (working.current) return;
     setError('');
     const data = new FormData(event.currentTarget);
+    if (!supplierId) {
+      setError('Select a supplier before saving.');
+      return;
+    }
     if (!lines.length) {
       setError('Add at least one product to receive.');
       return;
@@ -142,13 +145,13 @@ export function PurchaseGrn() {
       });
     }
     const header = {
-      supplier_id: clean(data, 'supplier'), grn_number: clean(data, 'grn'), invoice_number: clean(data, 'invoice'),
+      supplier_id: supplierId, invoice_number: clean(data, 'invoice'),
       received_date: clean(data, 'received'), invoice_date: invoiceDate, due_date: clean(data, 'due') || null,
       payment_terms: clean(data, 'terms'), remarks: clean(data, 'remarks'), comments: clean(data, 'comments'),
       invoice_discount: invoiceDiscount.trim() || '0', other_cost: otherCost.trim() || '0',
     };
-    if (!header.grn_number || !header.invoice_number) {
-      setError('Enter the GRN number and supplier invoice number.');
+    if (!header.invoice_number) {
+      setError('Enter the supplier invoice number.');
       return;
     }
     working.current = true;
@@ -156,19 +159,21 @@ export function PurchaseGrn() {
     try {
       const key = JSON.stringify({ header, items });
       if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
-      const { error: failure } = await supabase.rpc('receive_direct_purchase_grn', {
+      const { data: grnNumber, error: failure } = await supabase.rpc('receive_numbered_purchase_grn', {
         p_id: attempt.current.id, p_invoice: header, p_items: items,
       });
       if (failure) throw failure;
+      if (typeof grnNumber !== 'string' || !grnNumber) throw new Error('The assigned GRN number could not be retrieved. Try again.');
       attempt.current = null;
       form.current?.reset();
+      setSupplierId('');
       setLines([]);
       setInvoiceDate(purchasingToday());
       setInvoiceDiscount('');
       setOtherCost('');
       setPrintedTotal('');
       setPrintedVat('');
-      setSaved({ grn: header.grn_number, month: header.invoice_date.slice(0, 7) });
+      setSaved({ grn: grnNumber, month: header.invoice_date.slice(0, 7) });
     } catch (failure) {
       setError((failure as { message?: string })?.message ?? 'The GRN could not be saved. Try again.');
     } finally {
@@ -188,12 +193,24 @@ export function PurchaseGrn() {
         <CardContent className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className={fieldClass}>
             <Label htmlFor="purchase-grn-supplier">Supplier</Label>
-            <select id="purchase-grn-supplier" name="supplier" required className={selectClass} disabled={suppliers.isPending || suppliers.isError}>
+            <select id="purchase-grn-supplier" name="supplier" required className={selectClass}
+              value={supplierId} disabled={hasLines || suppliers.isPending || suppliers.isError}
+              aria-describedby={hasLines ? 'purchase-grn-supplier-help' : undefined}
+              onChange={event => {
+                setSupplierId(event.target.value);
+                setQuery('');
+                setVisibleCount(catalogPageSize);
+                setError('');
+                setSaved(null);
+              }}>
               <option value="">{suppliers.isPending ? 'Loading suppliers…' : 'Select supplier'}</option>
               {suppliers.data?.map(supplier => <option value={supplier.id} key={supplier.id}>{supplier.name}</option>)}
             </select>
+            {hasLines && <p id="purchase-grn-supplier-help" className="text-xs text-muted-foreground">
+              Remove the added products to change supplier.
+            </p>}
           </div>
-          <Label className={fieldClass}>GRN number<Input name="grn" required maxLength={80} /></Label>
+          <Label className={fieldClass}>GRN number<Input value="Assigned when saved" readOnly /></Label>
           <Label className={fieldClass}>Received date<Input name="received" type="date" defaultValue={today} max={today} required /></Label>
           <div className={fieldClass}>
             <Label htmlFor="purchase-grn-terms">Payment terms</Label>
@@ -241,11 +258,13 @@ export function PurchaseGrn() {
               setVisibleCount(catalogPageSize);
             }
           }}>
-            <DialogTrigger asChild><Button type="button" size="sm" disabled={busy || lines.length >= maxLines}><Search className="mr-1.5 h-4 w-4" />Find products</Button></DialogTrigger>
+            <DialogTrigger asChild><Button type="button" size="sm" disabled={!supplierId || busy || lines.length >= maxLines}><Search className="mr-1.5 h-4 w-4" />Find products</Button></DialogTrigger>
             <DialogContent className="max-h-[90dvh] max-w-3xl grid-rows-[auto_auto_minmax(0,1fr)_auto] p-4 sm:p-6">
               <DialogHeader>
                 <DialogTitle>Find products</DialogTitle>
-                <DialogDescription>Search by product name, item reference or barcode.</DialogDescription>
+                <DialogDescription>
+                  Search {supplierName ?? 'this supplier'}’s products by name, item reference or barcode.
+                </DialogDescription>
               </DialogHeader>
               <Input ref={search} type="search" aria-label="Search products" placeholder="Type a name or scan a barcode" value={query}
                 onChange={event => {
@@ -276,7 +295,7 @@ export function PurchaseGrn() {
                     </TableRow>)}
                     {!results.length && <TableRow><TableCell colSpan={5} className="py-8 text-center text-muted-foreground" role="status">
                       {catalog.isError ? 'Products could not be loaded.' : catalog.isPending ? 'Loading products…'
-                        : !products.length ? 'The product catalog is empty.' : 'No products match your search.'}
+                        : !products.length ? 'No products are assigned to this supplier.' : 'No products match your search.'}
                       {catalog.isError && <Button type="button" variant="link" onClick={() => void catalog.refetch()}>Retry</Button>}
                       {catalog.isSuccess && !products.length && (
                         <Link className="ml-2 underline" to="/dashboard/products">Open Catalog</Link>
@@ -292,7 +311,7 @@ export function PurchaseGrn() {
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm text-muted-foreground" role="status">
-                  {catalog.isSuccess && `${term ? `${matches.length} matching` : `${products.length} in catalog`} · `}
+                  {catalog.isSuccess && `${term ? `${matches.length} matching` : `${products.length} assigned`} · `}
                   {lines.length} added to this GRN{lines.length >= maxLines && ' · Line limit reached'}
                 </span>
                 <Button type="button" onClick={() => {
@@ -335,7 +354,9 @@ export function PurchaseGrn() {
               <TableCell><Button type="button" size="icon" variant="ghost" aria-label={`Remove ${line.product.name}`}
                 onClick={() => setLines(current => current.filter(entry => entry.product.id !== line.product.id))}><Trash2 className="h-4 w-4" /></Button></TableCell>
             </TableRow>)}
-            {!hasLines && <TableRow><TableCell colSpan={11} className="py-7 text-muted-foreground">No products added yet. Choose Find products to add items from the catalog.</TableCell></TableRow>}
+            {!hasLines && <TableRow><TableCell colSpan={11} className="py-7 text-muted-foreground">
+              {supplierId ? 'Choose Find products to add items from this supplier.' : 'Select a supplier to find products.'}
+            </TableCell></TableRow>}
           </TableBody>
         </Table>
       </Card>

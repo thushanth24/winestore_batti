@@ -26,7 +26,7 @@ export default function TransactionCorrectionsPage() {
   const [drawers, setDrawers] = useState<CorrectionDrawer[]>([]);
   const { toast } = useToast();
   const { compact, pageSize } = useDashboardPageSize(12, 305, 85);
-  const { currentData, currentPage, totalPages, goToPage, canGoNext, canGoPrevious } =
+  const { currentData, currentPage, totalPages, goToPage, canGoNext, canGoPrevious, sizeControl } =
     usePagination({ data: rows, itemsPerPage: pageSize });
 
   const load = useCallback(async () => {
@@ -92,6 +92,7 @@ export default function TransactionCorrectionsPage() {
                 onPageChange={goToPage}
                 canGoNext={canGoNext}
                 canGoPrevious={canGoPrevious}
+                sizeControl={sizeControl}
               />
             </div>
           )}

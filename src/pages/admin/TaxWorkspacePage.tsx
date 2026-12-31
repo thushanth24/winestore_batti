@@ -6,10 +6,13 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DashboardPagination } from '@/components/layout/DashboardPagination';
+import { RowsPerPage } from '@/components/ui/PaginationControls';
+import { usePageSize } from '@/hooks/usePageSize';
 import { usePagination } from '@/hooks/usePagination';
 import { supabase } from '@/integrations/supabase/client';
 
 type SourceKind = 'sale' | 'purchase' | 'adjustment';
+const maxSourcePageSize = 25;
 type Direction = 'input' | 'output';
 type Treatment = 'taxable' | 'exempt' | 'zero_rated' | 'unclassified';
 type Summary = {
@@ -271,6 +274,8 @@ export default function TaxWorkspacePage() {
   const [direction, setDirection] = useState<Direction>('output');
   const [sourceKind, setSourceKind] = useState<SourceKind>('sale');
   const [sourcePage, setSourcePage] = useState(0);
+  const sourceSize = usePageSize(maxSourcePageSize, () => setSourcePage(0));
+  const sourcePageSize = sourceSize.pageSize;
   const [sources, setSources] = useState<Source[]>([]);
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceError, setSourceError] = useState('');
@@ -315,7 +320,7 @@ export default function TaxWorkspacePage() {
     let active = true;
     setSourceLoading(true);
     setSourceError('');
-    void supabase.rpc('tax_source_inbox', { p_month: month + '-01', p_kind: sourceKind, p_offset: sourcePage * 25 })
+    void supabase.rpc('tax_source_inbox', { p_month: month + '-01', p_kind: sourceKind, p_offset: sourcePage * sourcePageSize })
       .then(({ data, error: failure }) => {
         if (!active) return;
         if (failure) setSourceError(failure.message);
@@ -323,7 +328,7 @@ export default function TaxWorkspacePage() {
         setSourceLoading(false);
       });
     return () => { active = false; };
-  }, [month, sourceKind, sourcePage, tab, reload]);
+  }, [month, sourceKind, sourcePage, sourcePageSize, tab, reload]);
 
   useEffect(() => {
     let active = true;
@@ -383,7 +388,7 @@ export default function TaxWorkspacePage() {
   function postBatch() {
     void work(async () => {
       const { data, error: failure } = await supabase.rpc('post_tax_sales_batch', {
-        p_ids: sources.slice(0, 25).map(row => row.id),
+        p_ids: sources.slice(0, sourcePageSize).map(row => row.id),
       });
       if (failure) throw failure;
       const result = data as { source_id: string; posted: boolean; issue: string }[];
@@ -596,7 +601,7 @@ export default function TaxWorkspacePage() {
               {sourceLoading ? <p role="status">Loading sources…</p> : sourceError ? <p role="alert" className="text-destructive">{sourceError}</p>
                 : !sources.length ? <p className="text-sm text-muted-foreground">No unposted records for this source and month.</p>
                 : <ul className="divide-y">
-                  {sources.slice(0, 25).map(source => <li key={source.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                  {sources.slice(0, sourcePageSize).map(source => <li key={source.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
                     <div className="min-w-0">
                       <p className="break-all font-medium">{source.reference}</p>
                       <p className="text-muted-foreground">{source.source_date} · {source.counterparty}
@@ -613,11 +618,14 @@ export default function TaxWorkspacePage() {
                     }}>{sourceKind === 'adjustment' ? 'Match original' : 'Review & post'}</Button>
                   </li>)}
                 </ul>}
-              <div className="flex gap-2">
-                <Button size="sm" variant="outline" disabled={sourcePage === 0 || sourceLoading || busy}
-                  onClick={() => setSourcePage(value => value - 1)}>Previous</Button>
-                <Button size="sm" variant="outline" disabled={sources.length < 26 || sourceLoading || busy}
-                  onClick={() => setSourcePage(value => value + 1)}>Next</Button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <RowsPerPage {...sourceSize} maxSize={maxSourcePageSize} />
+                <div className="flex gap-2">
+                  <Button size="sm" variant="outline" disabled={sourcePage === 0 || sourceLoading || busy}
+                    onClick={() => setSourcePage(value => value - 1)}>Previous</Button>
+                  <Button size="sm" variant="outline" disabled={sources.length <= sourcePageSize || sourceLoading || busy}
+                    onClick={() => setSourcePage(value => value + 1)}>Next</Button>
+                </div>
               </div>
             </CardContent>
           </Card>

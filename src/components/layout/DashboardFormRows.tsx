@@ -19,7 +19,7 @@ export function DashboardFormRows<T>({ rows, pageSize, rowKey, children }: {
   return (
     <div className="space-y-2">
       {rows.map((row, index) => {
-        const rowPage = Math.floor(index / pageSize) + 1;
+        const rowPage = Math.floor(index / page.itemsPerPage) + 1;
         const visible = rowPage === page.currentPage;
         return (
           <div

@@ -72,6 +72,7 @@ export default function DamageReportsPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
+    sizeControl,
   } = usePagination({ data: damages, itemsPerPage: pageSize });
 
   useEffect(() => {
@@ -571,6 +572,7 @@ export default function DamageReportsPage() {
                 onPageChange={goToPage}
                 canGoNext={canGoNext}
                 canGoPrevious={canGoPrevious}
+                sizeControl={sizeControl}
               />
             </div>
           )}

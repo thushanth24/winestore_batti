@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { usePageSize, type PageSizeControl } from '@/hooks/usePageSize';
 
 interface UsePaginationProps<T> {
   data: T[];
@@ -11,6 +12,7 @@ interface UsePaginationReturn<T> {
   totalPages: number;
   totalItems: number;
   itemsPerPage: number;
+  sizeControl: PageSizeControl;
   goToPage: (page: number) => void;
   nextPage: () => void;
   previousPage: () => void;
@@ -20,9 +22,11 @@ interface UsePaginationReturn<T> {
 
 export function usePagination<T>({ 
   data, 
-  itemsPerPage = 10 
+  itemsPerPage: defaultSize = 10
 }: UsePaginationProps<T>): UsePaginationReturn<T> {
   const [requestedPage, setCurrentPage] = useState(1);
+  const sizeControl = usePageSize(defaultSize, () => setCurrentPage(1));
+  const itemsPerPage = sizeControl.pageSize;
 
   const totalPages = Math.ceil(data.length / itemsPerPage);
   const totalItems = data.length;
@@ -61,6 +65,7 @@ export function usePagination<T>({
     totalPages,
     totalItems,
     itemsPerPage,
+    sizeControl,
     goToPage,
     nextPage,
     previousPage,

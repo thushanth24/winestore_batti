@@ -60,6 +60,7 @@ export default function SalesEntryPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
+    sizeControl,
   } = usePagination({ data: filteredProducts, itemsPerPage: pageSize });
 
   useEffect(() => {
@@ -605,6 +606,7 @@ export default function SalesEntryPage() {
                           onPageChange={(page: number) => goToPage(page)}
                           canGoNext={canGoNext}
                           canGoPrevious={canGoPrevious}
+                          sizeControl={sizeControl}
                         />
                       </div>
                     </div>

@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
+import { RowsPerPage } from '@/components/ui/PaginationControls';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { supabase } from '@/integrations/supabase/client';
+import { usePageSize } from '@/hooks/usePageSize';
 import { formatCash } from '@/lib/dailyCashWorksheet';
 import { posCardTerminalLabels } from '@/lib/posCardTerminals';
 
@@ -41,7 +43,7 @@ interface CustomerPayment {
   payments: PaymentPart[];
 }
 
-const pageSize = 20;
+const serverPageSize = 20;
 const readable = (value: string) => value.replace(/_/g, ' ');
 const paymentLabel = (method: string) => method === 'seylan' || method === 'dfcc'
   ? posCardTerminalLabels[method] + ' card' : readable(method);
@@ -49,21 +51,30 @@ const paymentLabel = (method: string) => method === 'seylan' || method === 'dfcc
 export function CustomerLookupHistory({ customerId, sessionId }: { customerId: string; sessionId: string }) {
   const [tab, setTab] = useState('invoices');
   const [page, setPage] = useState(0);
+  const sizeControl = usePageSize(serverPageSize, () => setPage(0));
+  const pageSize = sizeControl.pageSize;
   const history = useQuery({
-    queryKey: ['pos-customer-history', sessionId, customerId, tab, page],
+    queryKey: ['pos-customer-history', sessionId, customerId, tab, page, pageSize],
     queryFn: async ({ signal }) => {
       if (!navigator.onLine) throw new Error('Reconnect to load customer history.');
-      const params = {
-        p_session_id: sessionId, p_customer_id: customerId, p_page: page,
-      };
-      if (tab === 'payments') {
-        const { data, error } = await supabase.rpc('pos_get_customer_payments', params).abortSignal(signal);
+      const offset = page * pageSize;
+      const firstServerPage = Math.floor(offset / serverPageSize);
+      const lastServerPage = Math.floor((offset + pageSize - 1) / serverPageSize);
+      const request = tab === 'payments' ? 'pos_get_customer_payments' : 'pos_get_customer_invoices';
+      const batches = await Promise.all(Array.from({ length: lastServerPage - firstServerPage + 1 }, async (_, index) => {
+        const { data, error } = await supabase.rpc(request, {
+          p_session_id: sessionId, p_customer_id: customerId, p_page: firstServerPage + index,
+        }).abortSignal(signal);
         if (error) throw new Error(error.message);
-        return { type: 'payments' as const, rows: (data ?? []) as CustomerPayment[] };
-      }
-      const { data, error } = await supabase.rpc('pos_get_customer_invoices', params).abortSignal(signal);
-      if (error) throw new Error(error.message);
-      return { type: 'invoices' as const, rows: (data ?? []) as CustomerInvoice[] };
+        return (data ?? []) as (CustomerInvoice | CustomerPayment)[];
+      }));
+      // Every batch includes one look-ahead row, which also starts the next batch.
+      const start = offset % serverPageSize;
+      const rows = batches.flatMap((batch, index) => index === batches.length - 1 ? batch : batch.slice(0, serverPageSize))
+        .slice(start, start + pageSize + 1);
+      return tab === 'payments'
+        ? { type: 'payments' as const, rows: rows as CustomerPayment[] }
+        : { type: 'invoices' as const, rows: rows as CustomerInvoice[] };
     },
     networkMode: 'always',
     retry: false,
@@ -171,15 +182,16 @@ export function CustomerLookupHistory({ customerId, sessionId }: { customerId: s
               </details>
             ))
           )}
-        {(page > 0 || hasNextPage) && (
-          <div className="flex items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <RowsPerPage {...sizeControl} />
+          {(page > 0 || hasNextPage) && <div className="flex items-center gap-2">
             <span className="text-sm text-muted-foreground">Page {page + 1}</span>
             <Button type="button" variant="outline" size="sm" disabled={page === 0 || history.isFetching}
               onClick={() => setPage(value => value - 1)}>Previous</Button>
             <Button type="button" variant="outline" size="sm" disabled={history.isFetching || !hasNextPage}
               onClick={() => setPage(value => value + 1)}>Next</Button>
-          </div>
-        )}
+          </div>}
+        </div>
       </TabsContent>
     </Tabs>
   );

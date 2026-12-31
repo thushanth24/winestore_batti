@@ -128,6 +128,8 @@ export default function DailyAttendance({ readOnly = false }: { readOnly?: boole
                         {option === 'present' ? 'Present' : 'Absent'}
                       </Button>
                     ))}
+                    <Button size="sm" variant="outline" disabled>Half day</Button>
+                    <Button size="sm" variant="outline" disabled>Late</Button>
                     {status && <Button size="sm" variant="ghost" disabled={!!saving || !activeEmployee(employee)}
                       onClick={() => void mark(employee.id, null)}>Clear</Button>}
                   </div>}

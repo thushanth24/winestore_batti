@@ -56,6 +56,7 @@ export default function UserManagementPage() {
     goToPage,
     canGoNext,
     canGoPrevious,
+    sizeControl,
   } = usePagination({ data: users, itemsPerPage: pageSize });
 
   useEffect(() => {
@@ -467,6 +468,7 @@ export default function UserManagementPage() {
                 onPageChange={goToPage}
                 canGoNext={canGoNext}
                 canGoPrevious={canGoPrevious}
+                sizeControl={sizeControl}
               />
             </div>
           )}

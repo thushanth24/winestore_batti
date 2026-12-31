@@ -171,13 +171,14 @@ export default function CategoriesPage() {
               )}
             </TableBody>
           </Table>
-          {rows.length > pageSize && (
+          {rows.length > 0 && (
             <PaginationControls
               currentPage={pagination.currentPage}
               totalPages={pagination.totalPages}
               onPageChange={pagination.goToPage}
               canGoNext={pagination.canGoNext}
               canGoPrevious={pagination.canGoPrevious}
+              sizeControl={pagination.sizeControl}
               compact={compact}
             />
           )}
