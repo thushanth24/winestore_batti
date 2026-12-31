@@ -15,9 +15,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import {
-  Banknote, Box, CloudOff, Coins, CreditCard, Landmark,
+  Banknote, CloudOff, CreditCard, Landmark,
   LogOut, Minus, Plus, Printer, Recycle, RefreshCw, Split,
-  ShoppingBag, Trash2, Wallet, X,
+  Trash2, Wallet, X,
 } from 'lucide-react';
 import {
   POS_QUEUE_CHANGED_EVENT,
@@ -47,6 +47,8 @@ import { drawerNeedsClosing, getCachedCashierSession } from '@/hooks/useCashierS
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { fetchRegisterHistoryInvoice, invoiceCanBeRefunded, selectRegisterHistoryInvoice, type InvoiceHistoryRequest, type InvoiceSummary } from '@/lib/registerInvoiceHistory';
+
+const itemActionButtonClass = 'register-cyan h-10 w-full shrink-0 rounded-lg px-1 text-[11px] sm:text-xs';
 
 const registerDateTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Colombo',
@@ -1724,23 +1726,22 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
               <CoinageDialog clerk={displayName(profile?.full_name, 'Cashier')} terminalId={getDeviceId()}
                 onCloseAutoFocus={registerEntryOpen ? undefined : focusSearchOnDialogClose}
                 trigger={
-                  <Button type="button" size="icon" variant="outline" aria-label="Coinage" title="Coinage"
-                    className="register-cyan h-10 w-11 shrink-0 self-center rounded-lg"
+                  <Button type="button" size="sm" variant="outline" className={itemActionButtonClass}
                     disabled={registerBusy}>
-                    <Coins className="!h-5 !w-5" aria-hidden="true" />
+                    Coinage
                   </Button>
                 } />
-              <Button type="button" size="icon" variant="outline" aria-label="Add bag amount" title="Type an amount, then click to add a shopping bag"
-                className="register-cyan h-10 w-11 shrink-0 self-center rounded-lg disabled:opacity-40"
+              <Button type="button" size="sm" variant="outline" aria-label="Add bag amount" title="Type an amount, then click to add a shopping bag"
+                className={`${itemActionButtonClass} disabled:opacity-40`}
                 disabled={billActionsDisabled || needsClosing || !!completedBill || entryMode !== 'sale' || loading}
                 onClick={() => addPackagingAmount('bag')}>
-                <ShoppingBag className="!h-5 !w-5" aria-hidden="true" />
+                Bag
               </Button>
-              <Button type="button" size="icon" variant="outline" aria-label="Add box amount" title="Type an amount, then click to add a box"
-                className="register-cyan h-10 w-11 shrink-0 self-center rounded-lg disabled:opacity-40"
+              <Button type="button" size="sm" variant="outline" aria-label="Add box amount" title="Type an amount, then click to add a box"
+                className={`${itemActionButtonClass} disabled:opacity-40`}
                 disabled={billActionsDisabled || needsClosing || !!completedBill || entryMode !== 'sale' || loading}
                 onClick={() => addPackagingAmount('box')}>
-                <Box className="!h-5 !w-5" aria-hidden="true" />
+                Box
               </Button>
               </>
             )}

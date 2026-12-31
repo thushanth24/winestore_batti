@@ -1,1 +1,1 @@
-export const WINESTORE_RELEASE = '17';
+export const WINESTORE_RELEASE = '18';
