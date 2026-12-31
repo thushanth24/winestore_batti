@@ -1,5 +1,7 @@
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
+import { reportPdfColors as colors } from './reportTablePdf';
+import { saveReportWorkbook, type ReportRowStyle } from './reportWorkbookStyle';
 
 // Interface for product data used in category stock reports
 export interface ProductWithStock {
@@ -20,9 +22,9 @@ export const generateCategoryStockPDF = (categoryName: string, products: Product
   const right = width - margin;
   const contentWidth = right - margin;
   const bottom = height - 18;
-  const ink = '#1e293b';
-  const muted = '#64748b';
-  const wine = '#701a3b';
+  const ink = colors.ink;
+  const muted = colors.muted;
+  const accent = colors.header;
   const amber = '#a35b00';
   const red = '#b42318';
   const green = '#187348';
@@ -41,21 +43,24 @@ export const generateCategoryStockPDF = (categoryName: string, products: Product
     if (measured > maxWidth) doc.setFontSize(size * maxWidth / measured);
     doc.text(value, x, y, { align });
   };
-  const generated = new Date().toLocaleString('en-GB');
+  const generated = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Colombo' });
   const pageHeader = () => {
-    doc.setFillColor(wine);
-    doc.rect(0, 0, width, 31, 'F');
-    doc.setTextColor('#ffffff');
+    doc.setFillColor(colors.accent);
+    doc.rect(margin, 9.5, contentWidth, 0.65, 'F');
+    doc.setTextColor(ink);
     doc.setFont('helvetica', 'bold');
-    text('WINESTORE', width / 2, 12, contentWidth, 16, 'center');
+    text('New Palace Liquor Shop', margin, 15, contentWidth, 11);
+    text('Shelf Stock Report', margin, 23, contentWidth, 17);
     doc.setFont('helvetica', 'normal');
-    text(`Stock overview | ${categoryName}`, width / 2, 23, contentWidth, 10, 'center');
+    doc.setTextColor(muted);
+    text(`${categoryName}  |  LKR`, margin, 30, contentWidth, 9);
   };
   pageHeader();
   let y = 39;
   const newPage = () => {
     doc.addPage();
-    y = margin;
+    pageHeader();
+    y = 39;
   };
   const summary = totals(products);
   const cards = [
@@ -96,9 +101,9 @@ export const generateCategoryStockPDF = (categoryName: string, products: Product
     items.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     const subtotal = totals(items);
     const sectionHeader = (continued = false) => {
-      doc.setFillColor('#f5eaf0');
+      doc.setFillColor(colors.section);
       doc.rect(margin, y, contentWidth, 17, 'F');
-      doc.setTextColor(wine);
+      doc.setTextColor(accent);
       doc.setFont('helvetica', 'bold');
       text(`${name}${continued ? ' (continued)' : ''}`, margin + 3, y + 6, contentWidth - 6, 11);
       text(`${count(items.length)} products`, margin + 3, y + 13, 65, 8);
@@ -139,7 +144,7 @@ export const generateCategoryStockPDF = (categoryName: string, products: Product
         }
         const segment = lines.slice(offset, offset + Math.max(1, Math.floor((bottom - y - 5) / 4.2)));
         const rowHeight = Math.max(10, segment.length * 4.2 + 5);
-        doc.setFillColor(index % 2 === 0 ? '#ffffff' : '#f8fafc');
+        doc.setFillColor(index % 2 === 0 ? '#ffffff' : colors.stripe);
         doc.rect(margin, y, contentWidth, rowHeight, 'F');
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(9);
@@ -156,7 +161,7 @@ export const generateCategoryStockPDF = (categoryName: string, products: Product
           doc.setFont('helvetica', 'normal');
           text(money(product.price), right - 3, y + 6, 32, 9, 'right');
         }
-        doc.setDrawColor('#e2e8f0');
+        doc.setDrawColor(colors.line);
         doc.line(margin, y + rowHeight, right, y + rowHeight);
         y += rowHeight;
         offset += segment.length;
@@ -180,7 +185,7 @@ export const generateCategoryStockPDF = (categoryName: string, products: Product
     y += 17;
   }
   if (y + 22 > bottom) newPage();
-  doc.setFillColor(wine);
+  doc.setFillColor(accent);
   doc.roundedRect(margin, y, contentWidth, 22, 2, 2, 'F');
   doc.setTextColor('#ffffff');
   doc.setFont('helvetica', 'bold');
@@ -191,7 +196,7 @@ export const generateCategoryStockPDF = (categoryName: string, products: Product
   const pages = doc.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
     doc.setPage(page);
-    doc.setDrawColor('#e2e8f0');
+    doc.setDrawColor(colors.line);
     doc.line(margin, height - 13, right, height - 13);
     doc.setTextColor(muted);
     doc.setFont('helvetica', 'normal');
@@ -217,215 +222,55 @@ export const downloadPDF = (doc: jsPDF, filename: string) => {
  * @param filename - Base name for the file
  */
 export const exportToExcel = (categoryName: string, products: ProductWithStock[], filename: string) => {
-  try {
-    const wb = XLSX.utils.book_new();
-    const isAllCategories = categoryName === 'All Categories';
-    
-    if (isAllCategories) {
-      // Group products by category
-      const categories = new Map<string, ProductWithStock[]>();
-      
-      products.forEach(product => {
-        const category = product.category_name || 'Uncategorized';
-        if (!categories.has(category)) {
-          categories.set(category, []);
-        }
-        categories.get(category)?.push(product);
-      });
-      
-      // Sort categories alphabetically
-      const sortedCategories = Array.from(categories.entries())
-        .sort(([catA], [catB]) => catA.localeCompare(catB));
-      
-      let rowOffset = 0;
-      let allProductsData: (string | number)[][] = [
-        ['Stock Report - All Categories'],
-        ['Generated on', new Date().toLocaleString()],
-        [] // Empty row for spacing
-      ];
-      
-      // Add each category's products
-      for (const [category, categoryProducts] of sortedCategories) {
-        // Add category header
-        allProductsData.push([`Category: ${category}`]);
-        allProductsData.push(['Product Name', 'Stock', 'Price', 'Total Value']);
-        
-        // Add products for this category
-        categoryProducts.forEach(product => {
-          allProductsData.push([
-            product.name,
-            product.current_stock,
-            product.price,
-            product.current_stock * product.price
-          ]);
-        });
-        
-        // Add subtotal for the category
-        const categoryStock = categoryProducts.reduce((sum, p) => sum + p.current_stock, 0);
-        const categoryValue = categoryProducts.reduce((sum, p) => sum + (p.current_stock * p.price), 0);
-        
-        allProductsData.push([
-          `Subtotal (${category})`,
-          categoryStock,
-          '',
-          categoryValue
-        ]);
-        
-        // Add empty row between categories
-        allProductsData.push([], []);
-      }
-      
-      // Add grand totals
-      const totalProducts = products.length;
-      const totalStock = products.reduce((sum, p) => sum + p.current_stock, 0);
-      const totalValue = products.reduce((sum, p) => sum + (p.current_stock * p.price), 0);
-      
-      allProductsData.push(
-        ['GRAND TOTAL', '', '', ''],
-        ['Total Products', totalProducts],
-        ['Total Stock', totalStock],
-        ['Total Value', '', '', totalValue]
-      );
-      
-      // Create worksheet
-      const ws = XLSX.utils.aoa_to_sheet(allProductsData);
-      
-      // Set column widths
-      const colWidths = [
-        { wch: 40 }, // Product Name
-        { wch: 12 }, // Stock
-        { wch: 15 }, // Price
-        { wch: 15 }  // Total Value
-      ];
-      ws['!cols'] = colWidths;
-      
-      // Apply styling
-      const range = XLSX.utils.decode_range(ws['!ref'] || 'A1');
-      for (let R = 0; R <= range.e.r; R++) {
-        const isHeader = R <= 3; // First 4 rows are headers
-        const isCategoryHeader = allProductsData[R]?.[0]?.toString().startsWith('Category:');
-        const isSubtotal = allProductsData[R]?.[0]?.toString().startsWith('Subtotal');
-        const isGrandTotal = allProductsData[R]?.[0] === 'GRAND TOTAL';
-        const isTotalRow = allProductsData[R]?.[0]?.toString().startsWith('Total ');
-        
-        // Format all cells in the row
-        for (let C = 0; C <= range.e.c; C++) {
-          const cell = XLSX.utils.encode_cell({r: R, c: C});
-          if (!ws[cell]) ws[cell] = {};
-          
-          // Apply bold to headers and important rows
-          if (isHeader || isCategoryHeader || isSubtotal || isGrandTotal || isTotalRow) {
-            ws[cell].s = { font: { bold: true } };
-          }
-          
-          // Format numbers
-          if (C >= 1 && R >= 3) { // Skip headers
-            if (C === 2 || C === 3) { // Price and Total Value columns
-              ws[cell].t = 'n';
-              ws[cell].z = '#,##0.00';
-            } else if (C === 1) { // Stock column
-              ws[cell].t = 'n';
-            }
-          }
-        }
-      }
-      
-      // Add worksheet to workbook
-      XLSX.utils.book_append_sheet(wb, ws, 'Stock Report');
-      
-    } else {
-      // Single category export (original logic)
-      const worksheetData: (string | number)[][] = [
-        [`Stock Report - ${categoryName}`],
-        ['Generated on', new Date().toLocaleString()],
-        [], // Empty row for spacing
-        ['Product Name', 'Stock', 'Price', 'Total Value']
-      ];
-
-      // Add product rows
-      products.forEach(product => {
-        worksheetData.push([
-          product.name,
-          product.current_stock,
-          product.price,
-          product.current_stock * product.price
-        ]);
-      });
-
-      // Calculate totals
-      const totalStock = products.reduce((sum, p) => sum + p.current_stock, 0);
-      const totalValue = products.reduce((sum, p) => sum + (p.current_stock * p.price), 0);
-      
-      // Add summary rows
-      worksheetData.push(
-        [], // Empty row for spacing
-        ['Total Products', products.length],
-        ['Total Stock', totalStock],
-        ['Total Value', '', '', totalValue]
-      );
-
-      // Create worksheet
-      const ws = XLSX.utils.aoa_to_sheet(worksheetData);
-      
-      // Set column widths
-      const colWidths = [
-        { wch: 40 }, // Product Name
-        { wch: 12 }, // Stock
-        { wch: 15 }, // Price
-        { wch: 15 }  // Total Value
-      ];
-      ws['!cols'] = colWidths;
-      
-      // Apply number formatting
-      const range = XLSX.utils.decode_range(ws['!ref'] || 'A1');
-      for (let R = 4; R <= range.e.r; R++) { // Start from row 5 (0-based index 4) to skip headers
-        // Format stock column (column B, 0-based index 1)
-        const stockCell = XLSX.utils.encode_cell({r: R, c: 1});
-        if (!ws[stockCell]) ws[stockCell] = {};
-        ws[stockCell].t = 'n';
-        
-        // Format price column (column C, 0-based index 2)
-        const priceCell = XLSX.utils.encode_cell({r: R, c: 2});
-        if (ws[priceCell]) {
-          ws[priceCell].t = 'n';
-          ws[priceCell].z = '#,##0.00';
-        }
-        
-        // Format total value column (column D, 0-based index 3)
-        const totalCell = XLSX.utils.encode_cell({r: R, c: 3});
-        if (ws[totalCell]) {
-          ws[totalCell].t = 'n';
-          ws[totalCell].z = '#,##0.00';
-        }
-      }
-      
-      // Make totals bold
-      for (let R = range.e.r - 3; R <= range.e.r; R++) {
-        for (let C = 0; C <= range.e.c; C++) {
-          const cell = XLSX.utils.encode_cell({r: R, c: C});
-          if (!ws[cell]) ws[cell] = {};
-          if (!ws[cell].s) ws[cell].s = {};
-          ws[cell].s.font = { bold: true };
-        }
-      }
-      
-      XLSX.utils.book_append_sheet(wb, ws, categoryName.substring(0, 31)); // Sheet name max 31 chars
-    }
-    
-    // Generate Excel file and trigger download
-    const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-    const data = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const url = URL.createObjectURL(data);
-    
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${filename}_${new Date().toISOString().split('T')[0]}.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  } catch (error) {
-    console.error('Error exporting to Excel:', error);
-    throw error;
+  const generated = new Date().toLocaleString('en-LK', { timeZone: 'Asia/Colombo' });
+  const all = categoryName === 'All Categories';
+  const records: (string | number | null)[][] = [
+    ['New Palace Liquor Shop'], ['Stock Report - ' + categoryName], ['Generated ' + generated + ' | LKR'], [],
+    ['Product Name', 'Stock', 'Unit Price', 'Total Value'],
+  ];
+  const roles: Record<number, ReportRowStyle> = { 1: 'note', 2: 'title', 3: 'note' };
+  const mergedRows = [0, 1, 2];
+  const groups = new Map<string, ProductWithStock[]>();
+  for (const product of products) {
+    const group = all ? product.category_name?.trim() || 'Uncategorized' : categoryName;
+    const items = groups.get(group) ?? [];
+    items.push(product);
+    groups.set(group, items);
   }
+
+  for (const [category, items] of [...groups].sort(([left], [right]) => left.localeCompare(right))) {
+    if (all) {
+      mergedRows.push(records.length);
+      roles[records.length + 1] = 'section';
+      records.push([category]);
+    }
+    for (const product of items.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
+      records.push([product.name, product.current_stock, product.price, product.price * product.current_stock]);
+    }
+    if (all) {
+      roles[records.length + 1] = 'section';
+      records.push(['Subtotal | ' + category, items.reduce((sum, product) => sum + product.current_stock, 0), null,
+        items.reduce((sum, product) => sum + product.price * product.current_stock, 0)]);
+    }
+  }
+
+  roles[records.length + 1] = 'total';
+  records.push(['Total products', products.length]);
+  roles[records.length + 1] = 'total';
+  records.push(['Total stock', products.reduce((sum, product) => sum + product.current_stock, 0)]);
+  roles[records.length + 1] = 'total';
+  records.push(['Total value', null, null, products.reduce((sum, product) => sum + product.current_stock * product.price, 0)]);
+
+  const sheet = XLSX.utils.aoa_to_sheet(records);
+  sheet['!cols'] = [52, 15, 20, 22].map(wch => ({ wch }));
+  sheet['!rows'] = records.map((row, index) => ({ hpt: index === 1 ? 28 : index === 3 ? 8 : Math.max(18, 15 * Math.ceil(String(row[0] ?? '').length / 46)) }));
+  sheet['!merges'] = mergedRows.map(r => ({ s: { r, c: 0 }, e: { r, c: 3 } }));
+  for (const [row, cells] of records.entries()) {
+    for (const [col, value] of cells.entries()) {
+      if (typeof value === 'number') sheet[XLSX.utils.encode_cell({ r: row, c: col })].z = col === 1 ? '#,##0' : '#,##0.00';
+    }
+  }
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, 'Stock Report');
+  saveReportWorkbook(XLSX, workbook, filename + '_' + new Date().toISOString().slice(0, 10) + '.xlsx', [{ headerRow: 5, rows: roles }]);
 };

@@ -4,13 +4,13 @@ import { ArrowLeft, ArrowUpRight, BarChart3, Boxes, CalendarClock, ChartNoAxesCo
 import { DailyCashReconciliationReport } from '@/components/manager/DailyCashReconciliationReport';
 import { InventoryMovementHistory } from '@/components/manager/InventoryMovementHistory';
 import { ItemMovementReport } from '@/components/manager/ItemMovementReport';
+import { MovementValueReport } from '@/components/manager/MovementValueReport';
 import { MonthlyStockSummary } from '@/components/manager/MonthlyStockSummary';
+import { MonthlyGroupSalesReport, MonthlySupplierSalesReport } from '@/components/manager/MonthlySalesReport';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import './managerReports.css';
 
-const DayClosingPage = lazy(() => import('./DayClosingPage'));
-const CashierSessionsPage = lazy(() => import('./CashierSessionsPage'));
 const SafeMoneyPage = lazy(() => import('./SafeMoneyPage'));
 const CustomersCreditPage = lazy(() => import('./CustomersCreditPage'));
 const StockOverviewPage = lazy(() => import('@/pages/admin/StockOverviewPage'));
@@ -30,13 +30,14 @@ type ReportEntry = {
 const reportGroups: { title: string; entries: ReportEntry[] }[] = [
   { title: 'Cash and sales', entries: [
     { id: 'daily-cash', title: 'Daily cash reconciliation', description: 'Pay-ins, cash-outs, safe activity, drawer variances, credit sales and repayments.', icon: BarChart3, View: DailyCashReconciliationReport },
-    { id: 'day-closing', title: 'Day closing', description: 'Sales totals, settlement by register and saved closing reports.', icon: Receipt, View: () => <DayClosingPage readOnly cashierSessionsHref={`${reportsPath}/cashier-sessions`} /> },
-    { id: 'cashier-sessions', title: 'Cashier sessions', description: 'Opening and closing cash for each cashier session.', icon: Wallet, View: () => <CashierSessionsPage readOnly /> },
+    { id: 'monthly-supplier-sales', title: 'Monthly Sales by Supplier', description: 'Pieces sold, discounts, purchase costs and gross margin by supplier.', icon: BarChart3, View: MonthlySupplierSalesReport },
+    { id: 'monthly-group-sales', title: 'Monthly Sales by Group', description: 'Net sales, cost, profit and contribution by product group.', icon: BarChart3, View: MonthlyGroupSalesReport },
     { id: 'safe-money', title: 'Safe Money', description: 'Deposit and withdrawal history.', icon: Wallet, View: () => <SafeMoneyPage readOnly /> },
     { id: 'customers-credit', title: 'Customers & Credit', description: 'Account balances, purchases and credit ledger history.', icon: Users, View: () => <CustomersCreditPage readOnly /> },
   ] },
   { title: 'Inventory', entries: [
     { id: 'item-movement', title: 'Item movement report', description: 'Opening stock, purchases, sales, damages and closing stock for a date range.', icon: Boxes, View: ItemMovementReport },
+    { id: 'movement-value', title: 'Movement Report by Value', description: 'Opening and closing inventory value, purchases, retail sales and margin by group.', icon: Boxes, View: MovementValueReport },
     { id: 'monthly-stock', title: 'Monthly stock summary', description: 'Stock movement by item and month.', icon: CalendarClock, View: MonthlyStockSummary },
     { id: 'stock-history', title: 'Inventory movement history', description: 'Stock movements and their source records.', icon: Boxes, View: InventoryMovementHistory },
     { id: 'shelf-stock', title: 'Shelf Stock', description: 'Current stock and category exports.', icon: Boxes, View: () => <StockOverviewPage showReportsLink={false} /> },

@@ -7,6 +7,8 @@ import { Label } from '@/components/ui/label';
 import { DashboardPagination } from '@/components/layout/DashboardPagination';
 import { usePagination } from '@/hooks/usePagination';
 import { supabase } from '@/integrations/supabase/client';
+import { toast } from '@/hooks/use-toast';
+import { downloadReportWorkbook } from '@/lib/reportWorkbookStyle';
 
 type PayrollRun = {
   gross_salary: number;
@@ -91,19 +93,29 @@ const endOfMonth = (month: string) => {
   return last.toISOString().slice(0, 10);
 };
 
-function exportMonthly(month: string, employees: EmployeePayroll[]) {
-  const rows = [
-    ['Month', 'Employee', 'Present days', 'Absent days', 'Opening salary payable', 'Gross salary',
+async function exportMonthly(month: string, employees: EmployeePayroll[], styled: boolean) {
+  const headers = ['Month', 'Employee', 'Present days', 'Absent days', 'Opening salary payable', 'Gross salary',
       'Other deductions', 'Advance deduction', 'Loan deduction', 'Net salary posted', 'Salary paid',
-      'Salary carried forward', 'Opening advances', 'Advances outstanding', 'Opening loans', 'Loans outstanding'],
-    ...employees.map(employee => [
+      'Salary carried forward', 'Opening advances', 'Advances outstanding', 'Opening loans', 'Loans outstanding'];
+  const records = employees.map(employee => [
       month, employee.name, employee.present_days, employee.absent_days, employee.opening_salary,
       employee.payroll?.gross_salary ?? '', employee.payroll?.other_deductions ?? '',
       employee.payroll?.advance_deduction ?? '', employee.payroll?.loan_deduction ?? '',
       employee.payroll?.net_salary ?? '', employee.salary_paid, employee.salary_payable,
       employee.opening_advance, employee.advance_outstanding, employee.opening_loan, employee.loan_outstanding,
-    ]),
-  ];
+    ]);
+  if (styled) {
+    const numericFormats = Object.fromEntries(headers.slice(2).map((_, i) => [i + 2, i < 2 ? '#,##0' : '#,##0.00']));
+    try {
+      await downloadReportWorkbook({ title: 'Monthly Payroll', filename: `payroll-${month}`, sheetName: 'Payroll',
+        context: `New Palace Liquor Shop | ${month} | LKR`, headers, records,
+        widths: [12, 32, 14, 14, ...headers.slice(4).map(() => 19)], numericFormats, freezeColumns: 2, paperSize: 8 });
+    } catch {
+      toast({ title: 'Excel download failed', description: 'Try exporting the payroll report again.', variant: 'destructive' });
+    }
+    return;
+  }
+  const rows = [headers, ...records];
   const file = rows.map(row => row.map(value => {
     const text = typeof value === 'string' && /^\s*[=+@-]|^[\t\r\n]/.test(value) ? "'" + value : String(value);
     return '"' + text.replace(/"/g, '""') + '"';
@@ -284,8 +296,8 @@ export default function PayrollPage({ readOnly = false }: { readOnly?: boolean }
               setMonth(value);
             }} />
           </Label>
-          <Button variant="outline" onClick={() => exportMonthly(month, rows)} disabled={loading || !!error || !rows.length}>
-            Export monthly CSV
+          <Button variant="outline" onClick={() => void exportMonthly(month, rows, readOnly)} disabled={loading || !!error || !rows.length}>
+            {readOnly ? 'Download Excel' : 'Export monthly CSV'}
           </Button>
         </div>
       </header>

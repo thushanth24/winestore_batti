@@ -1,3 +1,5 @@
+import { downloadReportTablePdf } from './reportTablePdf';
+import { reportHeaderBand, saveReportWorkbook, type ReportRowStyle } from './reportWorkbookStyle';
 import { movementProductNameKey, movementTemplate } from './itemMovementTemplate';
 import { productVolumeMl } from './productVolume';
 
@@ -138,7 +140,7 @@ export function buildItemMovementExport(items: ItemMovement[]) {
     if (kind === 'subtotal') {
       const subtotal = subtotals.pop()!;
       if (rows.length === subtotal.start + 1) rows.pop();
-      else rows.push({ kind, cells: ['Subtotal', '', '', ...subtotal.quantities] });
+      else rows.push({ kind, cells: ['Subtotal', rows[subtotal.start].cells[1], '', ...subtotal.quantities] });
       continue;
     }
     if (kind === 'group' || kind === 'subgroup') {
@@ -174,7 +176,7 @@ export function buildItemMovementExport(items: ItemMovement[]) {
       addMovementValues(subtotal, values);
       rows.push({ kind: 'product', cells: [item.item_ref, item.description, item.packing, ...values] });
     }
-    rows.push({ kind: 'subtotal', cells: ['Subtotal', '', '', ...subtotal] });
+    rows.push({ kind: 'subtotal', cells: ['Subtotal', group, '', ...subtotal] });
   }
   rows.push({ kind: 'total', cells: ['Total', '', '', ...totals] });
   const missingVolumes = rows.filter(row => row.kind === 'product' && row.cells.includes(null)).length;
@@ -194,113 +196,47 @@ export async function downloadItemMovementReport(
 ) {
   const { rows, notes } = buildItemMovementExport(items);
   const filename = `item-movement-${from}-to-${to}`;
+  const groups = [{ label: 'Product', span: 3 }, ...quantityColumns.map(([, label]) => ({ label, span: 2 }))];
+  const headers = ['Item Ref', 'Description', 'Packing', ...quantityHeaders.slice(3)];
   if (format === 'xlsx') {
     const xlsx = await import('xlsx');
+    const band = reportHeaderBand(groups, 6);
     const sheet = xlsx.utils.aoa_to_sheet([
       [shop], [title], [], ['Location', 'All'], ['Date', from, 'To', to], [],
-      itemMovementHeaders, quantityHeaders, ...rows.map(row => row.cells), [], ...notes.map(note => [note]),
+      band.cells, headers, ...rows.map(row => row.cells), [], ...notes.map(note => [note]),
     ]);
     sheet['!cols'] = [{ wch: 14 }, { wch: 58 }, { wch: 12 }, ...quantityColumns.flatMap(() => [{ wch: 14 }, { wch: 16 }])];
     const merge = (r: number, c: number, endColumn: number) => ({ s: { r, c }, e: { r, c: endColumn } });
     sheet['!merges'] = [
       merge(0, 0, itemMovementHeaders.length - 1), merge(1, 0, itemMovementHeaders.length - 1),
+      ...band.merges,
       ...rows.flatMap(({ kind }, i) => kind === 'group' || kind === 'subgroup' ? [merge(i + 8, 1, itemMovementHeaders.length - 1)] : []),
       ...notes.map((_, i) => merge(rows.length + 9 + i, 0, itemMovementHeaders.length - 1)),
     ];
     const workbook = xlsx.utils.book_new();
     xlsx.utils.book_append_sheet(workbook, sheet, 'Item Movement');
-    xlsx.writeFile(workbook, filename + '.xlsx');
+    const styles: Record<number, ReportRowStyle> = { 1: 'note', 2: 'title', 4: 'note', 5: 'note', 7: 'band' };
+    sheet['!rows'] = [{ hpt: 19 }, { hpt: 28 }, { hpt: 7 }, { hpt: 18 }, { hpt: 18 }, { hpt: 7 }, { hpt: 26 }, { hpt: 19 }];
+    rows.forEach((row, i) => {
+      if (row.kind !== 'product') styles[i + 9] = row.kind === 'total' ? 'total' : 'section';
+      for (const [column, value] of row.cells.entries()) {
+        if (typeof value === 'number') sheet[xlsx.utils.encode_cell({ r: i + 8, c: column })].z = column % 2 === 1 ? '#,##0' : '#,##0.######';
+      }
+    });
+    notes.forEach((_, i) => { styles[rows.length + 10 + i] = 'note'; });
+    saveReportWorkbook(xlsx, workbook, filename + '.xlsx', [{ printHeaderFrom: 7, headerRow: 8, freezeColumns: 3, paperSize: 8, rows: styles }]);
     return;
   }
 
-  const { jsPDF } = await import('jspdf');
-  const doc = new jsPDF({ orientation: 'landscape', format: 'a3' });
-  const widths = [22, 80, 14, ...quantityColumns.flatMap(() => [20, 20])];
-  const left = 10;
-  const tableWidth = widths.reduce((sum, width) => sum + width, 0);
-  const bottom = doc.internal.pageSize.getHeight() - 14;
   const numberFormat = new Intl.NumberFormat('en-LK', { maximumFractionDigits: 6 });
-  let y = 0;
-
-  function cells(values: ExportRow['cells'], height: number, fill?: number, wrap = false) {
-    if (fill !== undefined) {
-      doc.setFillColor(fill, fill, fill);
-      doc.rect(left, y, tableWidth, height, 'F');
-    }
-    let x = left;
-    for (const [index, value] of values.entries()) {
-      if (value !== null && value !== '') {
-        const text = typeof value === 'number' ? numberFormat.format(value) : value;
-        const rightAligned = index >= 3;
-        const parts = wrap || (index === 1 && values.length > 2) ? doc.splitTextToSize(text, widths[index] - 3) : text;
-        doc.text(parts, rightAligned ? x + widths[index] - 1.5 : x + 1.5, y + 3.5, {
-          align: rightAligned ? 'right' : 'left',
-        });
-      }
-      x += widths[index];
-    }
-    y += height;
-  }
-
-  function header() {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13);
-    doc.text(shop, left, 12);
-    doc.setFontSize(11);
-    doc.text(title, left, 18);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.text(`Location  All     Date  ${from} to ${to}`, left, 24);
-    doc.setFont('helvetica', 'bold');
-    y = 28;
-    const headerHeight = Math.max(...itemMovementHeaders.map((label, index) => doc.splitTextToSize(label, widths[index] - 3).length)) * 3.4 + 1.6;
-    cells(itemMovementHeaders, headerHeight, 225, true);
-    doc.setFont('helvetica', 'normal');
-    cells(quantityHeaders, 5, 240);
-  }
-
-  function productHeight(row: ExportRow) {
-    if (row.kind !== 'product') return 5;
-    const lines: string[] = doc.splitTextToSize(String(row.cells[1]), widths[1] - 3);
-    return Math.max(5, lines.length * 3.4 + 1.6);
-  }
-
-  header();
-  for (const [index, row] of rows.entries()) {
-    const isHeading = row.kind === 'group' || row.kind === 'subgroup';
-    doc.setFont('helvetica', row.kind === 'product' ? 'normal' : 'bold');
-    const height = productHeight(row);
-    // Keep a heading with the first product in its group.
-    let followingHeight = 0;
-    if (isHeading) {
-      for (let i = index + 1; i < rows.length; i++) {
-        const next = rows[i];
-        if (next.kind === 'product') doc.setFont('helvetica', 'normal');
-        followingHeight += productHeight(next);
-        if (next.kind !== 'group' && next.kind !== 'subgroup') break;
-      }
-    }
-    if (y + height + followingHeight > bottom) {
-      doc.addPage();
-      header();
-    }
-    doc.setFont('helvetica', row.kind === 'product' ? 'normal' : 'bold');
-    const shade = row.kind === 'group' || row.kind === 'total' ? 225 : row.kind === 'product' ? undefined : 244;
-    cells(row.cells, height, shade);
-  }
-
-  if (y + notes.length * 4 + 3 > bottom) {
-    doc.addPage();
-    header();
-  }
-  doc.setFont('helvetica', 'normal');
-  notes.forEach((note, i) => doc.text(note, left, y + 4 + i * 4));
-  const pages = doc.getNumberOfPages();
-  for (let page = 1; page <= pages; page++) {
-    doc.setPage(page);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.text(`Page ${page} of ${pages}`, left + tableWidth, bottom + 7, { align: 'right' });
-  }
-  doc.save(filename + '.pdf');
+  await downloadReportTablePdf({
+    title, shop, from, to, filename, paper: 'a3', textColumns: 3, fontSize: 8, units: 'Pieces and litres',
+    headers, columnGroups: groups,
+    widths: [22, 67, 18, ...quantityColumns.flatMap(([key]) => [key === 'opening' || key === 'adjustment' ? 22 : 19, 21])],
+    notes: ['All locations', ...notes],
+    rows: rows.map(row => ({
+      style: row.kind === 'product' ? 'detail' : row.kind,
+      cells: row.cells.map(value => typeof value === 'number' ? numberFormat.format(value) : value ?? '-'),
+    })),
+  });
 }

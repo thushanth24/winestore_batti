@@ -3,6 +3,7 @@ import {
   licenceClasses, monthlySheetNames, stockClasses, type MonthlyStockReport,
 } from './monthlyStockSummary';
 import { arrackLayout, maltLayout } from './monthlyStockLayout';
+import { styleReportWorkbook, type ReportSheetStyle } from './reportWorkbookStyle';
 
 type SheetName = typeof monthlySheetNames[number];
 type Cell = { value: string | number; formula?: string };
@@ -78,6 +79,7 @@ function writeWorkbook(excel: typeof Excel, template: ArrayBuffer, month: string
   }
 
   const printRanges: Record<string, string> = {};
+  const layouts: ReportSheetStyle[] = [];
   function writeSheet(name: SheetName, updates: Updates, firstColumn: string, endColumn: string, endRow: number) {
     const index = monthlySheetNames.indexOf(name) + 1;
     printRanges[name] = `'${name}'!$${firstColumn}$1:$${endColumn}$${endRow}`;
@@ -128,6 +130,10 @@ function writeWorkbook(excel: typeof Excel, template: ArrayBuffer, month: string
       update(updates, total, column, value, colIndex > 1 ? `SUM(${column}6:${column}${total - 1})` : undefined, sourceTotal);
     });
     notes.forEach((note, i) => update(updates, total + i + 2, col(0), note));
+    layouts[monthlySheetNames.indexOf(name)] = { headerRow: 5, gutter: offset, rows: {
+      2: 'title', 3: 'note', 4: 'note', [total]: 'total',
+      ...Object.fromEntries(notes.map((_, i) => [total + i + 2, 'note'])),
+    } };
     writeSheet(name, updates, col(0), col(header.length - 1), total + (notes.length ? notes.length + 1 : 0));
   }
 
@@ -169,6 +175,8 @@ function writeWorkbook(excel: typeof Excel, template: ArrayBuffer, month: string
   });
   const sumEnd = hasAdjustments ? 16 : 15;
   notes.forEach((note, i) => update(sum, sumEnd + i + 2, 'C', note));
+  layouts[monthlySheetNames.indexOf('SUM')] = { headerRow: 8, freeze: false, gutter: 2,
+    rows: { 2: 'title', 3: 'note', 5: 'note', 14: 'total', 15: 'total', ...Object.fromEntries(notes.map((_, i) => [sumEnd + i + 2, 'note'])) } };
   writeSheet('SUM', sum, 'C', 'O', sumEnd + (notes.length ? notes.length + 1 : 0));
 
   const summary: Updates = new Map();
@@ -192,12 +200,15 @@ function writeWorkbook(excel: typeof Excel, template: ArrayBuffer, month: string
       update(summary, 21 + index, 'J', item.item_group);
     });
   }
+  layouts[monthlySheetNames.indexOf('SUMMARY')] = { headerRow: 8, freeze: false, gutter: 1,
+    rows: { 2: 'title', 3: 'note', 5: 'note', 9: 'total', 20: 'header', ...Object.fromEntries(notes.map((_, i) => [11 + i, 'note'])) } };
   writeSheet('SUMMARY', summary, 'B', 'L', report.skipped.length ? 20 + report.skipped.length : 18);
   transform('/xl/workbook.xml', xml => xml.replace(
     /<definedName\b([^>]*\bname="_xlnm.Print_Area"[^>]*)>'([^']+)'![^<]+<\/definedName>/g,
     (_, attrs: string, sheet: string) => `<definedName${attrs}>${printRanges[sheet]}</definedName>`,
   ));
-  return new Uint8Array(CFB.write(archive, { fileType: 'zip', type: 'array', compression: true }));
+  const bytes = new Uint8Array(CFB.write(archive, { fileType: 'zip', type: 'array', compression: true }));
+  return styleReportWorkbook(excel, bytes, layouts);
 }
 
 export async function downloadMonthlyStockWorkbook(month: string, report: MonthlyStockReport) {

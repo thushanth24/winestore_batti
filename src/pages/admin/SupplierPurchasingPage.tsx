@@ -18,7 +18,7 @@ import { usePagination } from '@/hooks/usePagination';
 import { purchasingToday as colomboToday, readAllPurchasingRows as readAll } from '@/lib/purchasing';
 
 interface Supplier { id: string; name: string }
-interface SupplierDetails extends Supplier { phone: string | null; email: string | null }
+interface SupplierDetails extends Supplier { code: string | null; phone: string | null; email: string | null }
 interface Product { id: string; name: string; sku: string }
 interface Payment { payment_date: string; method: string; amount: number; reference: string | null }
 interface Invoice {
@@ -67,6 +67,7 @@ function csvValue(input: string | number) {
 function SupplierFields({ supplier }: { supplier?: SupplierDetails }) {
   return <>
     <Label>Name<Input name="name" required defaultValue={supplier?.name} /></Label>
+    <Label>Supplier code<Input name="code" maxLength={40} defaultValue={supplier?.code ?? ''} /></Label>
     <Label>Phone<Input name="phone" type="tel" defaultValue={supplier?.phone ?? ''} /></Label>
     <Label>Email<Input name="email" type="email" defaultValue={supplier?.email ?? ''} /></Label>
   </>;
@@ -97,7 +98,7 @@ export default function SupplierPurchasingPage() {
     queryKey: ['supplier-directory'],
     enabled: tab === 'supplier',
     queryFn: () => readAll<SupplierDetails>((from, to) => supabase.from('suppliers')
-      .select('id,name,phone,email').order('name').order('id').range(from, to)),
+      .select('id,name,code,phone,email').order('name').order('id').range(from, to)),
   });
   const suppliersPage = usePagination({ data: suppliers.data ?? [], itemsPerPage: pageSize });
 
@@ -149,7 +150,8 @@ export default function SupplierPurchasingPage() {
     const element = event.currentTarget;
     const data = new FormData(element);
     const details = {
-      name: value(data, 'name'), phone: value(data, 'phone') || null, email: value(data, 'email') || null,
+      name: value(data, 'name'), code: value(data, 'code') || null,
+      phone: value(data, 'phone') || null, email: value(data, 'email') || null,
     };
     void run(supplier ? 'Supplier updated' : 'Supplier added', async () => {
       if (!details.name) throw new Error('Enter the supplier name.');
@@ -157,7 +159,8 @@ export default function SupplierPurchasingPage() {
         ? supabase.from('suppliers').update(details).eq('id', supplier.id)
         : supabase.from('suppliers').insert(details);
       const { data: savedSupplier, error } = await request.select('id').maybeSingle();
-      if (error?.code === '23505') throw new Error('A supplier with that name already exists.');
+      if (error?.code === '23505') throw new Error(error.message.includes('suppliers_code_key')
+        ? 'A supplier with that code already exists.' : 'A supplier with that name already exists.');
       if (error) throw error;
       if (!savedSupplier) throw new Error('The supplier could not be saved. Check your access and try again.');
       if (supplier) setEditingSupplierId(null);

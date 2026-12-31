@@ -9,6 +9,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useSearchParams } from 'react-router-dom';
 import { DashboardPagination } from '@/components/layout/DashboardPagination';
 import { usePagination } from '@/hooks/usePagination';
+import { toast } from '@/hooks/use-toast';
+import { downloadReportWorkbook } from '@/lib/reportWorkbookStyle';
 import DailyAttendance from './DailyAttendance';
 
 type ReportShift = {
@@ -48,7 +50,7 @@ function downloadCsv(filename: string, data: (string | number)[][]) {
 
 const selectStyle = 'h-10 w-full rounded-md border border-input bg-background px-3 text-sm';
 
-function MonthlyAttendanceReport() {
+function MonthlyAttendanceReport({ styled }: { styled: boolean }) {
   const [month, setMonth] = useState(currentMonth);
   const [employeeFilter, setEmployeeFilter] = useState('');
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -126,14 +128,24 @@ function MonthlyAttendanceReport() {
     return () => { cancelled = true; };
   }, [month, reload]);
 
-  function exportSummary() {
-    downloadCsv('attendance-summary-' + month + '.csv', [
-      ['Month', 'Employee', 'Present days', 'Half days', 'Absent days', 'Late arrivals', 'Worked hours'],
-      ...summaryRows.map(([id, totals]) => [
+  async function exportSummary() {
+    const headers = ['Month', 'Employee', 'Present days', 'Half days', 'Absent days', 'Late arrivals', 'Worked hours'];
+    const records = summaryRows.map(([id, totals]) => [
         month, employeeName(id), totals.present, '', totals.absent, totals.late,
-        (totals.minutes / 60).toFixed(2),
-      ]),
-    ]);
+        styled ? totals.minutes / 60 : (totals.minutes / 60).toFixed(2),
+      ]);
+    if (styled) {
+      try {
+        await downloadReportWorkbook({ title: 'Monthly Attendance', filename: `attendance-summary-${month}`, sheetName: 'Attendance',
+          context: `New Palace Liquor Shop | ${month} | ${employeeFilter ? employeeName(employeeFilter) : 'All employees'}`,
+          headers, records, widths: [12, 32, 16, 13, 16, 16, 16],
+          numericFormats: { 2: '#,##0', 3: '#,##0', 4: '#,##0', 5: '#,##0', 6: '#,##0.00' }, freezeColumns: 2 });
+      } catch {
+        toast({ title: 'Excel download failed', description: 'Try exporting the attendance report again.', variant: 'destructive' });
+      }
+      return;
+    }
+    downloadCsv(`attendance-summary-${month}.csv`, [headers, ...records]);
   }
 
   return (
@@ -168,7 +180,9 @@ function MonthlyAttendanceReport() {
         <Card>
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
             <CardTitle>Monthly report</CardTitle>
-            <Button variant="outline" onClick={exportSummary} disabled={!summaryRows.length}>Export report</Button>
+            <Button variant="outline" onClick={() => void exportSummary()} disabled={!summaryRows.length}>
+              {styled ? 'Download Excel' : 'Export report'}
+            </Button>
           </CardHeader>
           <CardContent className="space-y-4">
             {!summaryRows.length ? <p className="text-sm text-muted-foreground">No attendance totals for these filters.</p> : (
@@ -211,7 +225,7 @@ export default function StaffAttendancePage({ readOnly = false }: { readOnly?: b
         <TabsTrigger value="shifts">Shifts &amp; reports</TabsTrigger>
       </TabsList>
       <TabsContent value="daily"><DailyAttendance readOnly={readOnly} /></TabsContent>
-      <TabsContent value="shifts"><MonthlyAttendanceReport /></TabsContent>
+      <TabsContent value="shifts"><MonthlyAttendanceReport styled={readOnly} /></TabsContent>
     </Tabs>
   );
 }
