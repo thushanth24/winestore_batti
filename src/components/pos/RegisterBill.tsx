@@ -290,8 +290,8 @@ export async function printRegisterReceipt(kind: 'sale' | 'coinage' = 'sale') {
   const heightPx = receipt.getBoundingClientRect().height;
   receipt.classList.remove('register-receipt-measuring');
 
-  // Allow for the two page margins and round up so the footer stays on the roll.
-  const heightMm = Math.ceil(heightPx * 25.4 / 96 + 4) + 1;
+  // Keep 80 mm roll jobs portrait even when the receipt content is shorter than the roll width.
+  const heightMm = Math.max(81, Math.ceil(heightPx * 25.4 / 96 + 4) + 1);
   const ruleId = `register-${kind}-page-size`;
   let pageRule = document.getElementById(ruleId);
   if (!pageRule) {

@@ -13,7 +13,7 @@ if (-not $PosUrl.IsAbsoluteUri -or ($PosUrl.Scheme -ne 'https' -and -not ($PosUr
 }
 
 Add-Type -AssemblyName System.Drawing
-$defaultPrinter = [System.Drawing.Printing.PrinterSettings]::new()
+$defaultPrinter = New-Object System.Drawing.Printing.PrinterSettings
 if (-not $defaultPrinter.IsValid) {
   throw 'Set the Epson TM-T82 as the Windows default printer in Printers & scanners, then reopen the POS.'
 }
@@ -26,12 +26,11 @@ if (-not $PrinterName -and $defaultName -notmatch '\bTM[\s-]*T82\b(?![\s-]*(?:I{
 }
 
 $browser = $null
+$programFilesRoots = @(${env:ProgramFiles(x86)}, $env:ProgramFiles) | Where-Object { $_ }
 $browserPaths = @(
-  (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
-  (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'),
-  (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
-  (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
-  (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe')
+  $programFilesRoots | ForEach-Object { Join-Path $_ 'Microsoft\Edge\Application\msedge.exe' }
+  $programFilesRoots | ForEach-Object { Join-Path $_ 'Google\Chrome\Application\chrome.exe' }
+  Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe'
 )
 foreach ($path in $browserPaths) {
   if (Test-Path -LiteralPath $path -PathType Leaf) {
