@@ -15,9 +15,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import {
-  Banknote, Box, CheckCircle2, CloudOff, Coins, CreditCard, Hash, Landmark, Layers3,
-  LogOut, Minus, Plus, Printer, Recycle, RefreshCw, Scale, Split,
-  ShoppingBag, Trash2, UserRound, Wallet, X,
+  Banknote, Box, CloudOff, Coins, CreditCard, Landmark,
+  LogOut, Minus, Plus, Printer, Recycle, RefreshCw, Split,
+  ShoppingBag, Trash2, Wallet, X,
 } from 'lucide-react';
 import {
   POS_QUEUE_CHANGED_EVENT,
@@ -1663,26 +1663,23 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       <main className="grid min-h-0 flex-1 gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)] xl:gap-4 xl:p-4">
         <section aria-label={historyOpen ? 'Old invoice' : 'Current bill'} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--register-divider)] bg-[var(--register-blue)] shadow-[0_16px_40px_-24px_rgba(30,41,59,0.42)]">
           <div className="border-b border-[var(--register-divider)] bg-[var(--register-navy)] px-3 pb-3 pt-3 text-white sm:px-4">
-            <dl className="flex flex-nowrap gap-2 overflow-x-auto">
+            <dl className="flex min-w-0 flex-nowrap gap-1">
               {[
-                { label: historyOpen ? 'Invoice reference' : 'Last bill reference', icon: Hash, color: 'text-[#ffa3a1]', largeValue: true,
+                { label: 'Bill', description: historyOpen ? 'Invoice reference' : 'Last bill reference', color: 'text-[#ffa3a1]', largeValue: true,
                   value: historyOpen ? displayedReceipt?.billReference ?? (displayedReceipt ? displayedReceipt.synced ? displayedReceipt.id.slice(0, 8) : 'Awaiting sync' : '—') : latestBillReference },
-                { label: 'Customer', icon: UserRound, value: historyOpen && !displayedReceipt ? '—' : (displayedReceipt ? displayedReceipt.customer : customer?.name) || 'Walk-in' },
-                { label: 'Quantity', icon: Layers3, largeValue: true, value: displayedLines.reduce((sum, line) => sum + line.quantity, 0).toLocaleString() },
-                { label: !historyOpen && entryMode === 'damage' ? 'Damage value'
-                  : !historyOpen && refundDue ? 'Amount to pay' : 'Total',
-                  icon: Wallet, color: 'text-[#ffa3a1]', largeValue: true,
+                { label: 'Cust.', description: 'Customer', value: historyOpen && !displayedReceipt ? '—' : (displayedReceipt ? displayedReceipt.customer : customer?.name) || 'Walk-in' },
+                { label: 'Qty', description: 'Quantity', largeValue: true, value: displayedLines.reduce((sum, line) => sum + line.quantity, 0).toLocaleString() },
+                { label: !historyOpen && entryMode === 'damage' ? 'Damage' : !historyOpen && refundDue ? 'Payout' : 'Total',
+                  color: 'text-[#ffa3a1]', largeValue: true,
                   value: 'Rs ' + formatMoney(displayedReceipt?.total ?? (historyOpen ? 0 : entryMode === 'damage' ? damageTotal : Math.abs(cartTotal))) },
-                { label: 'Paid', icon: CheckCircle2, color: 'text-[#ffa3a1]', largeValue: true,
+                { label: 'Paid', color: 'text-[#ffa3a1]', largeValue: true,
                   value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(displayedSettlement?.paid ?? (historyOpen ? 0 : billPaid)), live: true },
-                { label: 'Balance', icon: Scale, color: 'text-[#ffa3a1]', largeValue: true,
+                { label: 'Bal.', description: 'Balance', color: 'text-[#ffa3a1]', largeValue: true,
                   value: entryMode === 'damage' ? '—' : 'Rs ' + formatMoney(displayedSettlement?.balance ?? (historyOpen ? 0 : changeDue)), live: true },
               ].map(stat => (
-                <div key={stat.label} className="flex shrink-0 grow items-center justify-between gap-2 rounded-xl border border-[var(--register-divider)] px-2.5 py-2.5">
-                  <dt className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold">
-                    <stat.icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {stat.label}
-                  </dt>
-                  <dd className={`text-right font-bold tabular-nums ${stat.largeValue ? 'whitespace-nowrap text-xl leading-tight sm:text-2xl' : 'max-w-40 truncate text-[0.94rem]'} ${stat.color ?? ''}`}
+                <div key={stat.label} className="flex min-w-0 grow flex-wrap content-center items-center gap-x-1 rounded-xl border border-[var(--register-divider)] px-1.5 py-2.5">
+                  <dt className="max-w-full text-[10px] font-semibold [overflow-wrap:anywhere]" title={stat.description}>{stat.label}</dt>
+                  <dd className={`ml-auto min-w-0 max-w-full text-right font-bold tabular-nums ${stat.largeValue ? 'text-xl leading-tight [overflow-wrap:anywhere] sm:text-2xl' : 'truncate text-[0.94rem]'} ${stat.color ?? ''}`}
                     title={stat.value} aria-live={stat.live ? 'polite' : undefined}>{stat.value}</dd>
                 </div>
               ))}

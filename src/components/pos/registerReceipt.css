@@ -1,12 +1,12 @@
-/* Use the driver's paper dimensions so Chromium does not center a shorter custom page. */
+/* Use the driver's paper dimensions and keep both edges inside the TM-T82 print area. */
 @page register-coinage-receipt {
   size: portrait;
-  margin: 2mm;
+  margin: 2mm 7mm;
 }
 
 @page register-sale-receipt {
   size: portrait;
-  margin: 2mm;
+  margin: 2mm 7mm;
 }
 
 .register-receipt {
@@ -73,9 +73,9 @@
   padding-right: 0;
 }
 
-.register-receipt th:first-child,
-.register-receipt th:nth-child(n+3),
-.register-receipt .register-receipt-number {
+.register-coinage-receipt th:first-child,
+.register-coinage-receipt th:nth-child(n+3),
+.register-coinage-receipt .register-receipt-number {
   width: 1%;
   text-align: right;
   white-space: nowrap;
@@ -102,6 +102,83 @@
   margin-top: 3mm;
 }
 
+.register-sale-receipt {
+  font: bold 8pt/1.2 Consolas, 'Courier New', monospace;
+}
+
+.register-sale-receipt h1 {
+  font-family: inherit;
+}
+
+.register-sale-receipt .register-receipt-meta {
+  border-block: 1px dashed black;
+  padding-block: 0.8mm;
+  margin-bottom: 0;
+}
+
+.register-receipt-invoice-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 1ch;
+}
+
+.register-sale-receipt table {
+  table-layout: fixed;
+}
+
+.register-receipt-no { width: 2.5ch; }
+.register-receipt-qty { width: 4ch; }
+.register-receipt-price { width: 9ch; }
+.register-receipt-amount { width: 10ch; }
+
+.register-sale-receipt thead {
+  border-block-start: 0;
+}
+
+.register-sale-receipt th,
+.register-sale-receipt td {
+  padding: 0.35mm 0.5mm 0.35mm 0;
+}
+
+.register-sale-receipt th:nth-child(n+3),
+.register-sale-receipt .register-receipt-number {
+  text-align: right;
+}
+
+.register-sale-receipt td:first-child {
+  text-align: left;
+}
+
+.register-receipt-payment,
+.register-receipt-settlement,
+.register-sale-receipt footer {
+  border-top: 1px dashed black;
+  padding-block: 0.8mm;
+  margin: 0;
+  break-inside: avoid;
+}
+
+.register-receipt-payment-line,
+.register-receipt-settlement > div {
+  display: flex;
+  column-gap: 1ch;
+}
+
+.register-receipt-payment-line {
+  justify-content: space-between;
+}
+
+.register-receipt-settlement > div {
+  justify-content: flex-end;
+}
+
+.register-receipt-settlement dd {
+  min-width: 14ch;
+  max-width: 60%;
+  margin: 0;
+  text-align: right;
+}
+
 @media print {
   body:has(> .register-receipt) > :not(.register-receipt),
   body:has(> .register-coinage-receipt) > .register-receipt:not(.register-coinage-receipt) {
@@ -117,6 +194,8 @@
 
   .register-receipt {
     display: block;
+    max-width: 66mm;
+    margin-inline: auto;
   }
 
   .register-sale-receipt {

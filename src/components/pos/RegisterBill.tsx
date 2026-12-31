@@ -230,6 +230,10 @@ export function RegisterBillTable({
 const receiptDate = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Colombo', day: '2-digit', month: 'short', year: 'numeric',
 });
+const receiptTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Colombo', hour: 'numeric', minute: '2-digit', hour12: true,
+});
+const receiptQuantity = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
 export function registerReceiptSettlement(bill: RegisterReceipt) {
   const credit = bill.payments.find(payment => payment.method === 'credit')?.amount ?? 0;
@@ -239,38 +243,70 @@ export function registerReceiptSettlement(bill: RegisterReceipt) {
   };
 }
 
-export function RegisterPrintReceipt({ date, terminalId, clerk, details, children, coinage = false }: {
+export function RegisterPrintReceipt({ date, terminalId, clerk, billNumber, details, children, summary, footer, coinage = false }: {
   date: string;
   terminalId: string;
   clerk: string;
+  billNumber?: string;
   details: ReactNode;
   children: ReactNode;
+  summary?: ReactNode;
+  footer?: ReactNode;
   coinage?: boolean;
 }) {
+  const printedDate = new Date(date);
+  const dateLabel = receiptDate.format(printedDate).replace(/\s+/g, '-');
+  const terminalLabel = terminalId.slice(0, 8);
   return createPortal(
     <section className={`register-receipt ${coinage ? 'register-coinage-receipt' : 'register-sale-receipt'}`}
       aria-label={coinage ? 'Coinage printout' : 'Receipt'}>
       <header>
         <h1>New Palace Liquor Shop</h1>
-        <div>No.39, Trinco Road.</div>
+        <div>No.39, Trinco Road,</div>
         <div>Batticaloa.</div>
-        <div>065-2222642</div>
+        <div>Tel: 065-2222642</div>
       </header>
       <div className="register-receipt-meta">
-        <div>{receiptDate.format(new Date(date)).replace(/\s+/g, '-')}</div>
-        <div className="register-receipt-clerk">
-          <span>M#: {terminalId.slice(0, 8)}</span>
-          <span>Clerk: {clerk}</span>
-        </div>
+        {coinage ? (
+          <>
+            <div>{dateLabel}</div>
+            <div className="register-receipt-clerk">
+              <span>M#: {terminalLabel}</span>
+              <span>Clerk: {clerk}</span>
+            </div>
+          </>
+        ) : (
+          <div className="register-receipt-invoice-meta">
+            <span>Date: {dateLabel}</span>
+            <span>Time: {receiptTime.format(printedDate).toUpperCase()}</span>
+            <span>Bill #: {billNumber}</span>
+            <span>Clerk: {clerk.toUpperCase()}</span>
+            {terminalLabel && <span>Till: {terminalLabel}</span>}
+          </div>
+        )}
         {details}
       </div>
       <table>
+        {!coinage && (
+          <colgroup>
+            <col className="register-receipt-no" />
+            <col />
+            <col className="register-receipt-qty" />
+            <col className="register-receipt-price" />
+            <col className="register-receipt-amount" />
+          </colgroup>
+        )}
         <thead>
-          <tr><th scope="col">No.</th><th scope="col">Description</th><th scope="col">Qty</th><th scope="col">Amount</th></tr>
+          <tr><th scope="col">No</th><th scope="col">Description</th><th scope="col">Qty</th>
+            {!coinage && <th scope="col">Price</th>}<th scope="col">Amount</th></tr>
         </thead>
         {children}
       </table>
-      <footer>----THANK YOU COME AGAIN----</footer>
+      {summary}
+      <footer>
+        {footer}
+        <div>----THANK YOU COME AGAIN----</div>
+      </footer>
     </section>,
     document.body,
   );
@@ -314,13 +350,46 @@ export function RegisterReceiptPrint({ bill }: { bill: RegisterReceipt }) {
   ];
 
   return (
-    <RegisterPrintReceipt date={bill.date} terminalId={bill.terminalId} clerk={bill.clerk} details={
-      <>
-        <div>{bill.billReference ? `Bill: ${bill.billReference}` : `Ref: ${bill.id}`}</div>
-        {bill.customer && <div>Customer: {bill.customer}</div>}
-        {!bill.synced && <div>Saved on register · awaiting sync</div>}
-      </>
-    }>
+    <RegisterPrintReceipt
+      date={bill.date}
+      terminalId={bill.terminalId}
+      clerk={bill.clerk}
+      billNumber={bill.billReference ?? bill.id}
+      details={
+        <>
+          {bill.customer && <div>Customer: {bill.customer}</div>}
+          {!bill.synced && <div>Saved on register · awaiting sync</div>}
+        </>
+      }
+      summary={
+        <>
+          <div className="register-receipt-payment">
+            <div>Total Items: {receiptQuantity.format(quantity)}</div>
+            {bill.payments.map(({ method, amount }) => (
+              <div className="register-receipt-payment-line" key={method}>
+                <span>{amount < 0 ? 'Paid out by' : 'Payment'}: {method === 'seylan' || method === 'dfcc'
+                  ? posCardTerminalLabels[method] : method.replace(/_/g, ' ').toUpperCase()}</span>
+                {bill.payments.length > 1 && <span>LKR {formatRegisterMoney(Math.abs(amount))}</span>}
+              </div>
+            ))}
+          </div>
+          <dl className="register-receipt-settlement">
+            {totals.map(({ label, value }) => (
+              <div key={label}>
+                <dt>{label} :</dt>
+                <dd>LKR {formatRegisterMoney(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      }
+      footer={bill.lines.some(line => line.kind === 'sale') && (
+        <>
+          <div>Goods once sold cannot be returned.</div>
+          <div>Not for sale to persons under 21.</div>
+        </>
+      )}
+    >
       {bill.lines.map((line, index) => (
         <tbody key={line.kind + ':' + line.key}>
           <tr>
@@ -329,36 +398,24 @@ export function RegisterReceiptPrint({ bill }: { bill: RegisterReceipt }) {
               {line.kind === 'return' ? 'Return: ' : ''}{line.name}
               {line.code && <div>{line.code}</div>}
             </td>
-            <td className="register-receipt-number">{formatRegisterMoney(line.quantity)}</td>
+            <td className="register-receipt-number">{receiptQuantity.format(line.quantity)}</td>
+            <td className="register-receipt-number">{formatRegisterMoney(line.unitPrice)}</td>
             <td className="register-receipt-number">{formatRegisterMoney(lineAmount(line))}</td>
           </tr>
           {!!line.bottleUnitPrice && (
             <tr>
               <td />
-              <td className="register-receipt-item">Bottle charge</td>
-              <td className="register-receipt-number">{formatRegisterMoney(line.quantity)}</td>
+              <td>Empty Bottle Dep.</td>
+              <td className="register-receipt-number">{receiptQuantity.format(line.quantity)}</td>
+              <td className="register-receipt-number">{formatRegisterMoney(line.bottleUnitPrice)}</td>
               <td className="register-receipt-number">{formatRegisterMoney(line.bottleUnitPrice * line.quantity)}</td>
             </tr>
           )}
         </tbody>
       ))}
-      <tbody>
-        {bill.discount > 0 && (
-          <tr><td colSpan={3}>Discount</td><td className="register-receipt-number">{formatRegisterMoney(-bill.discount)}</td></tr>
-        )}
-        {bill.payments.map(({ method, amount }) => (
-          <tr key={method}>
-            <td colSpan={3}>*** {amount < 0 ? 'PAID OUT BY ' : ''}
-              {method === 'seylan' || method === 'dfcc' ? posCardTerminalLabels[method]
-                : method === 'bank_transfer' ? 'BANK TRANSFER' : method.toUpperCase()}
-            </td>
-            <td className="register-receipt-number">{formatRegisterMoney(Math.abs(amount))}</td>
-          </tr>
-        ))}
-        {totals.map(({ label, value }, index) => (
-          <RegisterPrintTotal key={label} label={label} value={value} quantity={index === 0 ? quantity : undefined} />
-        ))}
-      </tbody>
+      {bill.discount > 0 && <tbody>
+        <tr><td colSpan={4}>Discount</td><td className="register-receipt-number">{formatRegisterMoney(-bill.discount)}</td></tr>
+      </tbody>}
     </RegisterPrintReceipt>
   );
 }
