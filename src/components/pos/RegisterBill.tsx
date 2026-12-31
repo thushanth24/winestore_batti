@@ -286,20 +286,6 @@ export async function printRegisterReceipt(kind: 'sale' | 'coinage' = 'sale') {
     return;
   }
 
-  receipt.classList.add('register-receipt-measuring');
-  const heightPx = receipt.getBoundingClientRect().height;
-  receipt.classList.remove('register-receipt-measuring');
-
-  // Keep 80 mm roll jobs portrait even when the receipt content is shorter than the roll width.
-  const heightMm = Math.max(81, Math.ceil(heightPx * 25.4 / 96 + 4) + 1);
-  const ruleId = `register-${kind}-page-size`;
-  let pageRule = document.getElementById(ruleId);
-  if (!pageRule) {
-    pageRule = document.createElement('style');
-    pageRule.id = ruleId;
-    document.head.append(pageRule);
-  }
-  pageRule.textContent = `@page ${pageName} { size: 80mm ${heightMm}mm; margin: 2mm; }`;
   window.print();
 }
 

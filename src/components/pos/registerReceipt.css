@@ -1,10 +1,11 @@
+/* Use the driver's paper dimensions so Chromium does not center a shorter custom page. */
 @page register-coinage-receipt {
-  size: auto;
+  size: portrait;
   margin: 2mm;
 }
 
 @page register-sale-receipt {
-  size: auto;
+  size: portrait;
   margin: 2mm;
 }
 
@@ -13,7 +14,7 @@
   width: 100%;
   max-width: 76mm;
   color: black;
-  font: 8.5pt/1.25 'Courier New', monospace;
+  font: bold 8.5pt/1.25 'Courier New', monospace;
   overflow-wrap: anywhere;
 }
 
@@ -99,15 +100,6 @@
 
 .register-receipt footer {
   margin-top: 3mm;
-}
-
-.register-receipt.register-receipt-measuring {
-  position: fixed;
-  top: 0;
-  left: -200vw;
-  display: block;
-  width: 76mm;
-  visibility: hidden;
 }
 
 @media print {
