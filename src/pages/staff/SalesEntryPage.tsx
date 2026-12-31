@@ -410,7 +410,6 @@ export default function SalesEntryPage() {
                           <Input
                             type="number"
                             min="0"
-                            max={product.current_stock}
                             value={focusedInput === product.id 
                               ? saleEntries.find(e => e.product_id === product.id)?.quantity_sold === 0 
                                 ? '' 
@@ -420,7 +419,7 @@ export default function SalesEntryPage() {
                             onBlur={() => setFocusedInput(null)}
                             onChange={(e) => {
                               const value = e.target.value;
-                              const quantity = value === '' ? 0 : Math.min(parseInt(value) || 0, product.current_stock);
+                              const quantity = value === '' ? 0 : Math.max(0, parseInt(value) || 0);
                               updateSaleQuantity(product.id, quantity, product.price);
                             }}
                             className={`mt-1 w-full text-right border-gray-300 focus:ring-blue-500 focus:border-blue-500 py-2 px-3 h-10 ${
@@ -509,11 +508,10 @@ export default function SalesEntryPage() {
                           <Input
                             type="number"
                             min="0"
-                            max={product.current_stock}
                             value={saleEntry.quantity_sold}
                             onChange={(e) => updateSaleQuantity(
                               product.id,
-                              Math.min(parseInt(e.target.value) || 0, product.current_stock),
+                              Math.max(0, parseInt(e.target.value) || 0),
                               product.price
                             )}
                             className={`w-24 text-right border-gray-300 focus:ring-blue-500 focus:border-blue-500 ${

@@ -1,18 +1,14 @@
 import html2canvas from 'html2canvas';
 
-const printerUrl = 'http://127.0.0.1:9100/print';
+const useEmulator = import.meta.env.VITE_RECEIPT_PRINT_MODE === 'emulator';
+const printerUrl = useEmulator ? 'http://127.0.0.1:9100/print' : 'http://127.0.0.1:19100/print';
 const receiptWidthMm = 76;
 const printerWidthDots = 576;
-// Keep typical receipts in one bitmap so the preview cannot insert gaps through text.
-const rasterRowsPerCommand = 2047;
+// The TM-T82 graphics command has a 16-bit payload length and uses up to 72 bytes per row.
+const rasterRowsPerCommand = useEmulator ? 2047 : 900;
 const rasterBreakSearchRows = 32;
 const inkThreshold = 200;
-
-export function usesDirectReceiptPrinter() {
-  const mode = import.meta.env.VITE_RECEIPT_PRINT_MODE;
-  if (mode) return mode === 'escpos';
-  return import.meta.env.DEV || ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
-}
+const printBufferedGraphics = [0x1d, 0x28, 0x4c, 2, 0, 48, 50];
 
 function rasterReceipt(canvas: HTMLCanvasElement) {
   const context = canvas.getContext('2d');
@@ -36,7 +32,9 @@ function rasterReceipt(canvas: HTMLCanvasElement) {
   }
 
   const maxCommands = Math.ceil(height / (rasterRowsPerCommand - rasterBreakSearchRows));
-  const job = new Uint8Array(2 + maxCommands * 8 + raster.length + 6);
+  const commandOverhead = useEmulator ? 8 : 15 + printBufferedGraphics.length;
+  const cut = useEmulator ? [0x1b, 0x64, 2, 0x1d, 0x56, 0] : [0x1d, 0x56, 66, 0];
+  const job = new Uint8Array(2 + maxCommands * commandOverhead + raster.length + cut.length);
   job.set([0x1b, 0x40]); // Initialize the printer.
   let offset = 2;
 
@@ -48,13 +46,23 @@ function rasterReceipt(canvas: HTMLCanvasElement) {
       if (blankRow >= bottom - rasterBreakSearchRows) bottom = blankRow + 1;
     }
     const rows = bottom - top;
-    job.set([0x1d, 0x76, 0x30, 0, widthBytes & 0xff, widthBytes >> 8, rows & 0xff, rows >> 8], offset);
-    offset += 8;
-    job.set(raster.subarray(top * widthBytes, bottom * widthBytes), offset);
-    offset += rows * widthBytes;
+    const bitmap = raster.subarray(top * widthBytes, bottom * widthBytes);
+    const payloadLength = 10 + bitmap.length;
+    // The TM-T82 stores a raster strip with GS ( L function 112, then prints it with function 50.
+    const header = useEmulator
+      ? [0x1d, 0x76, 0x30, 0, widthBytes & 0xff, widthBytes >> 8, rows & 0xff, rows >> 8]
+      : [0x1d, 0x28, 0x4c, payloadLength & 0xff, payloadLength >> 8, 48, 112, 48, 1, 1, 49,
+        width & 0xff, width >> 8, rows & 0xff, rows >> 8];
+    job.set(header, offset);
+    offset += header.length;
+    job.set(bitmap, offset);
+    offset += bitmap.length;
+    if (!useEmulator) {
+      job.set(printBufferedGraphics, offset);
+      offset += printBufferedGraphics.length;
+    }
     top = bottom;
   }
-  const cut = [0x1b, 0x64, 2, 0x1d, 0x56, 0];
   job.set(cut, offset);
   return job.subarray(0, offset + cut.length);
 }
@@ -90,12 +98,17 @@ export async function sendReceiptToDirectPrinter(receipt: HTMLElement) {
       body: payload,
       credentials: 'omit',
       redirect: 'error',
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(20000),
     });
   } catch {
-    throw new Error('Could not confirm printing. Check the receipt printer emulator and its receipt list before retrying.');
+    throw new Error(useEmulator
+      ? 'Could not reach the receipt emulator. Check its receipt list before retrying.'
+      : 'Could not confirm printing. Check that the Epson print bridge is running, allow access to apps on this device if prompted, and check the Windows print queue before retrying.');
   }
-  if (!response.ok || (await response.text()).trim() !== 'OK') {
-    throw new Error('The local receipt printer did not confirm the print job.');
+  const result = (await response.text()).trim();
+  if (!response.ok || result !== 'OK') {
+    throw new Error(response.headers.get('Content-Type') === 'text/plain; charset=utf-8' && result
+      ? result
+      : 'The local receipt printer did not confirm the print job.');
   }
 }

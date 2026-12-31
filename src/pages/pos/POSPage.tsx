@@ -26,7 +26,7 @@ import {
   submitPOSOperation,
   getPOSCache,
   getPOSQueueStatus,
-  getQueuedStockDeltas,
+  applyQueuedPOSStockMovements,
   setPOSCache,
   syncPOSOperations,
   type OfflineOperationKind,
@@ -37,6 +37,7 @@ import {
 import { formatRegisterMoney, printRegisterReceipt, registerReceiptSettlement, RegisterBillTable, RegisterReceiptPrint, type RegisterLine, type RegisterReceipt } from '@/components/pos/RegisterBill';
 import { WINESTORE_RELEASE } from '@/lib/appRelease';
 import { isUntrackedPackaging } from '@/lib/packaging';
+import { applyPOSStockMovement } from '@/lib/posStock';
 import { posCardTerminals, posCardTerminalLabels, type POSCardTerminal } from '@/lib/posCardTerminals';
 import { drawerDate } from '@/lib/cashierDrawerDate';
 import { displayName } from '@/lib/displayName';
@@ -482,11 +483,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
         products.push(...page);
         if (page.length < 500) break;
       }
-      const queuedStockDeltas = await getQueuedStockDeltas(products);
-      const nextProducts = products.map((product) => ({
-        ...product,
-        current_stock: product.current_stock + (queuedStockDeltas.get(product.id) || 0),
-      }));
+      const nextProducts = await applyQueuedPOSStockMovements(products);
       setProducts(nextProducts);
       setCatalogRefreshFailed(false);
       if (refreshDraft) {
@@ -712,7 +709,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       return;
     }
     const availableStock = availableProductStock(product, entryMode);
-    if (entryMode !== 'return' && availableStock <= 0) {
+    if (entryMode === 'damage' && availableStock <= 0) {
       toast({ title: 'Out of stock', description: `${product.name} has no stock available`, variant: 'destructive' });
       return;
     }
@@ -720,7 +717,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     setTargetCart((prev) => {
       const existing = prev.find((l) => l.product.id === product.id);
       if (existing) {
-        if (entryMode !== 'return' && existing.quantity >= availableStock) {
+        if (entryMode === 'damage' && existing.quantity >= availableStock) {
           toast({ title: 'Stock limit reached', description: `Only ${availableStock} of ${product.name} available`, variant: 'destructive' });
           return prev;
         }
@@ -766,14 +763,6 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const adjustRefundQuantity = (line: ReturnLine, quantity: number) => {
     if (quantity < 0 || quantity > (line.remainingQuantity ?? 2147483647)) return false;
     const key = returnLineKey(line);
-    const otherReturns = returnCart.reduce((sum, item) => sum + (
-      item.product.id === line.product.id && returnLineKey(item) !== key ? item.quantity : 0
-    ), 0);
-    const purchase = cart.find(item => item.product.id === line.product.id);
-    if (purchase && !isUntrackedPackaging(purchase.product) && purchase.quantity > purchase.product.current_stock + otherReturns + quantity) {
-      toast({ title: 'Return is used in this exchange', description: `Reduce the purchased quantity of ${line.product.name} first`, variant: 'destructive' });
-      return false;
-    }
     setReturnCart(previous => quantity === 0
       ? previous.filter(item => returnLineKey(item) !== key)
       : previous.some(item => returnLineKey(item) === key)
@@ -791,7 +780,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
           const nextQty = l.quantity + delta;
           if (target === 'return') return { ...l, quantity: nextQty };
           const availableStock = availableProductStock(l.product, target);
-          if (nextQty > 0 && nextQty > availableStock) {
+          if (target === 'damage' && nextQty > 0 && nextQty > availableStock) {
             toast({ title: 'Stock limit reached', description: `Only ${availableStock} of ${l.product.name} available`, variant: 'destructive' });
             return l;
           }
@@ -1190,23 +1179,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     items: OfflinePOSItem[],
     returnItems: OfflinePOSItem[] = []
   ) => {
-    if (kind === 'bottle_purchase') return;
-    const quantities = new Map<string, number>();
-    for (const item of items) {
-      quantities.set(item.product_id, (quantities.get(item.product_id) || 0) + (kind === 'return' ? item.quantity : -item.quantity));
-    }
-    for (const item of returnItems) {
-      quantities.set(item.product_id, (quantities.get(item.product_id) || 0) + item.quantity);
-    }
     setProducts((currentProducts) => {
-      const nextProducts = currentProducts.map((product) => {
-        const quantity = quantities.get(product.id);
-        if (!quantity || isUntrackedPackaging(product)) return product;
-        return {
-          ...product,
-          current_stock: product.current_stock + quantity,
-        };
-      });
+      const nextProducts = applyPOSStockMovement(currentProducts, { kind, items, returnItems });
       setPOSCache('products', nextProducts).catch(console.error);
       return nextProducts;
     });
@@ -1617,9 +1591,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const billActionsDisabled = registerBusy || registerEntryOpen;
   const quantityCartLine = quantityLine && (quantityLine.kind === 'damage' ? damageCart : cart)
     .find(line => line.product.id === quantityLine.key);
-  const quantityLimit = quantityLine && quantityCartLine
-    ? Math.max(0, availableProductStock(quantityCartLine.product, quantityLine.kind === 'damage' ? 'damage' : 'sale'))
-    : 0;
+  const quantityLimit = quantityLine?.kind === 'sale' ? 2147483647 : quantityLine && quantityCartLine
+    ? Math.max(0, availableProductStock(quantityCartLine.product, 'damage')) : 0;
   const requestedQuantity = Number(quantityDraft);
   const canSetQuantity = !billActionsDisabled && !needsClosing && requestedQuantity > 0 && requestedQuantity <= quantityLimit;
   const discountShortcutDisabled = totalBeforeDiscount <= 0.01 || entryMode !== 'sale' || registerBusy;
@@ -2175,7 +2148,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
           <DialogHeader className="pr-6">
             <DialogTitle>Set quantity</DialogTitle>
             <DialogDescription>{quantityLine?.name} · Current quantity {quantityCartLine?.quantity}
-              {quantityCartLine && !isUntrackedPackaging(quantityCartLine.product) && <> · Up to {quantityLimit} available</>}
+              {quantityLine?.kind === 'damage' && quantityCartLine && !isUntrackedPackaging(quantityCartLine.product) && <> · Up to {quantityLimit} available</>}
             </DialogDescription>
           </DialogHeader>
           <form className="space-y-3" onSubmit={event => {
