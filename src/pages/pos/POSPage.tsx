@@ -16,7 +16,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useToast } from '@/hooks/use-toast';
 import {
   Banknote, Box, CheckCircle2, CloudOff, Coins, CreditCard, Hash, Landmark, Layers3,
-  LogOut, Minus, Plus, Recycle, RefreshCw, Scale, Split,
+  LogOut, Minus, Plus, Printer, Recycle, RefreshCw, Scale, Split,
   ShoppingBag, Trash2, UserRound, Wallet, X,
 } from 'lucide-react';
 import {
@@ -224,6 +224,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const [refundInvoice, setRefundInvoice] = useState<InvoiceSummary | null>(null);
   const [viewedInvoice, setViewedInvoice] = useState<InvoiceSummary | null>(null);
   const [historyRequest, setHistoryRequest] = useState<InvoiceHistoryRequest | null>(null);
+  const [historyDate, setHistoryDate] = useState<string | null>(null);
   const [invoiceSearchText, setInvoiceSearchText] = useState('');
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [damageCart, setDamageCart] = useState<CartLine[]>([]);
@@ -300,7 +301,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   });
 
   const historyOpen = historyRequest !== null;
-  const historyDay = drawerDate();
+  const today = drawerDate();
+  const historyDay = historyDate ?? today;
   const historyDirection = historyRequest && 'direction' in historyRequest ? historyRequest.direction : null;
   const historyAnchor = historyRequest && 'from' in historyRequest ? historyRequest.from : null;
   const requestedReference = historyRequest && 'reference' in historyRequest ? historyRequest.reference : null;
@@ -314,6 +316,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     () => selectRegisterHistoryInvoice(historyDay, historyRequest, history.data, lastReceipt),
     [historyDay, historyRequest, history.data, lastReceipt],
   );
+  const receiptToPrint = historyOpen ? historyInvoice?.receipt : lastReceipt;
   const historyAtEnd = isOnline && history.isSuccess && history.data === null && historyInvoice === historyAnchor
     ? historyDirection : null;
   const canNavigateHistory = historyOpen && !!historyInvoice && isOnline && !history.isFetching;
@@ -601,6 +604,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   const openOldInvoice = () => {
     const reference = searchTerm.trim().toUpperCase();
     clearSearch();
+    if (!historyOpen) setHistoryDate(null);
     setHistoryRequest({ reference });
   };
 
@@ -612,6 +616,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     if (!historyOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (event.target instanceof HTMLInputElement && event.target.type === 'date') return;
       if (event.key === 'Escape') {
         event.preventDefault();
         closeInvoiceHistory();
@@ -655,7 +660,8 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
   }, [registerEntryOpen]);
 
   // A keyboard-wedge scanner types into the focused control.
-  const refocusSearch = () => {
+  const refocusSearch = useCallback(() => {
+    if (historyOpen) return;
     requestAnimationFrame(() => {
       const active = document.activeElement;
       if (active === searchInputRef.current) return;
@@ -670,7 +676,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       if (active instanceof HTMLElement && active.isContentEditable) return;
       searchInputRef.current?.focus();
     });
-  };
+  }, [historyOpen]);
 
   useEffect(() => {
     // Events cover the common cases; the interval is the backstop for focus
@@ -684,7 +690,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       window.removeEventListener('focusout', refocusSearch);
       clearInterval(watchdog);
     };
-  }, []);
+  }, [refocusSearch]);
 
   // On close a Radix dialog restores focus to the button that opened it, and
   // refocusSearch can't take over because the dialog is still mounted for its
@@ -1070,7 +1076,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
 
   const formatMoney = formatRegisterMoney;
   const handlePrintReceipt = async () => {
-    if (printingReceipt || !lastReceipt) return;
+    if (printingReceipt || !receiptToPrint || (historyOpen && history.isFetching)) return;
     setPrintingReceipt(true);
     try {
       await printRegisterReceipt();
@@ -1623,7 +1629,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
     : history.isFetching ? 'Loading invoice…'
     : historyAtEnd === 'older' ? 'No older invoices.'
     : historyAtEnd === 'newer' ? 'No newer invoices.'
-    : !historyInvoice ? requestedReference ? 'No invoice matches that bill reference today.' : 'No invoices found for today.'
+    : !historyInvoice ? requestedReference ? 'No invoice matches that bill reference on this date.' : 'No invoices found for this date.'
     : null;
 
   const renderNumberField = (field: RegisterNumberField, id: string, options?: {
@@ -1859,6 +1865,19 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
               </section>
             ) : (
             <form className="space-y-2 rounded-xl border border-[var(--register-divider)] px-2.5 py-2.5 sm:px-3" onSubmit={event => { event.preventDefault(); if (historyOpen) openOldInvoice(); else submitCode(); }}>
+              {historyOpen && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Label htmlFor="register-invoice-date" className="text-white">Invoice date</Label>
+                  <Input id="register-invoice-date" type="date" max={today} value={historyDay}
+                    className="h-11 w-auto border-[#a6a4e5] bg-[#dbdbff] text-slate-950"
+                    onChange={event => {
+                      const date = event.currentTarget.value;
+                      if (date > today) return;
+                      setHistoryDate(date || null);
+                      setHistoryRequest({ reference: requestedReference ?? '' });
+                    }} />
+                </div>
+              )}
               <div className="flex flex-wrap gap-2 sm:flex-nowrap">
                 <div className="relative min-w-[9rem] flex-1">
                   <Input
@@ -1917,7 +1936,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
                 <span className="grid" title="Opening the cash drawer without a sale requires a hardware integration">
                   <Button type="button" variant="outline" disabled aria-label="NOSALE (cash drawer hardware unavailable)">NOSALE</Button>
                 </span>
-                <Button type="button" variant="outline" disabled={billActionsDisabled || changingParkedBill} title="Find a bill from today, or open today’s latest bill" onClick={openOldInvoice}>OLDINV</Button>
+                <Button type="button" variant="outline" disabled={billActionsDisabled || changingParkedBill} title="Find and print past invoices" onClick={openOldInvoice}>OLDINV</Button>
                 <Button type="button" variant="outline" disabled={!hasBill || entryMode === 'damage' || billActionsDisabled || changingParkedBill} title="Hold the current bill" onClick={() => void changeParkedBill()}>HOLD</Button>
                 {registerActions?.payIn}
                 <Button type="button" variant="outline" disabled={billActionsDisabled} title={`Recall a held bill (${parkedBills.length})`} onClick={() => setParkedOpen(true)}>RECALL</Button>
@@ -2002,13 +2021,17 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
               )}
             </div>
           </header>
-          <section aria-label={historyOpen ? 'Invoice navigation' : 'Checkout'} className={`shrink-0 rounded-2xl border border-[var(--register-divider)] p-2 text-white shadow-sm ${!historyOpen && showPaymentMethods ? 'lg:flex lg:flex-col lg:grow-[3]' : ''}`}>
+          <section aria-label={historyOpen ? 'Invoice actions' : 'Checkout'} className={`shrink-0 rounded-2xl border border-[var(--register-divider)] p-2 text-white shadow-sm ${!historyOpen && showPaymentMethods ? 'lg:flex lg:flex-col lg:grow-[3]' : ''}`}>
             {historyOpen ? (
               <div className="grid grid-cols-2 gap-2">
                 <Button type="button" variant="secondary" className="h-11" disabled={!canNavigateHistory || historyAtEnd === 'older'}
                   aria-keyshortcuts="PageUp" onClick={() => moveHistory('older')}>Older · PgUp</Button>
                 <Button type="button" variant="secondary" className="h-11" disabled={!canNavigateHistory || historyAtEnd === 'newer'}
                   aria-keyshortcuts="PageDown" onClick={() => moveHistory('newer')}>Newer · PgDn</Button>
+                <Button type="button" variant="secondary" className="h-11 bg-sky-200 text-sky-950 hover:bg-sky-100"
+                  disabled={!receiptToPrint || printingReceipt || history.isFetching} onClick={() => void handlePrintReceipt()}>
+                  <Printer aria-hidden="true" /> {printingReceipt ? 'Printing…' : 'Print invoice'}
+                </Button>
                 {historyInvoice?.summary && invoiceCanBeRefunded(historyInvoice.summary) && (
                   <Button type="button" variant="secondary" className="h-11" disabled={needsClosing || !isOnline || entryMode === 'return'}
                     onClick={() => { closeInvoiceHistory(); openInvoicePicker(historyInvoice.summary); }}>Refund</Button>
@@ -2475,7 +2498,7 @@ export default function POSPage({ cashDrawerAction, needsClosing = false, drawer
       </Dialog>
 
     </div>
-    {lastReceipt && <RegisterReceiptPrint bill={lastReceipt} />}
+    {receiptToPrint && <RegisterReceiptPrint bill={receiptToPrint} />}
     </>
   );
 }

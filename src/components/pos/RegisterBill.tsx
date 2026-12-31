@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { Barcode, ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { posCardTerminalLabels } from '@/lib/posCardTerminals';
-import { sendReceiptToDirectPrinter } from '@/lib/directReceiptPrinting';
 import './registerReceipt.css';
 
 export interface RegisterLine {
@@ -281,7 +280,27 @@ export async function printRegisterReceipt(kind: 'sale' | 'coinage' = 'sale') {
   const pageName = `register-${kind}-receipt`;
   const receipt = document.querySelector<HTMLElement>(`body > .${pageName}`);
   if (!receipt) throw new Error('The receipt is not ready to print.');
-  await sendReceiptToDirectPrinter(receipt);
+  if (import.meta.env.VITE_RECEIPT_PRINT_MODE === 'emulator') {
+    const { sendReceiptToEmulator } = await import('@/lib/directReceiptPrinting');
+    await sendReceiptToEmulator(receipt);
+    return;
+  }
+
+  receipt.classList.add('register-receipt-measuring');
+  const heightPx = receipt.getBoundingClientRect().height;
+  receipt.classList.remove('register-receipt-measuring');
+
+  // Allow for the two page margins and round up so the footer stays on the roll.
+  const heightMm = Math.ceil(heightPx * 25.4 / 96 + 4) + 1;
+  const ruleId = `register-${kind}-page-size`;
+  let pageRule = document.getElementById(ruleId);
+  if (!pageRule) {
+    pageRule = document.createElement('style');
+    pageRule.id = ruleId;
+    document.head.append(pageRule);
+  }
+  pageRule.textContent = `@page ${pageName} { size: 80mm ${heightMm}mm; margin: 2mm; }`;
+  window.print();
 }
 
 export function RegisterPrintTotal({ label, value, quantity }: { label: string; value: number; quantity?: number }) {

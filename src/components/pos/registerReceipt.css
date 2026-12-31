@@ -101,6 +101,15 @@
   margin-top: 3mm;
 }
 
+.register-receipt.register-receipt-measuring {
+  position: fixed;
+  top: 0;
+  left: -200vw;
+  display: block;
+  width: 76mm;
+  visibility: hidden;
+}
+
 @media print {
   body:has(> .register-receipt) > :not(.register-receipt),
   body:has(> .register-coinage-receipt) > .register-receipt:not(.register-coinage-receipt) {

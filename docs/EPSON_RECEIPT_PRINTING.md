@@ -1,16 +1,17 @@
 # Epson TM-T82 receipt printing
 
-The POS sends sale and coinage receipts directly to the shop's Epson TM-T82 (model M325A, variant 302) through a local Windows print bridge. The receipt layout uses the printer's 576-dot print area on an 80 mm roll. [Epson TM-T82 technical reference](https://download4.epson.biz/sec_pubs/bs/pdf/TM-T82_eng_trg_revB_01.pdf#page=28)
+WineStore release 14 prints sale receipts, old invoices, and coinage through the Epson TM-T82 Windows driver. The register launcher opens Edge or Chrome with silent printing enabled. [Chromium print switches](https://chromium.googlesource.com/chromium/src/+/HEAD/chrome/common/chrome_switches.h)
 
-1. Confirm that the Epson TM-T82 appears in **Printers & scanners**. If the queue is missing, install the Epson TM-T82 Windows driver. [Epson TM-T82 support](https://www.epson.co.in/Support/Printers/Point-of-Sale/Receipt-Printers/Epson-TM-T82/s/SPT_C31CB10302)
-2. On the register PC, have Node.js, Edge or Chrome, and a copy of the repository available. Run the launcher from the repository root, replacing the example address with the shop's POS URL as it appears after any redirects.
+1. In Windows **Printers & scanners**, turn off **Let Windows manage my default printer** and set the **Epson TM-T82** as the default. In the Epson driver's printing preferences, select the 80 mm roll used by the POS layout. [Microsoft default-printer setup](https://support.microsoft.com/en-us/windows/hardware/printer/set-a-default-printer-in-windows) · [Epson TM-T82 support](https://www.epson.co.in/Support/Printers/Point-of-Sale/Receipt-Printers/Epson-TM-T82/s/SPT_C31CB10302)
+2. Extract the silent-print launcher ZIP on the register. If Windows shows **Unblock** in the ZIP's **Properties**, select it before extracting. Double-click **Start Epson Printing.cmd**, then paste the shop's POS address. The launcher opens a dedicated register window. Sign in there on first use.
+3. Use **Print** from that window. For an old bill, open **OLDINV**, select the invoice, then click **Print invoice**. Print a coinage receipt first to verify the output and paper cut. Ordinary browser tabs use their configured print settings.
 
-   ```powershell
-   powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\start-receipt-pos.ps1 -PosUrl 'https://your-pos.example/pos'
-   ```
+### Starting from the repository
 
-   If Windows lists more than one matching Epson queue or the queue has a custom name, append `-PrinterName 'Exact Windows printer name'`.
+Run the launcher from the repository root with the shop's POS address.
 
-3. Keep the PowerShell window open during register use. Click **Print** in the POS. If the browser asks for access to apps on this device or the local network, allow it for the POS site. That permission lets the browser reach the local print bridge. [Chrome Local Network Access guide](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\start-receipt-pos.ps1 -PosUrl 'https://your-pos.example/pos'
+```
 
-Print a coinage receipt to verify printing and cutting before using the register for sales. If the POS reports an unconfirmed print, check the Windows queue and the printer before retrying to avoid duplicate receipts.
+If the Epson queue has a custom name, set that queue as the Windows default and append `-PrinterName 'Exact Windows printer name'`.
