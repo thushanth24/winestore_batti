@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { PackagePlus, Search, Trash2 } from 'lucide-react';
+import { FolderOpen, PackagePlus, Save, Search, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
 import { useSupplierOptions } from '@/hooks/useSupplierOptions';
 import {
   defaultPurchaseVatRate, purchaseAmount, purchaseDecimal, purchaseInvoiceAmounts, purchaseMoney,
@@ -18,6 +19,23 @@ import {
 
 type Product = { id: string; name: string; sku: string; barcode: string | null; price: number; purchase_price: number | null };
 type Line = { product: Product; quantity: string; free: string; unitCost: string; discount: string; vat: string };
+type PurchaseDraft = {
+  supplierId: string;
+  supplierName: string;
+  lines: Line[];
+  invoiceNumber: string;
+  invoiceDate: string;
+  receivedDate: string;
+  dueDate: string;
+  terms: string;
+  remarks: string;
+  comments: string;
+  invoiceDiscount: string;
+  otherCost: string;
+  printedTotal: string;
+  printedVat: string;
+};
+type SavedDraft = { id: string; revision: number; updated_at: string; data: PurchaseDraft };
 
 const maxLines = 200;
 const catalogPageSize = 25;
@@ -31,28 +49,47 @@ const lineFields = [
   ['discount', 'Discount %', '0.01', '100'],
   ['vat', 'VAT', '0.01', '999999999999.99'],
 ] as const;
-const clean = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
+const draftDate = new Intl.DateTimeFormat('en-LK', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Colombo' });
+
+function emptyPurchase(): PurchaseDraft {
+  const date = purchasingToday();
+  return {
+    supplierId: '', supplierName: '', lines: [], invoiceNumber: '', invoiceDate: date, receivedDate: date, dueDate: '',
+    terms: 'credit', remarks: '', comments: '', invoiceDiscount: '', otherCost: '', printedTotal: '', printedVat: '',
+  };
+}
 
 export function PurchaseGrn() {
-  const [supplierId, setSupplierId] = useState('');
-  const [lines, setLines] = useState<Line[]>([]);
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const [purchase, setPurchase] = useState(emptyPurchase);
+  const { supplierId, lines, invoiceDate, invoiceDiscount, otherCost, printedTotal, printedVat } = purchase;
+  const [baseline, setBaseline] = useState(purchase);
+  const [savedDraft, setSavedDraft] = useState<Pick<SavedDraft, 'id' | 'revision' | 'updated_at'> | null>(null);
+  const [draftsOpen, setDraftsOpen] = useState(false);
+  const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null);
+  const [draftActionError, setDraftActionError] = useState('');
   const [finderOpen, setFinderOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(catalogPageSize);
-  const [invoiceDate, setInvoiceDate] = useState(purchasingToday);
-  const [invoiceDiscount, setInvoiceDiscount] = useState('');
-  const [otherCost, setOtherCost] = useState('');
-  const [printedTotal, setPrintedTotal] = useState('');
-  const [printedVat, setPrintedVat] = useState('');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<{ grn: string; month: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState<'draft' | 'receipt' | null>(null);
+  const busy = saving !== null || deletingDraftId !== null;
   const working = useRef(false);
+  const draftAttempt = useRef<string | null>(null);
   const attempt = useRef<{ key: string; id: string } | null>(null);
   const search = useRef<HTMLInputElement>(null);
-  const form = useRef<HTMLFormElement>(null);
 
   const suppliers = useSupplierOptions();
+  const draftQueryKey = ['purchase-grn-drafts', user?.id];
+  const drafts = useQuery({
+    queryKey: draftQueryKey,
+    enabled: draftsOpen && Boolean(user),
+    queryFn: () => readAllPurchasingRows<SavedDraft>((from, to) => supabase.from('purchase_grn_drafts')
+      .select('id,revision,updated_at,data').order('updated_at', { ascending: false }).order('id').range(from, to)
+      .overrideTypes<SavedDraft[], { merge: false }>()),
+  });
   const catalog = useQuery({
     queryKey: ['grn-product-catalog', supplierId],
     enabled: finderOpen && Boolean(supplierId),
@@ -60,7 +97,7 @@ export function PurchaseGrn() {
       .select('id,name,sku,barcode,price,purchase_price')
       .eq('supplier_id', supplierId).order('name').order('id').range(from, to)),
   });
-  const supplierName = suppliers.data?.find(supplier => supplier.id === supplierId)?.name;
+  const supplierName = suppliers.data?.find(supplier => supplier.id === supplierId)?.name || purchase.supplierName;
   const term = query.trim().toLowerCase();
   const selected = new Set(lines.map(line => line.product.id));
   const products = catalog.data ?? [];
@@ -75,6 +112,7 @@ export function PurchaseGrn() {
   const totals = purchaseInvoiceAmounts(lines, discount ?? 0n, charges ?? 0n, true);
   const today = purchasingToday();
   const hasLines = lines.length > 0;
+  const dirty = JSON.stringify(purchase) !== JSON.stringify(baseline);
   const invoiceChecks = [
     { label: 'Invoice total', amountName: 'invoice total', printed: printedTotal, calculated: totals.payable },
     { label: 'VAT', amountName: 'VAT', printed: printedVat, calculated: totals.vat },
@@ -85,19 +123,84 @@ export function PurchaseGrn() {
   });
   const invoiceMismatch = invoiceChecks.some(check => check.difference !== 0n);
   useEffect(() => {
-    if (!hasLines) return;
+    if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [hasLines]);
+  }, [dirty]);
+
+  function changePurchase(fields: Partial<PurchaseDraft>) {
+    setPurchase(current => ({ ...current, ...fields }));
+    setError('');
+    setSaved(null);
+  }
+
+  function openPurchase(draft?: SavedDraft) {
+    const next = draft?.data ?? emptyPurchase();
+    setPurchase(next);
+    setBaseline(next);
+    setSavedDraft(draft ?? null);
+    setDraftsOpen(false);
+    setQuery('');
+    setVisibleCount(catalogPageSize);
+    setError('');
+    setSaved(null);
+    attempt.current = null;
+    draftAttempt.current = null;
+  }
+
+  async function saveDraft() {
+    if (!user || !dirty || working.current) return;
+    working.current = true;
+    setSaving('draft');
+    setError('');
+    try {
+      const id = savedDraft?.id ?? (draftAttempt.current ??= crypto.randomUUID());
+      const { data, error: failure } = await supabase.rpc('save_purchase_grn_draft', {
+        p_id: id, p_expected_revision: savedDraft?.revision ?? null, p_data: purchase,
+      });
+      if (failure) throw failure;
+      const draft = data as SavedDraft;
+      setSavedDraft(draft);
+      setBaseline(purchase);
+      void queryClient.invalidateQueries({ queryKey: draftQueryKey });
+    } catch (failure) {
+      setError((failure as { message?: string })?.message ?? 'Could not save the purchase draft. Try again.');
+    } finally {
+      working.current = false;
+      setSaving(null);
+    }
+  }
+
+  async function deleteDraft(draft: SavedDraft) {
+    if (!user || working.current) return;
+    working.current = true;
+    setDeletingDraftId(draft.id);
+    setDraftActionError('');
+    try {
+      const { error: failure } = await supabase.rpc('delete_purchase_grn_draft', {
+        p_id: draft.id, p_expected_revision: draft.revision,
+      });
+      if (failure) throw failure;
+      queryClient.setQueryData<SavedDraft[]>(draftQueryKey, current => current?.filter(row => row.id !== draft.id));
+      void queryClient.invalidateQueries({ queryKey: draftQueryKey });
+      if (savedDraft?.id === draft.id) openPurchase();
+    } catch (failure) {
+      const problem = failure as { message?: string; code?: string };
+      setDraftActionError(problem?.message ?? 'Could not delete the purchase draft.');
+      if (problem?.code === '40001') void drafts.refetch();
+    } finally {
+      working.current = false;
+      setDeletingDraftId(null);
+    }
+  }
 
   function addProduct(product: Product) {
     if (selected.has(product.id) || lines.length >= maxLines) return;
-    setLines(current => [...current, {
+    changePurchase({ lines: [...lines, {
       product, quantity: '1', free: '', unitCost: product.purchase_price == null ? '' : String(product.purchase_price),
       discount: '', vat: '',
-    }]);
-    setSaved(null);
+    }] });
     if (term) {
       setQuery('');
       setVisibleCount(catalogPageSize);
@@ -109,7 +212,6 @@ export function PurchaseGrn() {
     event.preventDefault();
     if (working.current) return;
     setError('');
-    const data = new FormData(event.currentTarget);
     if (!supplierId) {
       setError('Select a supplier before saving.');
       return;
@@ -149,9 +251,9 @@ export function PurchaseGrn() {
       });
     }
     const header = {
-      supplier_id: supplierId, invoice_number: clean(data, 'invoice'),
-      received_date: clean(data, 'received'), invoice_date: invoiceDate, due_date: clean(data, 'due') || null,
-      payment_terms: clean(data, 'terms'), remarks: clean(data, 'remarks'), comments: clean(data, 'comments'),
+      supplier_id: supplierId, invoice_number: purchase.invoiceNumber.trim(),
+      received_date: purchase.receivedDate, invoice_date: invoiceDate, due_date: purchase.dueDate || null,
+      payment_terms: purchase.terms, remarks: purchase.remarks.trim(), comments: purchase.comments.trim(),
       invoice_discount: invoiceDiscount.trim() || '0', other_cost: otherCost.trim() || '0',
       prices_include_vat: true,
     };
@@ -160,38 +262,100 @@ export function PurchaseGrn() {
       return;
     }
     working.current = true;
-    setBusy(true);
+    setSaving('receipt');
     try {
-      const key = JSON.stringify({ header, items });
-      if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
-      const { data: grnNumber, error: failure } = await supabase.rpc('receive_numbered_purchase_grn', {
-        p_id: attempt.current.id, p_invoice: header, p_items: items,
-      });
+      const payload = { p_invoice: header, p_items: items };
+      const receipt = savedDraft
+        ? await supabase.rpc('receive_purchase_grn_draft', {
+          ...payload, p_id: savedDraft.id, p_expected_revision: savedDraft.revision,
+        })
+        : await (async () => {
+          const key = JSON.stringify(payload);
+          if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
+          return supabase.rpc('receive_numbered_purchase_grn', { ...payload, p_id: attempt.current.id });
+        })();
+      const { data: grnNumber, error: failure } = receipt;
       if (failure) throw failure;
       if (typeof grnNumber !== 'string' || !grnNumber) throw new Error('The assigned GRN number could not be retrieved. Try again.');
-      attempt.current = null;
-      form.current?.reset();
-      setSupplierId('');
-      setLines([]);
-      setInvoiceDate(purchasingToday());
-      setInvoiceDiscount('');
-      setOtherCost('');
-      setPrintedTotal('');
-      setPrintedVat('');
+      if (savedDraft) void queryClient.invalidateQueries({ queryKey: draftQueryKey });
+      openPurchase();
       setSaved({ grn: grnNumber, month: header.invoice_date.slice(0, 7) });
     } catch (failure) {
       setError((failure as { message?: string })?.message ?? 'The GRN could not be saved. Try again.');
     } finally {
       working.current = false;
-      setBusy(false);
+      setSaving(null);
     }
   }
 
-  return <form ref={form} data-confirm-action="Save purchase" data-confirm-description="Saving will record the supplier invoice and add the received items to stock." onSubmit={save} className="space-y-4">
+  return <form data-confirm-action="Save purchase" data-confirm-description="Saving will record the supplier invoice and add the received items to stock." onSubmit={save} className="space-y-4">
     {saved && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
       <span>Goods received note {saved.grn} saved. Stock updated.</span>
       <Link className="font-medium underline" to={`/dashboard/supplier-purchasing?tab=register&month=${saved.month}`}>Open invoice register</Link>
     </div>}
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap gap-2">
+        <Dialog open={draftsOpen} onOpenChange={open => {
+          if (busy) return;
+          setDraftActionError('');
+          setDraftsOpen(open);
+        }}>
+          <DialogTrigger asChild>
+            <Button type="button" variant="outline" size="sm" disabled={busy}><FolderOpen className="h-4 w-4" />Saved drafts</Button>
+          </DialogTrigger>
+          <DialogContent className="max-h-[85dvh] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto rounded-2xl p-4 sm:p-6">
+            <DialogHeader>
+              <DialogTitle>Purchase drafts</DialogTitle>
+              <DialogDescription>Open a draft to continue entering the purchase.</DialogDescription>
+            </DialogHeader>
+            {drafts.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading drafts…</p>
+              : drafts.isError ? <div className="flex flex-wrap items-center gap-2">
+                <p role="alert" className="text-sm text-destructive">Could not load drafts.</p>
+                <Button type="button" variant="outline" size="sm" onClick={() => void drafts.refetch()}>Retry</Button>
+              </div> : drafts.data.length ? (
+                <ul className="divide-y rounded-xl border bg-card px-3">
+                  {drafts.data.map(draft => (
+                    <li key={draft.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-medium">{draft.data.supplierName || 'Supplier not selected'}
+                          {draft.data.invoiceNumber && ` · ${draft.data.invoiceNumber}`}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {draft.data.lines.length} {draft.data.lines.length === 1 ? 'item' : 'items'} · {draftDate.format(new Date(draft.updated_at))}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 gap-2">
+                        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => openPurchase(draft)}
+                          data-confirm-action={dirty ? 'Open draft' : undefined}
+                          data-confirm-description="Unsaved changes to the purchase you are editing will be discarded.">
+                          Open
+                        </Button>
+                        <Button type="button" variant="outline" size="sm" disabled={busy}
+                          className="text-destructive hover:border-destructive/40 hover:text-destructive"
+                          data-confirm-action="Delete draft" data-confirm-variant="destructive"
+                          data-confirm-description={savedDraft?.id === draft.id && dirty
+                            ? 'This will delete the saved purchase draft and discard its unsaved changes.'
+                            : 'This will permanently remove the saved purchase draft.'}
+                          onClick={() => void deleteDraft(draft)}>
+                          <Trash2 className="h-4 w-4" />{deletingDraftId === draft.id ? 'Deleting…' : 'Delete'}
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-muted-foreground">No saved purchase drafts.</p>}
+            {draftActionError && <p role="alert" className="text-sm text-destructive">{draftActionError}</p>}
+          </DialogContent>
+        </Dialog>
+        {(savedDraft || dirty) && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => openPurchase()}
+          data-confirm-action={dirty ? 'Start new purchase' : undefined}
+          data-confirm-description="Unsaved changes to the current purchase will be discarded.">
+          New purchase
+        </Button>}
+      </div>
+      {savedDraft && <p role="status" className="text-sm text-muted-foreground">
+        {dirty ? 'Draft has unsaved changes' : `Draft saved · ${draftDate.format(new Date(savedDraft.updated_at))}`}
+      </p>}
+    </div>
     <fieldset disabled={busy} className="min-w-0 space-y-4">
       <Card className="overflow-hidden">
         <CardHeader className="border-b bg-muted/40 px-4 py-3"><CardTitle className="text-base">Goods received note</CardTitle></CardHeader>
@@ -202,13 +366,14 @@ export function PurchaseGrn() {
               value={supplierId} disabled={hasLines || suppliers.isPending || suppliers.isError}
               aria-describedby={hasLines ? 'purchase-grn-supplier-help' : undefined}
               onChange={event => {
-                setSupplierId(event.target.value);
+                const supplier = suppliers.data?.find(option => option.id === event.target.value);
+                changePurchase({ supplierId: event.target.value, supplierName: supplier?.name ?? '' });
                 setQuery('');
                 setVisibleCount(catalogPageSize);
-                setError('');
-                setSaved(null);
               }}>
               <option value="">{suppliers.isPending ? 'Loading suppliers…' : 'Select supplier'}</option>
+              {supplierId && !suppliers.data?.some(supplier => supplier.id === supplierId) &&
+                <option value={supplierId}>{supplierName || 'Saved supplier'}</option>}
               {suppliers.data?.map(supplier => <option value={supplier.id} key={supplier.id}>{supplier.name}</option>)}
             </select>
             {hasLines && <p id="purchase-grn-supplier-help" className="text-xs text-muted-foreground">
@@ -216,29 +381,37 @@ export function PurchaseGrn() {
             </p>}
           </div>
           <Label className={fieldClass}>GRN number<Input value="Assigned when saved" readOnly /></Label>
-          <Label className={fieldClass}>Received date<Input name="received" type="date" defaultValue={today} max={today} required /></Label>
+          <Label className={fieldClass}>Received date
+            <Input name="received" type="date" value={purchase.receivedDate} max={today} required
+              onChange={event => changePurchase({ receivedDate: event.target.value })} />
+          </Label>
           <div className={fieldClass}>
             <Label htmlFor="purchase-grn-terms">Payment terms</Label>
-            <select id="purchase-grn-terms" name="terms" className={selectClass} defaultValue="credit">
+            <select id="purchase-grn-terms" name="terms" className={selectClass} value={purchase.terms}
+              onChange={event => changePurchase({ terms: event.target.value })}>
               <option value="credit">Credit</option><option value="cash">Cash</option>
             </select>
           </div>
-          <Label className={fieldClass}>Supplier invoice number<Input name="invoice" required maxLength={80} /></Label>
+          <Label className={fieldClass}>Supplier invoice number<Input name="invoice" required maxLength={80}
+            value={purchase.invoiceNumber} onChange={event => changePurchase({ invoiceNumber: event.target.value })} /></Label>
           <Label className={fieldClass}>Invoice date
-            <Input type="date" value={invoiceDate} onChange={event => setInvoiceDate(event.target.value)} max={today} required />
+            <Input type="date" value={invoiceDate} onChange={event => changePurchase({ invoiceDate: event.target.value })} max={today} required />
           </Label>
-          <Label className={fieldClass}>Due date<Input name="due" type="date" min={invoiceDate} /></Label>
-          <Label className={fieldClass}>Remarks<Input name="remarks" maxLength={500} /></Label>
+          <Label className={fieldClass}>Due date<Input name="due" type="date" min={invoiceDate} value={purchase.dueDate}
+            onChange={event => changePurchase({ dueDate: event.target.value })} /></Label>
+          <Label className={fieldClass}>Remarks<Input name="remarks" maxLength={500} value={purchase.remarks}
+            onChange={event => changePurchase({ remarks: event.target.value })} /></Label>
           <Label className={`${fieldClass} sm:col-span-2 xl:col-span-4`}>Comments
-            <Textarea name="comments" rows={2} maxLength={2000} className="min-h-0" />
+            <Textarea name="comments" rows={2} maxLength={2000} className="min-h-0" value={purchase.comments}
+              onChange={event => changePurchase({ comments: event.target.value })} />
           </Label>
           <Label className={fieldClass}>Printed invoice total (include VAT)
             <Input type="number" min="0" step="0.01" inputMode="decimal" placeholder="Optional"
-              value={printedTotal} onChange={event => { setPrintedTotal(event.target.value); setError(''); }} />
+              value={printedTotal} onChange={event => changePurchase({ printedTotal: event.target.value })} />
           </Label>
           <Label className={fieldClass}>Printed VAT amount
             <Input type="number" min="0" step="0.01" inputMode="decimal" placeholder="Optional"
-              value={printedVat} onChange={event => { setPrintedVat(event.target.value); setError(''); }} />
+              value={printedVat} onChange={event => changePurchase({ printedVat: event.target.value })} />
           </Label>
           <dl aria-label="Calculated invoice amounts" className="grid grid-cols-2 gap-3 rounded-md bg-muted/60 p-3 text-sm tabular-nums sm:col-span-2">
             <div><dt className="text-muted-foreground">Calculated VAT</dt><dd className="font-semibold">{purchaseMoney(totals.vat)}</dd></div>
@@ -346,18 +519,17 @@ export function PurchaseGrn() {
                   className="h-9 min-w-20 text-right tabular-nums" inputMode={step === '1' ? 'numeric' : 'decimal'}
                   aria-label={`${label} for ${line.product.name}`}
                   placeholder={key === 'vat' ? purchaseAmount(totals.rows[i].defaultVat) : undefined}
-                aria-description={key === 'vat' ? `Included VAT ${purchaseMoney(totals.rows[i].defaultVat)}. Enter an amount to override.` : undefined}
+                  aria-description={key === 'vat' ? `Included VAT ${purchaseMoney(totals.rows[i].defaultVat)}. Enter an amount to override.` : undefined}
                   onChange={event => {
                     const value = event.target.value;
-                    setError('');
-                    setLines(current => current.map(entry => entry.product.id === line.product.id
-                      ? { ...entry, [key]: value } : entry));
+                    changePurchase({ lines: lines.map(entry => entry.product.id === line.product.id
+                      ? { ...entry, [key]: value } : entry) });
                   }} />
               </TableCell>)}
               <TableCell className="whitespace-nowrap text-right tabular-nums">{retail.format(line.product.price)}</TableCell>
               <TableCell className="whitespace-nowrap text-right font-medium tabular-nums">{purchaseMoney(totals.rows[i].net)}</TableCell>
               <TableCell><Button type="button" size="icon" variant="ghost" aria-label={`Remove ${line.product.name}`}
-                onClick={() => setLines(current => current.filter(entry => entry.product.id !== line.product.id))}><Trash2 className="h-4 w-4" /></Button></TableCell>
+                onClick={() => changePurchase({ lines: lines.filter(entry => entry.product.id !== line.product.id) })}><Trash2 className="h-4 w-4" /></Button></TableCell>
             </TableRow>)}
             {!hasLines && <TableRow><TableCell colSpan={11} className="py-7 text-muted-foreground">
               {supplierId ? 'Choose Find products to add items from this supplier.' : 'Select a supplier to find products.'}
@@ -370,10 +542,10 @@ export function PurchaseGrn() {
         <CardContent className="grid gap-4 p-4 md:grid-cols-2">
           <div className="grid content-start gap-3 sm:grid-cols-2">
             <Label className={fieldClass}>Invoice discount (Rs)
-              <Input type="number" min="0" step="0.01" value={invoiceDiscount} onChange={event => { setInvoiceDiscount(event.target.value); setError(''); }} />
+              <Input type="number" min="0" step="0.01" value={invoiceDiscount} onChange={event => changePurchase({ invoiceDiscount: event.target.value })} />
             </Label>
             <Label className={fieldClass}>Other costs (Rs)
-              <Input type="number" min="0" step="0.01" value={otherCost} onChange={event => { setOtherCost(event.target.value); setError(''); }} />
+              <Input type="number" min="0" step="0.01" value={otherCost} onChange={event => changePurchase({ otherCost: event.target.value })} />
             </Label>
           </div>
           <dl className="space-y-2 text-sm tabular-nums">
@@ -404,9 +576,14 @@ export function PurchaseGrn() {
         </CardContent>
       </Card>
       {error && <p role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{error}</p>}
-      <div className="flex justify-end">
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button type="button" variant="outline" disabled={!dirty || !user || busy} onClick={() => void saveDraft()}
+          data-confirm-action="Save purchase draft"
+          data-confirm-description="Save your entries to continue later. Stock and invoice balances will stay as they are.">
+          <Save className="h-4 w-4" />{saving === 'draft' ? 'Saving draft…' : 'Save as draft'}
+        </Button>
         <Button type="submit" disabled={!hasLines || !suppliers.data?.length || busy}>
-          <PackagePlus className="mr-2 h-4 w-4" />{busy ? 'Saving GRN…' : 'Receive stock and save GRN'}
+          <PackagePlus className="mr-2 h-4 w-4" />{saving === 'receipt' ? 'Saving GRN…' : 'Receive stock and save GRN'}
         </Button>
       </div>
     </fieldset>
