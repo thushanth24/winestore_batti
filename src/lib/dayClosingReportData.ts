@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { displayName } from '@/lib/displayName';
 import type { DayClosingData, DayClosingProduct } from '@/lib/pdfUtils';
 
 const REPORT_PAGE_SIZE = 1000;
@@ -22,6 +23,39 @@ interface PaymentRow {
   method: string;
   amount: number;
 }
+
+interface ClosingTransaction {
+  kind: string;
+  cashier_id: string | null;
+  cashier: { full_name: string | null } | null;
+  sale_transaction_payments: Pick<PaymentRow, 'method' | 'amount'>[];
+  sale_transaction_items: {
+    line_type: 'sale' | 'return';
+    quantity: number;
+    bottle_unit_price: number | null;
+  }[];
+}
+
+type ClosingDrawer = {
+  id: string;
+  cashier: string;
+  status: string;
+  actual_cash: number | null;
+  counted_cash: number | null;
+};
+
+export interface CashierClosingTotal {
+  cashierId: string | null;
+  cashier: string;
+  closingCash: number | null;
+  includesCashierCount: boolean;
+  card: number;
+  bankTransfer: number;
+}
+
+type CashierActivity = Pick<CashierClosingTotal, 'cashierId' | 'cashier' | 'card' | 'bankTransfer'> & { drawers: ClosingDrawer[] };
+
+export type BottleChargeTotals = { sales: number; returns: number };
 
 interface TransactionRow {
   id: string;
@@ -72,6 +106,81 @@ async function fetchAllRows<T>(
   }
 
   return rows;
+}
+
+export async function fetchDayClosingActivity(date: string, drawers: ClosingDrawer[]) {
+  const [transactions, sessionOwners] = await Promise.all([
+    fetchAllRows<ClosingTransaction>(async (from, to) => {
+      const { data, error } = await supabase.from('sale_transactions')
+        .select('kind,cashier_id,cashier:profiles!sale_transactions_cashier_id_fkey(full_name),sale_transaction_payments(method,amount),sale_transaction_items(line_type,quantity,bottle_unit_price)')
+        .eq('sale_date', date).eq('status', 'completed').order('id').range(from, to)
+        .overrideTypes<ClosingTransaction[], { merge: false }>();
+      return { data, error };
+    }),
+    drawers.length ? fetchAllRows<{ id: string; cashier_id: string }>(async (from, to) => {
+      const { data, error } = await supabase.from('cashier_sessions').select('id,cashier_id')
+        .in('id', drawers.map(drawer => drawer.id)).order('id').range(from, to)
+        .overrideTypes<{ id: string; cashier_id: string }[], { merge: false }>();
+      return { data, error };
+    }) : [],
+  ]);
+
+  const totals = new Map<string | null, CashierActivity>();
+  const chargeCents: BottleChargeTotals = { sales: 0, returns: 0 };
+  function getCashier(cashierId: string | null, name: string | null | undefined) {
+    const existing = totals.get(cashierId);
+    if (existing) return existing;
+    const total: CashierActivity = {
+      cashierId, cashier: displayName(name, cashierId ? 'Unknown cashier' : 'Unassigned cashier'),
+      card: 0, bankTransfer: 0, drawers: [],
+    };
+    totals.set(cashierId, total);
+    return total;
+  }
+  for (const transaction of transactions) {
+    if (transaction.kind !== 'damage') {
+      for (const item of transaction.sale_transaction_items) {
+        const cents = Math.round(Math.abs(item.quantity) * (item.bottle_unit_price ?? 0) * 100);
+        chargeCents[item.line_type === 'sale' ? 'sales' : 'returns'] += cents;
+      }
+    }
+    if (!transaction.sale_transaction_payments.length) continue;
+    const total = getCashier(transaction.cashier_id, transaction.cashier?.full_name);
+    for (const payment of transaction.sale_transaction_payments) {
+      const cents = Math.round(Number(payment.amount) * 100);
+      switch (payment.method) {
+        case 'seylan':
+        case 'dfcc':
+          total.card += cents;
+          break;
+        case 'bank_transfer':
+          total.bankTransfer += cents;
+          break;
+      }
+    }
+  }
+  const cashierBySession = new Map<string, string>(sessionOwners.map(row => [row.id, row.cashier_id] as const));
+  for (const drawer of drawers) {
+    const cashierId = cashierBySession.get(drawer.id) ?? null;
+    getCashier(cashierId, cashierId ? drawer.cashier : null).drawers.push(drawer);
+  }
+
+  const cashiers: CashierClosingTotal[] = [...totals.values()]
+    .sort((a, b) => a.cashier.localeCompare(b.cashier))
+    .map(({ drawers, card, bankTransfer, ...cashier }) => {
+      const complete = drawers.length > 0 && drawers.every(drawer =>
+        drawer.status === 'closed' && (drawer.counted_cash ?? drawer.actual_cash) != null,
+      );
+      return {
+        ...cashier,
+        closingCash: complete ? drawers.reduce((sum, drawer) =>
+          sum + Math.round((drawer.counted_cash ?? drawer.actual_cash ?? 0) * 100), 0) / 100 : null,
+        includesCashierCount: complete && drawers.some(drawer => drawer.counted_cash == null),
+        card: card / 100,
+        bankTransfer: bankTransfer / 100,
+      };
+    });
+  return { cashiers, bottleCharges: { sales: chargeCents.sales / 100, returns: chargeCents.returns / 100 } };
 }
 
 function aggregateProducts(rows: POSItemRow[], lineType: 'sale' | 'return'): DayClosingProduct[] {
