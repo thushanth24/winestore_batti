@@ -32,7 +32,9 @@ export function purchaseAmount(cents: bigint) {
 type PurchaseAmountInput = { quantity: string; unitCost: string; discount: string; vat: string };
 const roundedDivision = (amount: bigint, divisor: bigint) => (amount + divisor / 2n) / divisor;
 
-export function purchaseInvoiceAmounts(lines: readonly PurchaseAmountInput[], invoiceDiscount: bigint, otherCosts: bigint) {
+export function purchaseInvoiceAmounts(
+  lines: readonly PurchaseAmountInput[], invoiceDiscount: bigint, otherCosts: bigint, pricesIncludeVat = false,
+) {
   const details = lines.map(line => {
     const quantity = purchaseDecimal(line.quantity, 0) ?? 0n;
     const unitCost = purchaseDecimal(line.unitCost, 3) ?? 0n;
@@ -49,21 +51,24 @@ export function purchaseInvoiceAmounts(lines: readonly PurchaseAmountInput[], in
   let previousDiscount = 0n;
   let previousCost = 0n;
   const rows = details.map((line, index) => {
-    let net = line.net;
+    let amount = line.net;
     if (canAllocate) {
       // Match the GRN's cumulative rounding so the VAT basis agrees with the saved line amount.
       running += line.net;
       const discount = roundedDivision(invoiceDiscount * running, lineSubtotal);
       const cost = roundedDivision(otherCosts * running, lineSubtotal);
-      net += cost - previousCost - (discount - previousDiscount);
+      amount += cost - previousCost - (discount - previousDiscount);
       previousDiscount = discount;
       previousCost = cost;
     }
-    const defaultVat = roundedDivision((net > 0n ? net : 0n) * defaultPurchaseVatRate, 100n);
+    const vatBasis = amount > 0n ? amount : 0n;
+    const vatDivisor = pricesIncludeVat ? 100n + defaultPurchaseVatRate : 100n;
+    const defaultVat = roundedDivision(vatBasis * defaultPurchaseVatRate, vatDivisor);
     const vat = lines[index].vat.trim() ? purchaseDecimal(lines[index].vat, 2) ?? 0n : defaultVat;
-    return { net, defaultVat, vat };
+    return { net: pricesIncludeVat ? amount - vat : amount, defaultVat, vat };
   });
-  const net = lineSubtotal - invoiceDiscount + otherCosts;
+  const adjustedSubtotal = lineSubtotal - invoiceDiscount + otherCosts;
   const vat = rows.reduce((sum, line) => sum + line.vat, 0n);
+  const net = pricesIncludeVat ? adjustedSubtotal - vat : adjustedSubtotal;
   return { gross, discounts, lineSubtotal, net, vat, payable: net + vat, rows };
 }

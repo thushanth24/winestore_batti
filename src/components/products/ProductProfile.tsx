@@ -15,6 +15,7 @@ interface ProfileProduct {
   sku: string;
   barcode: string | null;
   price: number;
+  purchase_price?: number | null;
   current_stock: number;
   low_stock_alert?: number;
   is_active?: boolean;
@@ -38,6 +39,7 @@ interface SupplierPurchase {
   id: string;
   invoice_number: string;
   received_date: string;
+  prices_include_vat: boolean;
   suppliers: { name: string } | null;
   supplier_invoice_lines: { quantity: number; free_quantity: number; unit_cost: number }[];
 }
@@ -102,7 +104,7 @@ function useSupplierPurchases(productId: string, accountId?: string) {
     queryFn: async ({ pageParam, signal }) => {
       const offset = pageParam * pageSize;
       const { data, error } = await supabase.from('supplier_invoices')
-        .select('id, invoice_number, received_date, suppliers(name), supplier_invoice_lines!inner(quantity, free_quantity, unit_cost)')
+        .select('id, invoice_number, received_date, prices_include_vat, suppliers(name), supplier_invoice_lines!inner(quantity, free_quantity, unit_cost)')
         .eq('supplier_invoice_lines.product_id', productId).order('received_date', { ascending: false })
         .order('created_at', { ascending: false }).order('id', { ascending: false })
         .range(offset, offset + pageSize).abortSignal(signal).overrideTypes<SupplierPurchase[], { merge: false }>();
@@ -123,7 +125,7 @@ function SupplierPurchases({ history }: { history: ReturnType<typeof useSupplier
       {rows.length > 0 && <Table>
         <TableHeader><TableRow>
           <TableHead>Received</TableHead><TableHead>Supplier</TableHead><TableHead>Invoice</TableHead>
-          <TableHead className="text-right">Received qty</TableHead><TableHead className="text-right">Unit cost</TableHead>
+          <TableHead className="text-right">Received qty</TableHead><TableHead className="text-right">Invoice unit price</TableHead>
         </TableRow></TableHeader>
         <TableBody>{rows.map(row => {
           const line = row.supplier_invoice_lines[0];
@@ -134,7 +136,10 @@ function SupplierPurchases({ history }: { history: ReturnType<typeof useSupplier
             <TableCell className="whitespace-nowrap text-right tabular-nums">{line.quantity + line.free_quantity}
               {line.free_quantity > 0 && <div className="text-xs text-muted-foreground">{line.free_quantity} free</div>}
             </TableCell>
-            <TableCell className="whitespace-nowrap text-right tabular-nums">Rs {unitCost.format(line.unit_cost)}</TableCell>
+            <TableCell className="whitespace-nowrap text-right tabular-nums">
+              Rs {unitCost.format(line.unit_cost)}
+              <span className="block text-xs text-muted-foreground">{row.prices_include_vat ? 'Incl. VAT' : 'Excl. VAT'}</span>
+            </TableCell>
           </TableRow>;
         })}</TableBody>
       </Table>}
@@ -207,9 +212,13 @@ export function ProductProfile({ product, category, onEdit }: {
           <div className="space-y-2">
             <dl className="space-y-2">
               <RecordField label="Retail price" value={`Rs ${price.format(product.price)}`} />
+              {canViewMovements && (
+                <RecordField label="Default unit cost" value={product.purchase_price == null ? null : `Rs ${unitCost.format(product.purchase_price)}`} />
+              )}
               <RecordField label="Bottle charge" value={product.pos_bottle_unit_price == null ? null : `Rs ${price.format(product.pos_bottle_unit_price)}`} />
               {canViewPurchases && <>
-                <RecordField label="Last received unit cost" value={latestCost == null ? null : `Rs ${unitCost.format(latestCost)}`} />
+                <RecordField label="Last invoice unit price" value={latestCost == null ? null
+                  : `Rs ${unitCost.format(latestCost)} ${latestPurchase?.prices_include_vat ? 'incl. VAT' : 'excl. VAT'}`} />
                 <RecordField label="Last supplier" value={latestPurchase?.suppliers?.name ?? null} />
                 <RecordField label="Last received" value={latestPurchase ? date.format(new Date(latestPurchase.received_date)) : null} />
               </>}

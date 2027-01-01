@@ -27,6 +27,7 @@ interface Product {
   image_url: string | null;
   is_active: boolean;
   price: number;
+  purchase_price?: number | null;
   current_stock: number;
   low_stock_alert?: number;
   created_at: string;
@@ -47,7 +48,7 @@ interface Category {
 
 const PRODUCT_IMAGE_BUCKET = 'bar-products';
 const EMPTY_PRODUCT_FORM = {
-  name: '', sku: '', barcode: '', price: '', low_stock_alert: '0', category_id: 'none', image_url: '', is_active: true,
+  name: '', sku: '', barcode: '', price: '', purchasePrice: '', low_stock_alert: '0', category_id: 'none', image_url: '', is_active: true,
   bottleChargeEnabled: false, bottleChargePrice: '', supplierId: '',
 };
 
@@ -196,6 +197,14 @@ export default function ProductsPage() {
       return;
     }
 
+    const purchasePriceInput = formData.purchasePrice.trim();
+    const purchasePriceMills = purchasePriceInput ? purchaseDecimal(purchasePriceInput, 3) : null;
+    if (purchasePriceInput && (purchasePriceMills === null || purchasePriceMills > 9999999999999n)) {
+      toast({ title: 'Invalid default unit cost', description: 'Enter a non-negative amount with up to three decimal places.', variant: 'destructive' });
+      return;
+    }
+    const purchasePrice = purchasePriceMills === null ? null : Number(purchasePriceMills) / 1000;
+    const purchasePriceChanged = purchasePrice !== (editingProduct?.purchase_price ?? null);
     const chargeEnabled = formData.bottleChargeEnabled && !isUntrackedPackaging(formData);
     const chargeCents = chargeEnabled ? purchaseDecimal(formData.bottleChargePrice, 2) : 0n;
     if (chargeCents === null || chargeCents > 9999999999n || (chargeEnabled && chargeCents === 0n)) {
@@ -236,6 +245,7 @@ export default function ProductsPage() {
         image_url: imageUrl,
         is_active: formData.is_active,
         price: parseFloat(formData.price),
+        ...(purchasePriceChanged && { purchase_price: purchasePrice }),
         low_stock_alert: lowStockAlert,
         category_id: formData.category_id === 'none' ? null : formData.category_id || null,
         created_by: user?.id,
@@ -250,8 +260,6 @@ export default function ProductsPage() {
           .select('id').single();
 
         if (error) throw error;
-
-        if (supplierChanged) void queryClient.invalidateQueries({ queryKey: ['grn-product-catalog'] });
 
         toast({
           title: 'Success',
@@ -268,6 +276,11 @@ export default function ProductsPage() {
           title: 'Success',
           description: 'Product created successfully',
         });
+      }
+
+      if (!editingProduct || purchasePriceChanged || supplierChanged) {
+        void queryClient.invalidateQueries({ queryKey: ['grn-product-catalog'] });
+        void queryClient.invalidateQueries({ queryKey: ['supplier-invoice-edit-products'] });
       }
 
       setFormData(EMPTY_PRODUCT_FORM);
@@ -303,6 +316,7 @@ export default function ProductsPage() {
       sku: product.sku,
       barcode: product.barcode || '',
       price: product.price.toString(),
+      purchasePrice: product.purchase_price == null ? '' : String(product.purchase_price),
       low_stock_alert: String(product.low_stock_alert ?? 0),
       category_id: product.category_id || 'none',
       image_url: product.image_url || '',
@@ -510,16 +524,21 @@ export default function ProductsPage() {
                   </Select>
                 </div>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="price">Price</Label>
-                <Input
-                  id="price"
-                  type="number"
-                  step="0.01"
-                  value={formData.price}
-                  onChange={(e) => setFormData({ ...formData, price: e.target.value })}
-                  required
-                />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="price">Retail price (Rs)</Label>
+                  <Input id="price" type="number" step="0.01" value={formData.price}
+                    onChange={event => setFormData(data => ({ ...data, price: event.target.value }))} required />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="product-purchase-price">Default unit cost (Rs)</Label>
+                  <Input id="product-purchase-price" type="number" inputMode="decimal" min="0" max="9999999999.999" step="0.001"
+                    value={formData.purchasePrice} aria-describedby="product-purchase-price-help"
+                    onChange={event => setFormData(data => ({ ...data, purchasePrice: event.target.value }))} />
+                </div>
+                <p id="product-purchase-price-help" className="text-xs text-muted-foreground sm:col-span-2">
+                  Optional. Add Purchase uses this as the starting cost per unit.
+                </p>
               </div>
               {!isUntrackedPackaging(formData) && <div className="space-y-2 rounded-md border p-3">
                 <div className="flex items-center justify-between gap-3">

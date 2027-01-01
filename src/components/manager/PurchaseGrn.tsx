@@ -27,7 +27,7 @@ const retail = new Intl.NumberFormat('en-LK', { minimumFractionDigits: 2, maximu
 const lineFields = [
   ['quantity', 'Quantity', '1', '2147483647'],
   ['free', 'Free quantity', '1', '2147483647'],
-  ['unitCost', 'Unit cost', '0.001', '9999999999.999'],
+  ['unitCost', 'Unit price incl. VAT', '0.001', '9999999999.999'],
   ['discount', 'Discount %', '0.01', '100'],
   ['vat', 'VAT', '0.01', '999999999999.99'],
 ] as const;
@@ -72,7 +72,7 @@ export function PurchaseGrn() {
   const results = [...exact, ...matches.filter(product => !exactIds.has(product.id))].slice(0, visibleCount);
   const discount = purchaseDecimal(invoiceDiscount || '0', 2);
   const charges = purchaseDecimal(otherCost || '0', 2);
-  const totals = purchaseInvoiceAmounts(lines, discount ?? 0n, charges ?? 0n);
+  const totals = purchaseInvoiceAmounts(lines, discount ?? 0n, charges ?? 0n, true);
   const today = purchasingToday();
   const hasLines = lines.length > 0;
   const invoiceChecks = [
@@ -139,6 +139,10 @@ export function PurchaseGrn() {
         setError(`Check the quantities, unit cost, discount and VAT for ${line.product.name}.`);
         return;
       }
+      if (totals.rows[index].net < 0n) {
+        setError(`VAT cannot exceed the line total for ${line.product.name}.`);
+        return;
+      }
       items.push({
         product_id: line.product.id, quantity: Number(quantity), free_quantity: Number(free),
         unit_cost: line.unitCost.trim(), discount_percent: line.discount.trim() || '0', vat_amount: purchaseAmount(totals.rows[index].vat),
@@ -149,6 +153,7 @@ export function PurchaseGrn() {
       received_date: clean(data, 'received'), invoice_date: invoiceDate, due_date: clean(data, 'due') || null,
       payment_terms: clean(data, 'terms'), remarks: clean(data, 'remarks'), comments: clean(data, 'comments'),
       invoice_discount: invoiceDiscount.trim() || '0', other_cost: otherCost.trim() || '0',
+      prices_include_vat: true,
     };
     if (!header.invoice_number) {
       setError('Enter the supplier invoice number.');
@@ -327,7 +332,7 @@ export function PurchaseGrn() {
           <TableHeader><TableRow>
             <TableHead className="w-12">Line</TableHead><TableHead className="min-w-48">Product</TableHead>
             <TableHead>Pack</TableHead>
-            {lineFields.map(([key, heading]) => <TableHead key={key} className="whitespace-nowrap text-right">{key === 'vat' ? `VAT (${defaultPurchaseVatRate}% default)` : heading}</TableHead>)}
+            {lineFields.map(([key, heading]) => <TableHead key={key} className="whitespace-nowrap text-right">{key === 'vat' ? `Included VAT (${defaultPurchaseVatRate}%)` : heading}</TableHead>)}
             <TableHead className="text-right">Retail</TableHead><TableHead className="whitespace-nowrap text-right">Net before VAT</TableHead>
             <TableHead><span className="sr-only">Remove</span></TableHead>
           </TableRow></TableHeader>
@@ -341,7 +346,7 @@ export function PurchaseGrn() {
                   className="h-9 min-w-20 text-right tabular-nums" inputMode={step === '1' ? 'numeric' : 'decimal'}
                   aria-label={`${label} for ${line.product.name}`}
                   placeholder={key === 'vat' ? purchaseAmount(totals.rows[i].defaultVat) : undefined}
-                  aria-description={key === 'vat' ? `Automatic VAT ${purchaseMoney(totals.rows[i].defaultVat)}. Enter an amount to override.` : undefined}
+                aria-description={key === 'vat' ? `Included VAT ${purchaseMoney(totals.rows[i].defaultVat)}. Enter an amount to override.` : undefined}
                   onChange={event => {
                     const value = event.target.value;
                     setError('');
@@ -372,8 +377,8 @@ export function PurchaseGrn() {
             </Label>
           </div>
           <dl className="space-y-2 text-sm tabular-nums">
-            {([['Gross line amount', totals.gross], ['Line discounts', totals.discounts],
-              ['Subtotal before VAT', totals.net], ['VAT', totals.vat], ['Invoice total', totals.payable]] as const).map(([label, amount]) => (
+            {([['Gross line amount (incl. VAT)', totals.gross], ['Line discounts', totals.discounts],
+              ['Subtotal before VAT', totals.net], ['Included VAT', totals.vat], ['Invoice total', totals.payable]] as const).map(([label, amount]) => (
               <div key={label} className={`flex justify-between gap-3 ${label === 'Invoice total' ? 'border-t pt-2 text-base font-semibold' : ''}`}>
                 <dt>{label}</dt><dd>{purchaseMoney(amount)}</dd>
               </div>
