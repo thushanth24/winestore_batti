@@ -466,7 +466,7 @@ export default function PriceImportPage() {
           ) : (
             <div className="flex justify-end">
               <Button
-                onClick={handleApply}
+                data-confirm-action="Apply price import" data-confirm-description="The selected product additions and price changes will be applied to the catalog." onClick={handleApply}
                 disabled={applying || toApplyCount === 0}
                 className="bg-emerald-600 hover:bg-emerald-700"
               >

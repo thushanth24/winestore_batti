@@ -441,7 +441,7 @@ export default function ProductsPage() {
                 {editingProduct ? 'Edit Product' : 'Add New Product'}
               </DialogTitle>
             </DialogHeader>
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form data-confirm-action={editingProduct ? 'Update product' : 'Create product'} onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="name">Product Name</Label>
                 <Input

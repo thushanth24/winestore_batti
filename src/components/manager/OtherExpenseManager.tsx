@@ -342,6 +342,7 @@ export function OtherExpenseManager({
         initialValue=""
         title={`${selectedExpense || 'Other'} expense`}
         confirmLabel={saving ? 'Saving...' : 'Submit Expense'}
+        confirmAction="Record expense"
         onConfirm={() => undefined}
         onSubmit={(value) => void submitExpense(value)}
         formatMoney={formatMoney}
@@ -355,6 +356,7 @@ export function OtherExpenseManager({
         initialValue=""
         title={`Record income for ${expenseDate}`}
         confirmLabel={savingIncome ? 'Saving...' : 'Record Income'}
+        confirmAction="Record income"
         onConfirm={() => undefined}
         onSubmit={(value) => void submitOtherIncome(value)}
         formatMoney={formatMoney}

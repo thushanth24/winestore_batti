@@ -635,7 +635,7 @@ export default function DamageReportsPage() {
               Cancel
             </Button>
             <Button 
-              onClick={handleUpdateDamage}
+              data-confirm-action="Update damage report" onClick={handleUpdateDamage}
               disabled={isSubmitting || !formData.quantity || !formData.reason || !formData.damage_date}
             >
               {isSubmitting ? 'Saving...' : 'Save Changes'}

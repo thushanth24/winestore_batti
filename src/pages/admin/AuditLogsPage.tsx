@@ -57,6 +57,8 @@ export default function AuditLogsPage() {
   const [accountNames, setAccountNames] = useState<Record<string, string>>({});
   const [operationalLogs,setOperationalLogs]=useState<OperationalAudit[]>([]);
   const [retention,setRetention]=useState('permanent');
+  const [retentionDraft, setRetentionDraft] = useState<string | null>(null);
+  const [savingRetention, setSavingRetention] = useState(false);
   const [loading, setLoading] = useState(true);
   const [dateRange, setDateRange] = useState({
     from: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
@@ -179,7 +181,21 @@ export default function AuditLogsPage() {
     return role.replace('_', ' ').toUpperCase();
   };
 
-  const saveRetention=async(value:string)=>{const {error}=await supabase.rpc('configure_audit_retention',{p_retention:value});if(error){toast({title:'Could not update retention',description:error.message,variant:'destructive'});return;}setRetention(value);toast({title:'Audit retention updated'});};
+  const saveRetention = async () => {
+    if (!retentionDraft || retentionDraft === retention || savingRetention) return;
+    setSavingRetention(true);
+    try {
+      const { error } = await supabase.rpc('configure_audit_retention', { p_retention: retentionDraft });
+      if (error) throw error;
+      setRetention(retentionDraft);
+      setRetentionDraft(null);
+      toast({ title: 'Audit retention updated' });
+    } catch (error) {
+      toast({ title: 'Could not update retention', description: (error as { message?: string }).message, variant: 'destructive' });
+    } finally {
+      setSavingRetention(false);
+    }
+  };
 
   const { pageSize } = useDashboardPageSize(12, 300, 85);
   const operationalLogsPage = usePagination({ data: operationalLogs, itemsPerPage: pageSize });
@@ -235,7 +251,27 @@ export default function AuditLogsPage() {
 
       </TabsContent>
       <TabsContent value="retention">
-      {profile?.role==='super_admin'&&<Card><CardHeader><CardTitle>Audit retention</CardTitle></CardHeader><CardContent><Select value={retention} onValueChange={value=>void saveRetention(value)}><SelectTrigger className="max-w-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="1_year">1 year</SelectItem><SelectItem value="3_years">3 years</SelectItem><SelectItem value="5_years">5 years</SelectItem><SelectItem value="permanent">Permanent</SelectItem></SelectContent></Select></CardContent></Card>}
+        {profile?.role === 'super_admin' && (
+          <Card>
+            <CardHeader><CardTitle>Audit retention</CardTitle></CardHeader>
+            <CardContent>
+              <form className="flex flex-wrap items-center gap-3" data-confirm-action="Save audit retention"
+                data-confirm-description="Audit records older than the selected retention period are eligible for removal."
+                onSubmit={event => { event.preventDefault(); void saveRetention(); }}>
+                <Select value={retentionDraft ?? retention} onValueChange={setRetentionDraft} disabled={savingRetention}>
+                  <SelectTrigger aria-label="Audit retention period" className="max-w-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1_year">1 year</SelectItem><SelectItem value="3_years">3 years</SelectItem>
+                    <SelectItem value="5_years">5 years</SelectItem><SelectItem value="permanent">Permanent</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button type="submit" disabled={savingRetention || !retentionDraft || retentionDraft === retention}>
+                  {savingRetention ? 'Saving…' : 'Save retention'}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+        )}
 
       </TabsContent>
       <TabsContent value="filters">

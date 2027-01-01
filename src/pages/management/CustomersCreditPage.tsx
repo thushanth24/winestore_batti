@@ -242,7 +242,7 @@ export default function CustomersCreditPage({ readOnly = false }: { readOnly?: b
             <DialogTitle>Add Customer</DialogTitle>
             <DialogDescription>Enter contact details and an optional credit limit.</DialogDescription>
           </DialogHeader>
-          <form className="grid gap-3" onSubmit={createCustomer}>
+          <form className="grid gap-3" data-confirm-action="Add credit customer" onSubmit={createCustomer}>
             <Label className="grid gap-1">Name<Input name="name" required /></Label>
             <Label className="grid gap-1">Phone<Input name="phone" type="tel" /></Label>
             <Label className="grid gap-1">Credit limit<Input name="limit" type="number" min="0" max="9999999999.99" step="0.01" placeholder="Unlimited" /></Label>
@@ -262,7 +262,7 @@ export default function CustomersCreditPage({ readOnly = false }: { readOnly?: b
             <DialogTitle>Record Repayment</DialogTitle>
             <DialogDescription>{paymentCustomer.name} · {money(Number(paymentCustomer.outstanding_balance))} outstanding</DialogDescription>
           </DialogHeader>
-          <form className="grid gap-3" onSubmit={recordRepayment}>
+          <form className="grid gap-3" data-confirm-action="Record credit repayment" data-confirm-description="This payment will reduce the outstanding customer balance." onSubmit={recordRepayment}>
             <Label className="grid gap-1">Method
               <select className={selectClass} value={method} onChange={(event) => setMethod(event.target.value as typeof method)}>
                 {Object.entries(paymentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}

@@ -130,7 +130,7 @@ export function SupplierInvoiceItemsEditor({ supplierId, orderId, savedLines, sa
     });
   }
 
-  return <form onSubmit={save}>
+  return <form data-confirm-action="Save invoice items" data-confirm-description="The invoice total and any affected stock quantities will be updated." onSubmit={save}>
     <fieldset disabled={busy} className="min-w-0 space-y-4 rounded-xl border bg-card p-4">
       {!savedPricesIncludeVat && (
         <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">

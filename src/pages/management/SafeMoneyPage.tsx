@@ -164,7 +164,7 @@ function SafeMovements({ direction, active, readOnly }: { direction: Direction; 
     {canEdit && <Card>
       <CardHeader><CardTitle className="text-lg">{deposit ? 'Record deposits' : 'Record withdrawals'}</CardTitle></CardHeader>
       <CardContent>
-        <form onSubmit={save}>
+        <form data-confirm-action="Record safe entry" onSubmit={save}>
           <fieldset disabled={busy} className="min-w-0 space-y-4">
             <Label className="grid max-w-48 gap-1.5">Date
               <Input type="date" value={date} onChange={event => setDate(event.target.value)} required />
@@ -232,7 +232,7 @@ function SafeMovements({ direction, active, readOnly }: { direction: Direction; 
           <DialogTitle>{deposit ? 'Edit safe deposit' : 'Edit safe withdrawal'}</DialogTitle>
           <DialogDescription>Update the date, description, or amount.</DialogDescription>
         </DialogHeader>
-        <form onSubmit={saveEdit}>
+        <form data-confirm-action="Update safe entry" onSubmit={saveEdit}>
           <fieldset disabled={busy} className="space-y-4">
             <Label className="grid gap-1.5">Date<Input name="date" type="date" defaultValue={editing.entry_date} required /></Label>
             <Label className="grid gap-1.5">Description<Input name="description" defaultValue={editing.description} maxLength={500} required /></Label>
@@ -257,7 +257,6 @@ function SafeDayClosing({ active, readOnly }: { active: boolean; readOnly: boole
   const { toast } = useToast();
   const [date, setDate] = useState(today);
   const [countedCash, setCountedCash] = useState('');
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const canRead = profile?.is_active && (profile.role === 'manager' || profile.role === 'admin');
@@ -287,14 +286,12 @@ function SafeDayClosing({ active, readOnly }: { active: boolean; readOnly: boole
       });
       if (failure) throw failure;
       queryClient.setQueryData(queryKey, data as SafeDay);
-      setConfirmOpen(false);
       setCountedCash('');
       toast({ title: 'Safe day closed' });
     } catch (failure) {
       const message = (failure as { message?: string })?.message ?? 'Could not close the safe day.';
       setError(message);
       if (message.startsWith('Safe cash has changed.')) {
-        setConfirmOpen(false);
         void day.refetch();
       }
     } finally {
@@ -332,12 +329,12 @@ function SafeDayClosing({ active, readOnly }: { active: boolean; readOnly: boole
           </dl>
           {closed && <p className="text-sm font-medium text-emerald-800" role="status">Safe day closed</p>}
           {summary.close_blocker && <p className="text-sm text-muted-foreground">{summary.close_blocker}</p>}
-          {canClose && !closed && !summary.close_blocker && <form className="space-y-3" onSubmit={event => {
-            event.preventDefault();
-            if (!validSafeCount(countedCash)) return;
-            setError('');
-            setConfirmOpen(true);
-          }}>
+          {canClose && !closed && !summary.close_blocker && <form className="space-y-3" data-confirm-action="Close safe day"
+            data-confirm-description={`Finalize the safe count of ${currency.format(Number(countedCash))} for ${date}. This locks deposits and withdrawals for that date.`}
+            onSubmit={event => {
+              event.preventDefault();
+              void closeSafeDay();
+            }}>
             <Label className="grid max-w-xs gap-1.5">Counted safe cash (Rs)
               <Input type="number" inputMode="decimal" min="0" max={maxAmount} step="0.01" value={countedCash} required
                 disabled={busy} onChange={event => setCountedCash(event.target.value)} />
@@ -347,20 +344,8 @@ function SafeDayClosing({ active, readOnly }: { active: boolean; readOnly: boole
             <Button type="submit" disabled={busy || day.isFetching || !validSafeCount(countedCash)}>Close safe day</Button>
           </form>}
         </>}
-      {error && !confirmOpen && <p className="text-sm text-destructive" role="alert">{error}</p>}
+      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
     </CardContent>
-    <Dialog open={confirmOpen} onOpenChange={open => { if (!busy) setConfirmOpen(open); }}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Close safe cash for {date}?</DialogTitle>
-          <DialogDescription>Finalize the safe count of {currency.format(Number(countedCash))}. Further deposits or withdrawals cannot be posted to this safe date.</DialogDescription>
-        </DialogHeader>
-        {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmOpen(false)}>Cancel</Button>
-          <Button type="button" disabled={busy} onClick={() => void closeSafeDay()}>{busy ? 'Closing…' : 'Confirm safe close'}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   </Card>;
 }
 

@@ -297,7 +297,7 @@ export function ProductManager() {
           <DialogHeader>
             <DialogTitle className="text-xl">Edit Product</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form data-confirm-action="Update product" onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="pm-name">Product Name</Label>
               <Input

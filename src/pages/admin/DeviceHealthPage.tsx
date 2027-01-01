@@ -11,7 +11,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
@@ -128,7 +127,6 @@ export default function DeviceHealthPage() {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<ClientErrorRow | null>(null);
   const [selectedHeld, setSelectedHeld] = useState<HeldOperationRow | null>(null);
-  const [cancelHeldOpen, setCancelHeldOpen] = useState(false);
   const [managingHeld, setManagingHeld] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [clock, setClock] = useState(Date.now());
@@ -226,7 +224,6 @@ export default function DeviceHealthPage() {
         p_action: action,
       });
       if (error) throw error;
-      setCancelHeldOpen(false);
       setSelectedHeld(null);
       await loadMonitoring(true);
       toast({
@@ -413,7 +410,7 @@ export default function DeviceHealthPage() {
             <div><h3 className="mb-2 font-semibold text-slate-900">Recent safe actions</h3><div className="max-h-52 divide-y overflow-y-auto rounded-lg border">{(selected.breadcrumbs || []).map((item, index) => <div key={`${item.at}-${index}`} className="flex gap-3 px-3 py-2"><span className="w-36 shrink-0 text-xs text-slate-500">{formatTime(item.at)}</span><span><span className="font-medium capitalize">{item.category}:</span> {item.action}</span></div>)}{!selected.breadcrumbs?.length && <p className="p-3 text-slate-500">No recent actions were available.</p>}</div></div>
             {selected.stack && <details><summary className="cursor-pointer font-semibold text-slate-700">Technical stack</summary><pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded bg-slate-950 p-3 text-xs text-slate-200">{selected.stack}</pre></details>}
           </div>}
-          <DialogFooter>{selected && !selected.resolved_at && <Button onClick={() => void resolveSelected()} disabled={resolving}>{resolving ? 'Saving…' : 'Mark resolved'}</Button>}</DialogFooter>
+          <DialogFooter>{selected && !selected.resolved_at && <Button data-confirm-action="Mark error resolved" onClick={() => void resolveSelected()} disabled={resolving}>{resolving ? 'Saving…' : 'Mark resolved'}</Button>}</DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -422,7 +419,7 @@ export default function DeviceHealthPage() {
           <DialogHeader><DialogTitle>{registrationTarget?.current_official_device_id ? 'Replace official terminal' : 'Register official terminal'}</DialogTitle><DialogDescription>{displayName(registrationTarget?.account_name, 'Unknown user')} · {browserNames.get(registrationTarget?.device_id ?? '') ?? 'Unidentified browser'}. Only this browser will contribute health, errors, and held bills for the account.</DialogDescription></DialogHeader>
           <div className="space-y-2"><Label htmlFor="terminal-label">Terminal name</Label><Input id="terminal-label" value={terminalLabel} onChange={(event) => setTerminalLabel(event.target.value.slice(0, 80))} placeholder="Staff POS 1" /></div>
           {registrationTarget?.current_official_device_id && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This account already has an official browser. Confirming will replace it; the previous browser becomes a temporary session.</div>}
-          <DialogFooter><Button variant="outline" onClick={() => setRegistrationTarget(null)} disabled={registering}>Cancel</Button><Button onClick={() => void registerOfficialDevice()} disabled={registering || !terminalLabel.trim()}>{registering ? 'Registering…' : 'Confirm registration'}</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" onClick={() => setRegistrationTarget(null)} disabled={registering}>Cancel</Button><Button data-confirm-action="Register official device" data-confirm-description="This device will become the official POS device for the selected account." onClick={() => void registerOfficialDevice()} disabled={registering || !terminalLabel.trim()}>{registering ? 'Registering…' : 'Confirm registration'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -436,18 +433,14 @@ export default function DeviceHealthPage() {
             {Boolean(selectedHeld.payload.bottles?.length) && <div><h3 className="mb-2 font-semibold">Empty bottles</h3><div className="divide-y rounded-lg border">{selectedHeld.payload.bottles!.map((bottle, index) => <div key={`${bottle.type}-${bottle.unit}-${index}`} className="flex justify-between p-3"><span>{bottle.type} · {bottle.unit}</span><span>{bottle.quantity} × Rs{Number(bottle.unit_price).toFixed(2)}</span></div>)}</div></div>}
           </div>}
           <DialogFooter className="gap-2 sm:justify-between">
-            <Button variant="destructive" onClick={() => setCancelHeldOpen(true)} disabled={managingHeld || selectedHeld?.status === 'cancel_requested'}>Cancel transaction</Button>
-            <Button onClick={() => void manageHeld('retry')} disabled={managingHeld || selectedHeld?.status === 'retry_requested'}>{managingHeld ? 'Saving…' : 'Retry transaction'}</Button>
+            <Button variant="destructive" data-confirm-action="Cancel held transaction" data-confirm-variant="destructive"
+              data-confirm-description="This permanently removes the bill from the terminal queue and releases its local stock reservation."
+              onClick={() => void manageHeld('cancel')} disabled={managingHeld || selectedHeld?.status === 'cancel_requested'}>Cancel transaction</Button>
+            <Button data-confirm-action="Retry transaction" data-confirm-description="The terminal will be asked to retry this held transaction." onClick={() => void manageHeld('retry')} disabled={managingHeld || selectedHeld?.status === 'retry_requested'}>{managingHeld ? 'Saving…' : 'Retry transaction'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={cancelHeldOpen} onOpenChange={setCancelHeldOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader><AlertDialogTitle>Cancel this held transaction?</AlertDialogTitle><AlertDialogDescription>This permanently removes the bill from the terminal queue. Its local stock reservation will also be released. Use this only after confirming the bill should not be recorded.</AlertDialogDescription></AlertDialogHeader>
-          <AlertDialogFooter><AlertDialogCancel disabled={managingHeld}>Keep transaction</AlertDialogCancel><AlertDialogAction className="bg-red-600 hover:bg-red-700" onClick={(event) => { event.preventDefault(); void manageHeld('cancel'); }} disabled={managingHeld}>{managingHeld ? 'Cancelling…' : 'Cancel permanently'}</AlertDialogAction></AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </Tabs>
   );
 }

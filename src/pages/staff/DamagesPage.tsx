@@ -506,7 +506,9 @@ export default function DamagesPage() {
                     {damageEntries.length} {damageEntries.length === 1 ? 'product' : 'products'} in this report
                   </p>
                   <Button 
-                    onClick={handleSubmit} 
+                    data-confirm-action="Record damage"
+                    data-confirm-description="This will save the damage entries and adjust stock."
+                    onClick={handleSubmit}
                     disabled={submitting}
                     className="h-9 gap-2 bg-red-600 hover:bg-red-700"
                   >

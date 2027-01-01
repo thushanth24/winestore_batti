@@ -275,7 +275,7 @@ export default function UserManagementPage() {
                 {editingUser ? 'Edit User' : 'Create New User'}
               </DialogTitle>
             </DialogHeader>
-            <form onSubmit={editingUser ? handleUpdateUser : handleCreateUser} className="space-y-4">
+            <form data-confirm-action={editingUser ? 'Update user account' : 'Create user account'} onSubmit={editingUser ? handleUpdateUser : handleCreateUser} className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="email">Email</Label>
                 <Input
@@ -343,7 +343,7 @@ export default function UserManagementPage() {
                 {pinTargetUser?.pin_enabled ? 'Update' : 'Set'} PIN for {pinTargetUser?.full_name}
               </DialogTitle>
             </DialogHeader>
-            <form onSubmit={handleSetPin} className="space-y-4">
+            <form data-confirm-action="Save cashier PIN" onSubmit={handleSetPin} className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="pin">Sign-in PIN ({PIN_LENGTH} digits)</Label>
                 <Input
@@ -368,7 +368,7 @@ export default function UserManagementPage() {
                     type="button"
                     variant="outline"
                     className="flex-1"
-                    onClick={handleClearPin}
+                    data-confirm-action="Clear cashier PIN" data-confirm-variant="destructive" data-confirm-description="This user will need a new PIN before they can sign in to POS with a PIN." onClick={handleClearPin}
                     disabled={pinSubmitting}
                   >
                     Disable PIN
@@ -416,6 +416,7 @@ export default function UserManagementPage() {
                     <div className="flex items-center space-x-2">
                       <Switch
                         checked={user.is_active}
+                        data-confirm-action={user.is_active ? 'Deactivate account' : 'Activate account'} data-confirm-variant={user.is_active ? 'destructive' : undefined} data-confirm-description={user.is_active ? 'This user will lose access to WineStore.' : 'This user will regain access according to their role.'}
                         onCheckedChange={() => toggleUserStatus(user.id, user.is_active)}
                         disabled={!canManage(user) || user.id === profile?.id}
                       />

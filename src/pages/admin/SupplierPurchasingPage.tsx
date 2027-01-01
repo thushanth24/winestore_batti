@@ -331,7 +331,7 @@ export default function SupplierPurchasingPage() {
 
       <TabsContent value="supplier" className="space-y-4">
         <Card><CardHeader><CardTitle>Add Supplier</CardTitle></CardHeader><CardContent>
-          <form className="grid items-end gap-3 lg:grid-cols-4" onSubmit={event => saveSupplier(event)}>
+          <form className="grid items-end gap-3 lg:grid-cols-4" data-confirm-action="Add supplier" onSubmit={event => saveSupplier(event)}>
             <SupplierFields />
             <Button disabled={busy} type="submit">Add Supplier</Button>
           </form>
@@ -367,7 +367,7 @@ export default function SupplierPurchasingPage() {
                               <DialogTitle>Edit supplier</DialogTitle>
                               <DialogDescription>{supplier.name}</DialogDescription>
                             </DialogHeader>
-                            <form onSubmit={event => saveSupplier(event, supplier)}>
+                            <form data-confirm-action="Update supplier" onSubmit={event => saveSupplier(event, supplier)}>
                               <fieldset disabled={busy} className="min-w-0 space-y-3">
                                 <SupplierFields supplier={supplier} />
                                 <div className="flex justify-end gap-2">
@@ -462,7 +462,7 @@ export default function SupplierPurchasingPage() {
                       {canRecordPayment && balance > 0 && (
                         <section className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 sm:p-4" aria-label="Record payment">
                           <h3 className="mb-3 font-semibold text-emerald-950">Record payment</h3>
-                          <form onSubmit={(event) => recordPayment(event, invoice)} className="grid grid-cols-2 items-end gap-3">
+                          <form data-confirm-action="Record supplier payment" data-confirm-description="This payment will reduce the outstanding invoice balance." onSubmit={(event) => recordPayment(event, invoice)} className="grid grid-cols-2 items-end gap-3">
                             <Label className="min-w-0 space-y-1">
                               <span>Amount</span>
                               <Input name="amount" className="bg-white" type="number" inputMode="decimal" step="0.01" min="0.01" max={balance} required />
@@ -509,7 +509,7 @@ export default function SupplierPurchasingPage() {
                           ))}
                         </dl>
                         {isEditing && (
-                          <form onSubmit={event => saveInvoiceDetails(event, invoice)}>
+                          <form data-confirm-action="Update invoice details" onSubmit={event => saveInvoiceDetails(event, invoice)}>
                             <fieldset disabled={busy} className="grid min-w-0 gap-x-4 gap-y-3.5 rounded-xl border bg-card p-4 sm:grid-cols-2">
                               <Label className={invoiceFieldClass}>Supplier invoice number<Input name="invoice_number" defaultValue={invoice.invoice_number} maxLength={80} required /></Label>
                               <Label className={invoiceFieldClass}>Invoice date<Input name="invoice_date" type="date" defaultValue={invoice.invoice_date} max={colomboToday()} required /></Label>

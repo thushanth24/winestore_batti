@@ -64,7 +64,7 @@ export function StaffPOSGridSettings() {
         <CardDescription>Set the number of products across each row and the number of rows per page in the Bottle Gallery and Full Catalog.</CardDescription>
       </CardHeader>
       <CardContent>
-        <form className="space-y-4" onSubmit={(event) => {
+        <form className="space-y-4" data-confirm-action="Save POS grid settings" onSubmit={(event) => {
           event.preventDefault();
           void save({ columns: Number(columns), rows: Number(rows) });
         }}>
@@ -83,7 +83,7 @@ export function StaffPOSGridSettings() {
           {!disabled && !configured && <p className="text-sm text-muted-foreground">Staff POS currently uses the automatic layout.</p>}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" disabled={disabled}>{saving ? 'Saving…' : 'Save layout'}</Button>
-            {configured && <Button type="button" variant="outline" disabled={disabled} onClick={() => void save(null)}>Restore automatic layout</Button>}
+            {configured && <Button type="button" variant="outline" disabled={disabled} data-confirm-action="Restore automatic layout" onClick={() => void save(null)}>Restore automatic layout</Button>}
           </div>
         </form>
       </CardContent>

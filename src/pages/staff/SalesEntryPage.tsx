@@ -578,7 +578,9 @@ export default function SalesEntryPage() {
                     
                     <div className="w-full sm:w-auto flex flex-col space-y-3 sm:space-y-0 sm:flex-row sm:items-center sm:space-x-3">
                       <Button 
-                        onClick={handleSubmit} 
+                        data-confirm-action="Save manual sales"
+                        data-confirm-description="This will record the entered sales for the selected date."
+                        onClick={handleSubmit}
                         disabled={submitting || !selectedDate || saleEntries.length === 0}
                         className={`w-full sm:w-auto bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white font-semibold shadow-md transition-all hover:scale-105 ${
                           submitting ? 'opacity-70 cursor-not-allowed' : ''

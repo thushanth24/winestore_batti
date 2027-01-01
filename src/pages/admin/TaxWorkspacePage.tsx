@@ -204,7 +204,7 @@ function TaxSettings() {
     <Card>
       <CardHeader><CardTitle>Effective tax rules</CardTitle></CardHeader>
       <CardContent className="space-y-4">
-        <form onSubmit={event => void save(event, 'rule')}>
+        <form data-confirm-action="Save tax rule" onSubmit={event => void save(event, 'rule')}>
           <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-3">
             <Label className="grid gap-1.5">Effective date<Input type="date" name="date" defaultValue={today()} required /></Label>
             <Label className="grid gap-1.5">VAT rate (%)<Input name="vat" {...percentageInput} /></Label>
@@ -231,7 +231,7 @@ function TaxSettings() {
     <Card>
       <CardHeader><CardTitle>Product classification</CardTitle></CardHeader>
       <CardContent className="space-y-4">
-        <form onSubmit={event => void save(event, 'product')}>
+        <form data-confirm-action="Save product tax classification" onSubmit={event => void save(event, 'product')}>
           <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-3">
             <Label className="grid gap-1.5">Find product
               <Input value={query} onChange={event => { setQuery(event.target.value); setProduct(''); }} />
@@ -292,7 +292,6 @@ export default function TaxWorkspacePage() {
   const [detail, setDetail] = useState<Document | null>(null);
   const [posAdjustment, setPosAdjustment] = useState<Source | null>(null);
   const [noteKind, setNoteKind] = useState<'return' | 'credit_note' | 'debit_note'>('credit_note');
-  const [finalize, setFinalize] = useState(false);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
 
@@ -438,7 +437,6 @@ export default function TaxWorkspacePage() {
       });
       if (failure) throw failure;
       setSummary(data as Summary);
-      setFinalize(false);
       setNotice('Tax month finalized.');
     });
   }
@@ -480,7 +478,7 @@ export default function TaxWorkspacePage() {
         </Label>
       </header>
       {notice && <p className="text-sm" role="status">{notice}</p>}
-      {error && !editor && !finalize && <div className="flex items-center gap-3">
+      {error && !editor && <div className="flex items-center gap-3">
         <p className="text-sm text-destructive" role="alert">{error}</p>
       </div>}
       {loadError && (tab === 'summary' || tab === 'register') && <div className="flex items-center gap-3">
@@ -506,10 +504,9 @@ export default function TaxWorkspacePage() {
                   ['Month', 'Status', 'Measure', 'Amount (LKR)'],
                   ...summaryRows.map(([label, value]) => [month, summary.filed_at ? 'Finalized' : 'Draft', label, value.toFixed(2)]),
                 ])}>Export filing CSV</Button>
-                {!summary.filed_at && <Button disabled={busy || nextMonth(month) > today()} onClick={() => {
-                  setError('');
-                  setFinalize(true);
-                }}>Finalize month</Button>}
+                {!summary.filed_at && <Button disabled={busy || nextMonth(month) > today()} data-confirm-action="Finalize tax month"
+                  data-confirm-description={`${summary.has_unposted_sources ? 'Some source records are still unposted. ' : ''}Finalizing ${month} locks the month and carries its remaining VAT credit forward.`}
+                  onClick={finalizeMonth}>Finalize month</Button>}
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -588,7 +585,7 @@ export default function TaxWorkspacePage() {
                   }}>{Object.entries(sourceLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
                 </Label>
               </div>
-              {sourceKind === 'sale' && <Button variant="outline" onClick={postBatch}
+              {sourceKind === 'sale' && <Button variant="outline" data-confirm-action="Post sales to tax register" data-confirm-description="The selected sales will be posted to the tax register." onClick={postBatch}
                 disabled={busy || sourceLoading || !!sourceError || !!summary?.filed_at || !sources.length}>
                 Post listed sales
               </Button>}
@@ -668,7 +665,7 @@ export default function TaxWorkspacePage() {
             <DialogTitle>{editor.type === 'adjustment' ? 'Record tax adjustment' : editor.type === 'sale' ? 'Post POS sale' : 'Post supplier invoice'}</DialogTitle>
             <DialogDescription>{'source' in editor ? editor.source.reference : 'Original · ' + editor.original.reference}</DialogDescription>
           </DialogHeader>
-          <form onSubmit={record} className="space-y-3">
+          <form data-confirm-action="Post tax document" data-confirm-description="The document will be added to the tax register." onSubmit={record} className="space-y-3">
             <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
               <Label className="grid gap-1.5">Tax date
                 <Input type="date" name="date" required max={today()}
@@ -718,19 +715,6 @@ export default function TaxWorkspacePage() {
         </DialogContent>}
       </Dialog>
 
-      <Dialog open={finalize} onOpenChange={open => { if (!open && !saving.current) { setFinalize(false); setError(''); } }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Finalize {month}?</DialogTitle>
-            <DialogDescription>
-              {summary?.has_unposted_sources && 'Some source records are still unposted. '}
-              Finalizing locks this month and carries its remaining VAT credit to the next one.
-            </DialogDescription>
-          </DialogHeader>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <Button onClick={finalizeMonth} disabled={busy}>Confirm finalization</Button>
-        </DialogContent>
-      </Dialog>
     </section>
   );
 }

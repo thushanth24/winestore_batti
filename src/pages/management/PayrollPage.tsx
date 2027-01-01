@@ -437,7 +437,7 @@ export default function PayrollPage({ readOnly = false }: { readOnly?: boolean }
                 <Button onClick={postPayroll} disabled={busy || monthEnd > today()}>Confirm payroll</Button>
               </div>
             </div>
-          ) : <form onSubmit={submit} className="space-y-4">
+          ) : <form data-confirm-action={editor.type === 'rate' ? 'Save monthly salary' : editor.type === 'entry' ? 'Save payroll entry' : undefined} onSubmit={submit} className="space-y-4">
             <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
               {editor.type === 'entry' && <>
                 <Label className="grid gap-1.5 sm:col-span-2">Entry type

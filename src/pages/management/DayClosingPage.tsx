@@ -365,7 +365,6 @@ export default function DayClosingPage({ cashierSessionsHref = '/dashboard/cashi
   const [drawer, setDrawer] = useState<Drawer | null>(null);
   const [expandedDrawer, setExpandedDrawer] = useState<string | null>(null);
   const [counts, setCounts] = useState<Record<string, string>>({});
-  const [confirmClose, setConfirmClose] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -413,7 +412,6 @@ export default function DayClosingPage({ cashierSessionsHref = '/dashboard/cashi
       const { data, error: failure } = await supabase.rpc('close_day_and_get_report', { p_date: date });
       if (failure) throw failure;
       setReport(withDisplayNames(data as Report));
-      setConfirmClose(false);
     });
   }
 
@@ -542,10 +540,10 @@ export default function DayClosingPage({ cashierSessionsHref = '/dashboard/cashi
           </Label>
           <Button variant="outline" onClick={() => visible && downloadCashExcel(visible)} disabled={!visible || busy || closingActivity.isPending}>Download cash Excel</Button>
           <Button variant="outline" onClick={downloadReport} disabled={!visible || busy || closingActivity.isPending}>Download PDF</Button>
-          {!readOnly && visible && !visible.closed_at && <Button disabled={busy || Boolean(closeBlocker)} aria-describedby={closeBlocker ? 'day-close-blocker' : undefined} onClick={() => {
-            setActionError('');
-            setConfirmClose(true);
-          }}>Close day</Button>}
+          {!readOnly && visible && !visible.closed_at && <Button disabled={busy || Boolean(closeBlocker)}
+            aria-describedby={closeBlocker ? 'day-close-blocker' : undefined} data-confirm-action="Close day"
+            data-confirm-description={`Save the final report for ${date} and move pending sales to the next open business day.`}
+            onClick={() => void closeDay()}>Close day</Button>}
         </div>
       </header>
       {closeBlocker && <p id="day-close-blocker" className="text-sm text-muted-foreground">
@@ -557,7 +555,7 @@ export default function DayClosingPage({ cashierSessionsHref = '/dashboard/cashi
       {loading && <p role="status">Loading day closing…</p>}
       {error && <div role="alert" className="flex items-center gap-3"><p className="text-destructive">{error}</p>
         <Button variant="outline" onClick={() => setReload(value => value + 1)}>Retry</Button></div>}
-      {actionError && !drawer && !confirmClose && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
+      {actionError && !drawer && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
       {visible && (
         <>
           <DailyTotals report={visible} bottleCharges={closingActivity.data?.bottleCharges} />
@@ -670,7 +668,7 @@ export default function DayClosingPage({ cashierSessionsHref = '/dashboard/cashi
         {drawer && <DialogContent className="max-h-[90dvh] overflow-auto">
           <DialogHeader><DialogTitle>Review cash · {drawer.cashier}</DialogTitle>
             <DialogDescription>Check the notes and coins for {drawer.counter}. Update any counts that differ before confirming.</DialogDescription></DialogHeader>
-          <form onSubmit={confirmDrawer} className="space-y-4">
+          <form data-confirm-action="Confirm drawer count" data-confirm-description="Save the denomination totals as the manager count for this drawer." onSubmit={confirmDrawer} className="space-y-4">
             <CashDenominationFields counts={counts} cashierCounts={drawer.cashier_counts} disabled={busy}
               onChange={(value, count) => setCounts(previous => ({ ...previous, [value]: count }))} />
             <dl className="grid grid-cols-3 gap-2 text-sm">
@@ -682,16 +680,6 @@ export default function DayClosingPage({ cashierSessionsHref = '/dashboard/cashi
             <Button type="submit" disabled={busy || !reviewCount}>Confirm drawer</Button>
           </form>
         </DialogContent>}
-      </Dialog>}
-      {!readOnly && <Dialog open={confirmClose} onOpenChange={open => { if (!open && !busy) { setConfirmClose(false); setActionError(''); } }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Close {date}?</DialogTitle>
-            <DialogDescription>
-              Closing saves the final report and moves pending sales to the next open business day. Check the deposit and next-day opening amounts before closing.
-            </DialogDescription></DialogHeader>
-          {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
-          <Button onClick={() => void closeDay()} disabled={busy || Boolean(closeBlocker)}>Confirm close</Button>
-        </DialogContent>
       </Dialog>}
     </section>
   );

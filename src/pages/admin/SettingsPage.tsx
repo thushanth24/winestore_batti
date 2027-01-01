@@ -105,7 +105,7 @@ export default function SettingsPage() {
               : "No PIN set yet. The tabs are currently open until you set one."}
           </div>
 
-          <form className="space-y-4" onSubmit={handleSave}>
+          <form className="space-y-4" data-confirm-action="Save manager PIN" onSubmit={handleSave}>
             <div className="space-y-2">
               <Label htmlFor="pin">{pinIsSet ? "New PIN" : "PIN"} (4–8 digits)</Label>
               <Input

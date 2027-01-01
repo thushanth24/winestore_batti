@@ -191,7 +191,7 @@ export default function CategoriesPage() {
             <DialogTitle>{editingId ? 'Edit ' : 'Add '}{label.toLowerCase()}</DialogTitle>
             {level === 'sub' && <DialogDescription>Choose the main category this subcategory belongs to.</DialogDescription>}
           </DialogHeader>
-          <form onSubmit={save} className="space-y-4">
+          <form data-confirm-action={editingId ? 'Update category' : 'Add category'} onSubmit={save} className="space-y-4">
             {level === 'sub' && (
               <div className="space-y-1">
                 <Label htmlFor="category-main">Main category</Label>

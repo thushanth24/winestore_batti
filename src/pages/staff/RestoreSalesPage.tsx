@@ -114,7 +114,7 @@ export default function RestoreSalesPage() {
       <Card>
         <CardHeader><CardTitle>Manual sales</CardTitle></CardHeader>
         <CardContent>
-          <form className="space-y-4" onSubmit={restore}>
+          <form className="space-y-4" data-confirm-action="Restore sales" data-confirm-description="The selected sales will be restored to their business date." onSubmit={restore}>
             <div className="flex flex-wrap items-end gap-3">
               <Label className="grid gap-1.5">Sales Date
                 <Input type="date" required value={date} disabled={busy}

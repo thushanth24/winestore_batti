@@ -25,6 +25,8 @@ interface NumberPadDialogProps {
   onSubmit?: (value: string) => void;
   /** Label for the confirm button (defaults to "Enter"). */
   confirmLabel?: string;
+  /** Dashboard actions may show a confirmation before submitting the amount. */
+  confirmAction?: string;
   title?: string;
   /** Optional order total — when provided, a live change / balance preview is shown. */
   total?: number;
@@ -58,6 +60,7 @@ export function NumberPadDialog({
   onConfirm,
   onSubmit,
   confirmLabel = 'Enter',
+  confirmAction,
   title = 'Cash Received',
   total,
   quickAmounts = [],
@@ -276,6 +279,8 @@ export function NumberPadDialog({
           </Button>
           <Button
             className="col-span-2 h-[clamp(48px,7vh,64px)] text-xl font-semibold bg-emerald-600 hover:bg-emerald-700"
+            data-confirm-action={confirmAction}
+            data-confirm-description={confirmAction ? `This will record ${valuePrefix} ${formatMoney(amount)}.` : undefined}
             onClick={confirm}
             disabled={!canConfirm}
           >

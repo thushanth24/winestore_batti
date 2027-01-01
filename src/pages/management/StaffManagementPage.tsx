@@ -158,7 +158,7 @@ export default function StaffManagementPage() {
             <DialogDescription>{dialog.action === 'create' ? 'Create a staff account, then set its sign-in PIN.'
               : account?.full_name}</DialogDescription>
           </DialogHeader>
-          <form className="space-y-4" onSubmit={save}>
+          <form className="space-y-4" data-confirm-action={dialog.action === 'create' ? 'Add staff account' : dialog.action === 'edit' ? 'Update staff account' : dialog.action === 'pin' ? 'Save staff PIN' : undefined} onSubmit={save}>
             {(dialog.action === 'create' || dialog.action === 'edit') && <div className="space-y-2">
               <Label htmlFor="staff-name">Full name</Label>
               <Input id="staff-name" value={name} onChange={event => setName(event.target.value)} required />
@@ -185,7 +185,7 @@ export default function StaffManagementPage() {
             {errorMessage && <p className="text-sm text-destructive" role="alert">{errorMessage}</p>}
             <DialogFooter>
               {dialog.action === 'pin' && account?.pin_enabled && !ownAccount && <Button type="button" variant="destructive"
-                disabled={busy} onClick={() => void save(undefined, true)}>Disable PIN</Button>}
+                disabled={busy} data-confirm-action="Disable staff PIN" data-confirm-variant="destructive" data-confirm-description="The staff member will need a new PIN before they can sign in to POS with a PIN." onClick={() => void save(undefined, true)}>Disable PIN</Button>}
               <Button type="button" variant="outline" disabled={busy} onClick={() => openDialog(null)}>Cancel</Button>
               <Button type="submit" disabled={busy}>{busy ? 'Saving…' : dialog.action === 'status'
                 ? account?.is_active ? 'Deactivate' : 'Activate' : 'Save'}</Button>

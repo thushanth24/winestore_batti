@@ -120,7 +120,7 @@ export function CreditCustomerHistory({ customer, onClose, onSaved, readOnly = f
         {!readOnly && <Button className="ml-auto" type="button" variant="outline" disabled={saving}
           onClick={() => { setEditing(!editing); setError(''); }}>{editing ? 'Cancel edit' : 'Edit customer'}</Button>}
       </div>
-      {!readOnly && editing && <form className="grid items-end gap-3 rounded-md border p-3 sm:grid-cols-4" onSubmit={saveContact}>
+      {!readOnly && editing && <form className="grid items-end gap-3 rounded-md border p-3 sm:grid-cols-4" data-confirm-action="Update customer details" onSubmit={saveContact}>
         <Label>Name<Input name="name" defaultValue={contact.name} required /></Label>
         <Label>Phone<Input name="phone" type="tel" defaultValue={contact.phone ?? ''} /></Label>
         <Label>Credit limit<Input name="limit" type="number" min="0" max="9999999999.99" step="0.01" placeholder="Unlimited" defaultValue={contact.credit_limit ?? ''} /></Label>

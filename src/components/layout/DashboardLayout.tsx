@@ -6,6 +6,7 @@ import { MoreOptionsSheet } from './MoreOptionsSheet';
 import { Store } from 'lucide-react';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
+import { DashboardConfirmation } from '@/components/layout/DashboardConfirmation';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { useLocation } from 'react-router-dom';
 
@@ -43,7 +44,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
           <Header showSidebarTrigger={mobileSidebar || profile.role !== 'manager'} />
         )}
         <main className={`min-h-0 w-full flex-1 overflow-auto p-3 ${showBottomNavigation ? 'pb-24' : ''}`}>
-          {children}
+          <DashboardConfirmation key={location.pathname}>{children}</DashboardConfirmation>
         </main>
         {showBottomNavigation && (
           <>

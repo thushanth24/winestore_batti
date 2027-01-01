@@ -124,14 +124,14 @@ export default function DailyAttendance({ readOnly = false }: { readOnly?: boole
                       <Button key={option} size="sm" variant={status === option ? 'default' : 'outline'}
                         aria-pressed={status === option}
                         disabled={!!saving || !activeEmployee(employee) || status === option}
-                        onClick={() => void mark(employee.id, option)}>
+                        data-confirm-action={`Mark ${option}`} data-confirm-description={`Save this attendance status for ${name} on ${date}.`} onClick={() => void mark(employee.id, option)}>
                         {option === 'present' ? 'Present' : 'Absent'}
                       </Button>
                     ))}
                     <Button size="sm" variant="outline" disabled>Half day</Button>
                     <Button size="sm" variant="outline" disabled>Late</Button>
                     {status && <Button size="sm" variant="ghost" disabled={!!saving || !activeEmployee(employee)}
-                      onClick={() => void mark(employee.id, null)}>Clear</Button>}
+                      data-confirm-action="Clear attendance" data-confirm-variant="destructive" data-confirm-description={`Remove the attendance mark for ${name} on ${date}.`} onClick={() => void mark(employee.id, null)}>Clear</Button>}
                   </div>}
                 </li>
               );

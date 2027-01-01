@@ -58,7 +58,7 @@ export function NextDayCashDistribution({ date, confirmedCash, staff, saved, clo
             </ul>
           </>}
         </> : confirmedCash === null ? <p className="text-sm text-muted-foreground">Confirm every drawer before assigning the cash.</p> : (
-          <form onSubmit={save} className="space-y-4">
+          <form data-confirm-action="Save cash allocation" data-confirm-description="This records the deposit and the cash assigned for the next opening." onSubmit={save} className="space-y-4">
             <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
               <Label className="grid max-w-xs gap-1.5">Deposit amount (Rs)
                 <Input value={deposit} onChange={event => setDeposit(event.target.value)} disabled={busy}

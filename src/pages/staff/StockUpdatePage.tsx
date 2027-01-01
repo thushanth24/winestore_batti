@@ -384,9 +384,6 @@ export default function StockUpdatePage() {
 
   const handleApproveStockUpdates = async () => {
     if (!hasCountedProducts || approvedForDate) return;
-    if (!window.confirm(`Approve ${countedProducts.length} stock count${countedProducts.length === 1 ? '' : 's'} for ${selectedDate} / ${selectedSessionLabel.trim()}? Products without a count will keep their current stock.`)) {
-      return;
-    }
 
     setApproving(true);
     try {
@@ -863,6 +860,8 @@ export default function StockUpdatePage() {
           <Button
             type="button"
             disabled={approving || entriesLoading || !hasCountedProducts || approvedForDate || hasUnsavedChanges}
+            data-confirm-action="Approve stock counts"
+            data-confirm-description={`Apply ${countedProducts.length} counted quantities for ${selectedDate} / ${selectedSessionLabel.trim()}. Products without a count keep their current stock.`}
             onClick={handleApproveStockUpdates}
             className="w-full md:w-auto flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700"
           >
@@ -873,6 +872,7 @@ export default function StockUpdatePage() {
           <Button
             type="button"
             disabled={submitting || entriesLoading || !hasUnsavedChanges || approvedForDate}
+            data-confirm-action="Save stock count draft"
             onClick={handleSaveStockUpdates}
             className="w-full md:w-auto flex items-center justify-center gap-2"
           >
@@ -898,6 +898,8 @@ export default function StockUpdatePage() {
             <Button
               type="button"
               disabled={approving || entriesLoading || !hasCountedProducts || approvedForDate || hasUnsavedChanges}
+              data-confirm-action="Approve stock counts"
+              data-confirm-description={`Apply ${countedProducts.length} counted quantities for ${selectedDate} / ${selectedSessionLabel.trim()}. Products without a count keep their current stock.`}
               onClick={handleApproveStockUpdates}
               className="h-10 w-full flex items-center justify-center gap-1.5 text-sm bg-green-600 hover:bg-green-700"
             >
@@ -908,6 +910,7 @@ export default function StockUpdatePage() {
             <Button
               type="button"
               disabled={submitting || entriesLoading || !hasUnsavedChanges || approvedForDate}
+              data-confirm-action="Save stock count draft"
               onClick={handleSaveStockUpdates}
               className="h-10 w-full flex items-center justify-center gap-1.5 text-sm"
             >

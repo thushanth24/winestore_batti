@@ -306,7 +306,7 @@ export default function BottlesPage() {
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form data-confirm-action="Save bottle entries" data-confirm-description="The bottle ledger and its balances will be updated." onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div className="col-span-2 space-y-2">
                   <Label>Bottle Type</Label>

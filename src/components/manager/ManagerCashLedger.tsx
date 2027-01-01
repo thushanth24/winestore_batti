@@ -110,7 +110,7 @@ export function ManagerCashLedger({ today, businessDate, readOnly = false }: { t
           <Button disabled={busy || !category.trim()} type="submit">View ledger</Button>
           <Button disabled={busy || !ledger} type="button" variant="outline" onClick={download}>Download ledger Excel</Button>
         </form>
-        {!readOnly && <form onSubmit={record} onChange={() => { requestId.current = null; }}>
+        {!readOnly && <form data-confirm-action="Save ledger entry" onSubmit={record} onChange={() => { requestId.current = null; }}>
           <fieldset disabled={busy || !category.trim()} className="flex flex-wrap items-end gap-3">
             <Label className="grid gap-1">Entry date<Input name="date" type="date" required defaultValue={businessDate} max={today} /></Label>
             <Label className="grid gap-1">Entry type

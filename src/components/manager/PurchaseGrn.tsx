@@ -187,7 +187,7 @@ export function PurchaseGrn() {
     }
   }
 
-  return <form ref={form} onSubmit={save} className="space-y-4">
+  return <form ref={form} data-confirm-action="Save purchase" data-confirm-description="Saving will record the supplier invoice and add the received items to stock." onSubmit={save} className="space-y-4">
     {saved && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
       <span>Goods received note {saved.grn} saved. Stock updated.</span>
       <Link className="font-medium underline" to={`/dashboard/supplier-purchasing?tab=register&month=${saved.month}`}>Open invoice register</Link>

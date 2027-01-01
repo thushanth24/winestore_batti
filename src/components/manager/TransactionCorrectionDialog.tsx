@@ -339,7 +339,9 @@ export function TransactionCorrectionDialog({ transaction, drawers, onClose, onS
               <Button onClick={() => setAction('edit')}>Edit sale</Button>
             </> : <>
               <Button variant="outline" disabled={posting} onClick={() => { setError(''); setAction('inspect'); }}>Back</Button>
-              <Button variant={editing ? 'default' : 'destructive'} onClick={() => void submit()}
+              <Button variant={editing ? 'default' : 'destructive'} data-confirm-action={editing ? 'Save sale correction' : 'Cancel sale'} data-confirm-variant={editing ? undefined : 'destructive'}
+                data-confirm-description={editing ? 'This will record a correction for the original sale.' : 'This will reverse the recorded sale.'}
+                onClick={() => void submit()}
                 disabled={posting || reason.trim().length < 3 || (cashRequired && !selectedDrawer) || (editing && !validEdit)}>
                 {posting ? 'Saving…' : editing ? 'Save edited sale' : 'Confirm cancellation'}
               </Button>
