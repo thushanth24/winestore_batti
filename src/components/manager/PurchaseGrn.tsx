@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { FolderOpen, PackagePlus, Save, Search, Trash2 } from 'lucide-react';
+import { Save, Search, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -13,12 +13,14 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useSupplierOptions } from '@/hooks/useSupplierOptions';
 import {
-  defaultPurchaseVatRate, purchaseAmount, purchaseDecimal, purchaseInvoiceAmounts, purchaseMoney,
+  defaultPurchaseVatRate, purchaseAmount, purchaseDecimal, purchaseInvoiceAmounts, purchaseMoney, purchaseUnitPrice, purchaseVat,
   purchasingToday, readAllPurchasingRows,
 } from '@/lib/purchasing';
 
-type Product = { id: string; name: string; sku: string; barcode: string | null; price: number; purchase_price: number | null };
-type Line = { product: Product; quantity: string; free: string; unitCost: string; discount: string; vat: string };
+type Product = { id: string; name: string; sku: string; barcode: string | null; price: number };
+type LastUnitCost = { product_id: string; unit_cost: number; prices_include_vat: boolean };
+type CatalogUnitCost = { id: string; purchase_price: number | null };
+type Line = { product: Product; quantity: string; free: string; unitCost: string; discount: string; vat: string; lineTotal?: string };
 type PurchaseDraft = {
   supplierId: string;
   supplierName: string;
@@ -33,21 +35,35 @@ type PurchaseDraft = {
   invoiceDiscount: string;
   otherCost: string;
   printedTotal: string;
-  printedVat: string;
+  pricesIncludeVat?: boolean;
 };
-type SavedDraft = { id: string; revision: number; updated_at: string; data: PurchaseDraft };
+export type PurchaseDraftRecord = { id: string; revision: number; updated_at: string; data: PurchaseDraft };
+export type SavedInvoiceRecord = PurchaseDraftRecord & {
+  saved_invoice: {
+    grn: string;
+    total: number;
+    invoice: { supplier_id: string; invoice_number: string; invoice_date: string };
+  };
+};
+type PurchaseFormRecord = Pick<PurchaseDraftRecord, 'id' | 'data'>
+  & Partial<Pick<PurchaseDraftRecord, 'revision' | 'updated_at'>>;
+type PostedInvoiceAmounts = {
+  pricesIncludeVat: boolean;
+  net: bigint;
+  vat: bigint;
+  payable: bigint;
+  lineNet: (bigint | null)[];
+};
 
 const maxLines = 200;
 const catalogPageSize = 25;
 const fieldClass = 'grid min-w-0 gap-1.5';
 const selectClass = 'h-10 min-w-0 rounded-md border border-input bg-background px-3 text-sm';
 const retail = new Intl.NumberFormat('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const unitCostFormat = new Intl.NumberFormat('en-LK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const lineFields = [
   ['quantity', 'Quantity', '1', '2147483647'],
-  ['free', 'Free quantity', '1', '2147483647'],
-  ['unitCost', 'Unit price incl. VAT', '0.001', '9999999999.999'],
-  ['discount', 'Discount %', '0.01', '100'],
-  ['vat', 'VAT', '0.01', '999999999999.99'],
+  ['lineTotal', 'Total amount incl. VAT', '0.01', '999999999999.99'],
 ] as const;
 const draftDate = new Intl.DateTimeFormat('en-LK', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Colombo' });
 
@@ -55,51 +71,100 @@ function emptyPurchase(): PurchaseDraft {
   const date = purchasingToday();
   return {
     supplierId: '', supplierName: '', lines: [], invoiceNumber: '', invoiceDate: date, receivedDate: date, dueDate: '',
-    terms: 'credit', remarks: '', comments: '', invoiceDiscount: '', otherCost: '', printedTotal: '', printedVat: '',
+    terms: 'credit', remarks: '', comments: '', invoiceDiscount: '', otherCost: '', printedTotal: '',
   };
 }
 
-export function PurchaseGrn() {
+export function PurchaseGrn({
+  initialRecord, savedGrn, postedAmounts, readOnly = false, locked = false, onInvoiceSaved, onDraftSaved, onClose, closeLabel, actions,
+}: {
+  initialRecord?: PurchaseFormRecord;
+  savedGrn?: string;
+  postedAmounts?: PostedInvoiceAmounts;
+  readOnly?: boolean;
+  locked?: boolean;
+  onInvoiceSaved?: (invoice?: SavedInvoiceRecord) => void;
+  onDraftSaved?: () => void;
+  onClose?: () => void;
+  closeLabel?: string;
+  actions?: ReactNode;
+}) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [purchase, setPurchase] = useState(emptyPurchase);
-  const { supplierId, lines, invoiceDate, invoiceDiscount, otherCost, printedTotal, printedVat } = purchase;
+  const fieldId = useId();
+  const [purchase, setPurchase] = useState(() => initialRecord?.data ?? emptyPurchase());
+  const { supplierId, lines, receivedDate, invoiceDate, invoiceDiscount, otherCost, printedTotal } = purchase;
+  const [purchaseId, setPurchaseId] = useState<string>(() => initialRecord?.id ?? crypto.randomUUID());
   const [baseline, setBaseline] = useState(purchase);
-  const [savedDraft, setSavedDraft] = useState<Pick<SavedDraft, 'id' | 'revision' | 'updated_at'> | null>(null);
-  const [draftsOpen, setDraftsOpen] = useState(false);
-  const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null);
-  const [draftActionError, setDraftActionError] = useState('');
+  const [savedDraft, setSavedDraft] = useState<Pick<PurchaseDraftRecord, 'revision' | 'updated_at'> | null>(() =>
+    initialRecord?.revision !== undefined && initialRecord.updated_at
+      ? { revision: initialRecord.revision, updated_at: initialRecord.updated_at } : null);
   const [finderOpen, setFinderOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(catalogPageSize);
   const [error, setError] = useState('');
-  const [saved, setSaved] = useState<{ grn: string; month: string } | null>(null);
-  const [saving, setSaving] = useState<'draft' | 'receipt' | null>(null);
-  const busy = saving !== null || deletingDraftId !== null;
+  const [saving, setSaving] = useState<'draft' | 'invoice' | null>(null);
+  const busy = locked || saving !== null;
   const working = useRef(false);
-  const draftAttempt = useRef<string | null>(null);
-  const attempt = useRef<{ key: string; id: string } | null>(null);
   const search = useRef<HTMLInputElement>(null);
 
-  const suppliers = useSupplierOptions();
-  const draftQueryKey = ['purchase-grn-drafts', user?.id];
-  const drafts = useQuery({
-    queryKey: draftQueryKey,
-    enabled: draftsOpen && Boolean(user),
-    queryFn: () => readAllPurchasingRows<SavedDraft>((from, to) => supabase.from('purchase_grn_drafts')
-      .select('id,revision,updated_at,data').order('updated_at', { ascending: false }).order('id').range(from, to)
-      .overrideTypes<SavedDraft[], { merge: false }>()),
+  const suppliers = useSupplierOptions(!postedAmounts);
+  const today = purchasingToday();
+  const canReserveGrn = Boolean(user && supplierId && receivedDate >= '0001-01-01' && receivedDate <= today);
+  const existingGrn = receivedDate === initialRecord?.data.receivedDate ? savedGrn : undefined;
+  const grn = useQuery({
+    queryKey: ['purchase-grn-number', user?.id, purchaseId, receivedDate],
+    enabled: !readOnly && !existingGrn && canReserveGrn,
+    staleTime: Infinity,
+    queryFn: async ({ signal }) => {
+      const { data, error: failure } = await supabase.rpc('reserve_purchase_grn_number', {
+        p_id: purchaseId, p_received_date: receivedDate,
+      }).abortSignal(signal);
+      if (failure) throw failure;
+      if (typeof data !== 'string' || !data) throw new Error('Could not assign a GRN number.');
+      return data;
+    },
   });
+  const grnNumber = existingGrn ?? (canReserveGrn ? grn.data : undefined);
+  const draftQueryKey = ['purchase-grn-drafts', user?.id];
   const catalog = useQuery({
     queryKey: ['grn-product-catalog', supplierId],
     enabled: finderOpen && Boolean(supplierId),
     queryFn: () => readAllPurchasingRows<Product>((from, to) => supabase.from('products')
-      .select('id,name,sku,barcode,price,purchase_price')
+      .select('id,name,sku,barcode,price')
       .eq('supplier_id', supplierId).order('name').order('id').range(from, to)),
   });
   const supplierName = suppliers.data?.find(supplier => supplier.id === supplierId)?.name || purchase.supplierName;
   const term = query.trim().toLowerCase();
   const selected = new Set(lines.map(line => line.product.id));
+  const productIds = [...selected].sort();
+  const loadCosts = Boolean(!postedAmounts && user && supplierId && productIds.length);
+  const lastCostQueryKey = ['purchase-grn-last-unit-costs', user?.id, supplierId];
+  const lastCosts = useQuery({
+    queryKey: [...lastCostQueryKey, productIds],
+    enabled: loadCosts,
+    queryFn: async ({ signal }) => {
+      const { data, error: failure } = await supabase.rpc('get_last_purchase_unit_costs', {
+        p_supplier_id: supplierId, p_product_ids: productIds,
+      }).abortSignal(signal);
+      if (failure) throw failure;
+      if (!Array.isArray(data)) throw new Error('Could not load last unit costs.');
+      return data as LastUnitCost[];
+    },
+  });
+  const catalogCosts = useQuery({
+    queryKey: ['purchase-grn-catalog-unit-costs', user?.id, supplierId, productIds],
+    enabled: loadCosts,
+    queryFn: async ({ signal }) => {
+      const { data, error: failure } = await supabase.from('products')
+        .select('id,purchase_price').in('id', productIds).abortSignal(signal)
+        .overrideTypes<CatalogUnitCost[], { merge: false }>();
+      if (failure) throw failure;
+      return data ?? [];
+    },
+  });
+  const lastCostByProduct = new Map(lastCosts.data?.map(cost => [cost.product_id, cost]));
+  const catalogCostByProduct = new Map(catalogCosts.data?.map(product => [product.id, product.purchase_price]));
   const products = catalog.data ?? [];
   const matches = term ? products.filter(product =>
     [product.name, product.sku, product.barcode ?? ''].some(value => value.toLowerCase().includes(term))) : products;
@@ -109,19 +174,18 @@ export function PurchaseGrn() {
   const results = [...exact, ...matches.filter(product => !exactIds.has(product.id))].slice(0, visibleCount);
   const discount = purchaseDecimal(invoiceDiscount || '0', 2);
   const charges = purchaseDecimal(otherCost || '0', 2);
-  const totals = purchaseInvoiceAmounts(lines, discount ?? 0n, charges ?? 0n, true);
-  const today = purchasingToday();
+  const pricesIncludeVat = postedAmounts?.pricesIncludeVat ?? purchase.pricesIncludeVat ?? true;
+  const vatLabel = pricesIncludeVat ? 'incl. VAT' : 'excl. VAT';
+  const calculation = purchaseInvoiceAmounts(lines, discount ?? 0n, charges ?? 0n, pricesIncludeVat);
+  const totals = postedAmounts ? { ...calculation, net: postedAmounts.net, vat: postedAmounts.vat, payable: postedAmounts.payable } : calculation;
   const hasLines = lines.length > 0;
   const dirty = JSON.stringify(purchase) !== JSON.stringify(baseline);
-  const invoiceChecks = [
-    { label: 'Invoice total', amountName: 'invoice total', printed: printedTotal, calculated: totals.payable },
-    { label: 'VAT', amountName: 'VAT', printed: printedVat, calculated: totals.vat },
-  ].flatMap(({ label, amountName, printed, calculated }) => {
-    if (!printed.trim()) return [];
-    const amount = purchaseDecimal(printed, 2);
-    return [{ label, amountName, difference: amount === null ? null : calculated - amount }];
-  });
-  const invoiceMismatch = invoiceChecks.some(check => check.difference !== 0n);
+  const printedAmount = purchaseDecimal(printedTotal, 2);
+  const printedVat = printedAmount === null ? null : purchaseVat(printedAmount, true);
+  const totalDifference = printedAmount === null ? null : totals.payable - printedAmount;
+  const vatDifference = printedVat === null ? 0n : totals.vat - printedVat;
+  const hasPrintedTotal = Boolean(printedTotal.trim());
+  const invoiceMismatch = hasPrintedTotal && (totalDifference !== 0n || vatDifference !== 0n);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -132,21 +196,17 @@ export function PurchaseGrn() {
   function changePurchase(fields: Partial<PurchaseDraft>) {
     setPurchase(current => ({ ...current, ...fields }));
     setError('');
-    setSaved(null);
   }
 
-  function openPurchase(draft?: SavedDraft) {
-    const next = draft?.data ?? emptyPurchase();
+  function newPurchase() {
+    const next = emptyPurchase();
+    setPurchaseId(crypto.randomUUID());
     setPurchase(next);
     setBaseline(next);
-    setSavedDraft(draft ?? null);
-    setDraftsOpen(false);
+    setSavedDraft(null);
     setQuery('');
     setVisibleCount(catalogPageSize);
     setError('');
-    setSaved(null);
-    attempt.current = null;
-    draftAttempt.current = null;
   }
 
   async function saveDraft() {
@@ -155,15 +215,20 @@ export function PurchaseGrn() {
     setSaving('draft');
     setError('');
     try {
-      const id = savedDraft?.id ?? (draftAttempt.current ??= crypto.randomUUID());
       const { data, error: failure } = await supabase.rpc('save_purchase_grn_draft', {
-        p_id: id, p_expected_revision: savedDraft?.revision ?? null, p_data: purchase,
+        p_id: purchaseId, p_expected_revision: savedDraft?.revision ?? null,
+        p_data: { ...purchase, printedVat: printedVat === null ? '' : purchaseAmount(printedVat) },
       });
       if (failure) throw failure;
-      const draft = data as SavedDraft;
-      setSavedDraft(draft);
-      setBaseline(purchase);
+      const draft = data as PurchaseDraftRecord;
       void queryClient.invalidateQueries({ queryKey: draftQueryKey });
+      if (onDraftSaved) {
+        newPurchase();
+        onDraftSaved();
+      } else {
+        setSavedDraft(draft);
+        setBaseline(purchase);
+      }
     } catch (failure) {
       setError((failure as { message?: string })?.message ?? 'Could not save the purchase draft. Try again.');
     } finally {
@@ -172,34 +237,10 @@ export function PurchaseGrn() {
     }
   }
 
-  async function deleteDraft(draft: SavedDraft) {
-    if (!user || working.current) return;
-    working.current = true;
-    setDeletingDraftId(draft.id);
-    setDraftActionError('');
-    try {
-      const { error: failure } = await supabase.rpc('delete_purchase_grn_draft', {
-        p_id: draft.id, p_expected_revision: draft.revision,
-      });
-      if (failure) throw failure;
-      queryClient.setQueryData<SavedDraft[]>(draftQueryKey, current => current?.filter(row => row.id !== draft.id));
-      void queryClient.invalidateQueries({ queryKey: draftQueryKey });
-      if (savedDraft?.id === draft.id) openPurchase();
-    } catch (failure) {
-      const problem = failure as { message?: string; code?: string };
-      setDraftActionError(problem?.message ?? 'Could not delete the purchase draft.');
-      if (problem?.code === '40001') void drafts.refetch();
-    } finally {
-      working.current = false;
-      setDeletingDraftId(null);
-    }
-  }
-
   function addProduct(product: Product) {
     if (selected.has(product.id) || lines.length >= maxLines) return;
     changePurchase({ lines: [...lines, {
-      product, quantity: '1', free: '', unitCost: product.purchase_price == null ? '' : String(product.purchase_price),
-      discount: '', vat: '',
+      product, quantity: '1', lineTotal: '', free: '', unitCost: '', discount: '', vat: '',
     }] });
     if (term) {
       setQuery('');
@@ -210,14 +251,18 @@ export function PurchaseGrn() {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (working.current) return;
+    if (readOnly || working.current) return;
     setError('');
     if (!supplierId) {
       setError('Select a supplier before saving.');
       return;
     }
     if (!lines.length) {
-      setError('Add at least one product to receive.');
+      setError('Add at least one product to the invoice.');
+      return;
+    }
+    if (!canReserveGrn || !grnNumber) {
+      setError('A GRN number is required before saving the invoice.');
       return;
     }
     if (discount === null || charges === null || discount > totals.lineSubtotal || (totals.lineSubtotal === 0n && charges > 0n)
@@ -227,7 +272,7 @@ export function PurchaseGrn() {
     }
 
     if (invoiceMismatch) {
-      setError('Resolve the differences between the printed and calculated invoice amounts before saving.');
+      setError('The printed invoice total and VAT must match the calculated amounts before saving the invoice.');
       return;
     }
 
@@ -235,10 +280,16 @@ export function PurchaseGrn() {
     for (const [index, line] of lines.entries()) {
       const quantity = purchaseDecimal(line.quantity, 0);
       const free = purchaseDecimal(line.free || '0', 0);
+      const usesLineTotal = line.lineTotal !== undefined;
+      const lineTotal = usesLineTotal ? purchaseDecimal(line.lineTotal, 2) : null;
+      const unitCost = usesLineTotal
+        ? lineTotal !== null && quantity !== null && quantity > 0n ? purchaseUnitPrice(lineTotal, quantity) : null
+        : purchaseDecimal(line.unitCost, 3);
       if (quantity === null || free === null || quantity + free < 1n || quantity + free > 2147483647n
-        || purchaseDecimal(line.unitCost, 3) === null
+        || (usesLineTotal && (lineTotal === null || lineTotal >= 100000000000000n))
+        || unitCost === null || unitCost >= 10000000000000n
         || purchaseDecimal(line.discount || '0', 2) === null || purchaseDecimal(line.vat || '0', 2) === null) {
-        setError(`Check the quantities, unit cost, discount and VAT for ${line.product.name}.`);
+        setError(`Check the quantity and total amount for ${line.product.name}.`);
         return;
       }
       if (totals.rows[index].net < 0n) {
@@ -247,124 +298,74 @@ export function PurchaseGrn() {
       }
       items.push({
         product_id: line.product.id, quantity: Number(quantity), free_quantity: Number(free),
-        unit_cost: line.unitCost.trim(), discount_percent: line.discount.trim() || '0', vat_amount: purchaseAmount(totals.rows[index].vat),
+        unit_cost: usesLineTotal ? purchaseAmount(unitCost, 3) : line.unitCost.trim(),
+        discount_percent: line.discount.trim() || '0', vat_amount: purchaseAmount(totals.rows[index].vat),
+        ...(lineTotal === null ? {} : { gross_amount: purchaseAmount(lineTotal) }),
       });
     }
     const header = {
       supplier_id: supplierId, invoice_number: purchase.invoiceNumber.trim(),
-      received_date: purchase.receivedDate, invoice_date: invoiceDate, due_date: purchase.dueDate || null,
+      received_date: receivedDate, invoice_date: invoiceDate, due_date: purchase.dueDate || null,
       payment_terms: purchase.terms, remarks: purchase.remarks.trim(), comments: purchase.comments.trim(),
       invoice_discount: invoiceDiscount.trim() || '0', other_cost: otherCost.trim() || '0',
-      prices_include_vat: true,
+      prices_include_vat: pricesIncludeVat,
     };
     if (!header.invoice_number) {
       setError('Enter the supplier invoice number.');
       return;
     }
     working.current = true;
-    setSaving('receipt');
+    setSaving('invoice');
     try {
-      const payload = { p_invoice: header, p_items: items };
-      const receipt = savedDraft
-        ? await supabase.rpc('receive_purchase_grn_draft', {
-          ...payload, p_id: savedDraft.id, p_expected_revision: savedDraft.revision,
-        })
-        : await (async () => {
-          const key = JSON.stringify(payload);
-          if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
-          return supabase.rpc('receive_numbered_purchase_grn', { ...payload, p_id: attempt.current.id });
-        })();
-      const { data: grnNumber, error: failure } = receipt;
+      const { data, error: failure } = await supabase.rpc(savedGrn ? 'edit_saved_purchase_invoice' : 'save_purchase_grn_invoice', {
+        p_id: purchaseId, p_expected_revision: savedDraft?.revision ?? null, p_invoice: header, p_items: items,
+        p_data: { ...purchase, printedVat: printedVat === null ? '' : purchaseAmount(printedVat) },
+      });
       if (failure) throw failure;
-      if (typeof grnNumber !== 'string' || !grnNumber) throw new Error('The assigned GRN number could not be retrieved. Try again.');
-      if (savedDraft) void queryClient.invalidateQueries({ queryKey: draftQueryKey });
-      openPurchase();
-      setSaved({ grn: grnNumber, month: header.invoice_date.slice(0, 7) });
+      void queryClient.invalidateQueries({ queryKey: draftQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ['saved-purchase-invoices', user?.id] });
+      if (!initialRecord) newPurchase();
+      onInvoiceSaved?.(savedGrn ? data as SavedInvoiceRecord : undefined);
     } catch (failure) {
-      setError((failure as { message?: string })?.message ?? 'The GRN could not be saved. Try again.');
+      const problem = failure as { message?: string; code?: string };
+      setError(problem?.message ?? 'Could not save the invoice. Try again.');
+      if (savedGrn && (problem?.code === '40001' || problem?.code === '42501')) {
+        void queryClient.invalidateQueries({ queryKey: ['saved-purchase-invoices', user?.id] });
+      }
     } finally {
       working.current = false;
       setSaving(null);
     }
   }
 
-  return <form data-confirm-action="Save purchase" data-confirm-description="Saving will record the supplier invoice and add the received items to stock." onSubmit={save} className="space-y-4">
-    {saved && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-      <span>Goods received note {saved.grn} saved. Stock updated.</span>
-      <Link className="font-medium underline" to={`/dashboard/supplier-purchasing?tab=register&month=${saved.month}`}>Open invoice register</Link>
-    </div>}
-    <div className="flex flex-wrap items-center justify-between gap-2">
+  return <form onSubmit={save} className="space-y-4">
+    {(onClose || savedDraft || dirty || actions) && <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap gap-2">
-        <Dialog open={draftsOpen} onOpenChange={open => {
-          if (busy) return;
-          setDraftActionError('');
-          setDraftsOpen(open);
-        }}>
-          <DialogTrigger asChild>
-            <Button type="button" variant="outline" size="sm" disabled={busy}><FolderOpen className="h-4 w-4" />Saved drafts</Button>
-          </DialogTrigger>
-          <DialogContent className="max-h-[85dvh] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto rounded-2xl p-4 sm:p-6">
-            <DialogHeader>
-              <DialogTitle>Purchase drafts</DialogTitle>
-              <DialogDescription>Open a draft to continue entering the purchase.</DialogDescription>
-            </DialogHeader>
-            {drafts.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading drafts…</p>
-              : drafts.isError ? <div className="flex flex-wrap items-center gap-2">
-                <p role="alert" className="text-sm text-destructive">Could not load drafts.</p>
-                <Button type="button" variant="outline" size="sm" onClick={() => void drafts.refetch()}>Retry</Button>
-              </div> : drafts.data.length ? (
-                <ul className="divide-y rounded-xl border bg-card px-3">
-                  {drafts.data.map(draft => (
-                    <li key={draft.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                      <div className="min-w-0">
-                        <p className="break-words text-sm font-medium">{draft.data.supplierName || 'Supplier not selected'}
-                          {draft.data.invoiceNumber && ` · ${draft.data.invoiceNumber}`}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {draft.data.lines.length} {draft.data.lines.length === 1 ? 'item' : 'items'} · {draftDate.format(new Date(draft.updated_at))}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 gap-2">
-                        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => openPurchase(draft)}
-                          data-confirm-action={dirty ? 'Open draft' : undefined}
-                          data-confirm-description="Unsaved changes to the purchase you are editing will be discarded.">
-                          Open
-                        </Button>
-                        <Button type="button" variant="outline" size="sm" disabled={busy}
-                          className="text-destructive hover:border-destructive/40 hover:text-destructive"
-                          data-confirm-action="Delete draft" data-confirm-variant="destructive"
-                          data-confirm-description={savedDraft?.id === draft.id && dirty
-                            ? 'This will delete the saved purchase draft and discard its unsaved changes.'
-                            : 'This will permanently remove the saved purchase draft.'}
-                          onClick={() => void deleteDraft(draft)}>
-                          <Trash2 className="h-4 w-4" />{deletingDraftId === draft.id ? 'Deleting…' : 'Delete'}
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : <p className="text-sm text-muted-foreground">No saved purchase drafts.</p>}
-            {draftActionError && <p role="alert" className="text-sm text-destructive">{draftActionError}</p>}
-          </DialogContent>
-        </Dialog>
-        {(savedDraft || dirty) && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => openPurchase()}
+        {onClose && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onClose}
+          data-confirm-action={dirty ? 'Discard changes' : undefined}
+          data-confirm-description="Unsaved changes to this purchase will be discarded.">
+          {closeLabel}
+        </Button>}
+        {!onClose && (savedDraft || dirty) && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={newPurchase}
           data-confirm-action={dirty ? 'Start new purchase' : undefined}
           data-confirm-description="Unsaved changes to the current purchase will be discarded.">
           New purchase
         </Button>}
       </div>
-      {savedDraft && <p role="status" className="text-sm text-muted-foreground">
+      {!savedGrn && savedDraft && <p role="status" className="text-sm text-muted-foreground">
         {dirty ? 'Draft has unsaved changes' : `Draft saved · ${draftDate.format(new Date(savedDraft.updated_at))}`}
       </p>}
-    </div>
-    <fieldset disabled={busy} className="min-w-0 space-y-4">
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+    </div>}
+    <fieldset disabled={busy || readOnly} className="min-w-0 space-y-4 [&_input:disabled]:opacity-100 [&_textarea:disabled]:opacity-100">
       <Card className="overflow-hidden">
         <CardHeader className="border-b bg-muted/40 px-4 py-3"><CardTitle className="text-base">Goods received note</CardTitle></CardHeader>
         <CardContent className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className={fieldClass}>
-            <Label htmlFor="purchase-grn-supplier">Supplier</Label>
-            <select id="purchase-grn-supplier" name="supplier" required className={selectClass}
+            <Label htmlFor={`${fieldId}-supplier`}>Supplier</Label>
+            <select id={`${fieldId}-supplier`} name="supplier" required className={selectClass}
               value={supplierId} disabled={hasLines || suppliers.isPending || suppliers.isError}
-              aria-describedby={hasLines ? 'purchase-grn-supplier-help' : undefined}
+              aria-describedby={!readOnly && hasLines ? `${fieldId}-supplier-help` : undefined}
               onChange={event => {
                 const supplier = suppliers.data?.find(option => option.id === event.target.value);
                 changePurchase({ supplierId: event.target.value, supplierName: supplier?.name ?? '' });
@@ -376,19 +377,27 @@ export function PurchaseGrn() {
                 <option value={supplierId}>{supplierName || 'Saved supplier'}</option>}
               {suppliers.data?.map(supplier => <option value={supplier.id} key={supplier.id}>{supplier.name}</option>)}
             </select>
-            {hasLines && <p id="purchase-grn-supplier-help" className="text-xs text-muted-foreground">
+            {!readOnly && hasLines && <p id={`${fieldId}-supplier-help`} className="text-xs text-muted-foreground">
               Remove the added products to change supplier.
             </p>}
           </div>
-          <Label className={fieldClass}>GRN number<Input value="Assigned when saved" readOnly /></Label>
+          <div className={fieldClass}>
+            <Label htmlFor={`${fieldId}-number`}>GRN number</Label>
+            <Input id={`${fieldId}-number`} readOnly className="bg-muted/60 tabular-nums" value={grnNumber ?? ''}
+              placeholder={!supplierId ? 'Select a supplier' : !canReserveGrn ? 'Enter a valid received date'
+                : grn.isError ? 'Could not assign a number' : 'Assigning GRN number…'} />
+            {!readOnly && !existingGrn && canReserveGrn && grn.isError && <Button type="button" variant="link" className="h-auto justify-self-start p-0"
+              onClick={() => void grn.refetch()}>Retry GRN assignment</Button>}
+          </div>
           <Label className={fieldClass}>Received date
-            <Input name="received" type="date" value={purchase.receivedDate} max={today} required
+            <Input name="received" type="date" value={receivedDate} min="0001-01-01" max={today} required
               onChange={event => changePurchase({ receivedDate: event.target.value })} />
           </Label>
           <div className={fieldClass}>
-            <Label htmlFor="purchase-grn-terms">Payment terms</Label>
-            <select id="purchase-grn-terms" name="terms" className={selectClass} value={purchase.terms}
+            <Label htmlFor={`${fieldId}-terms`}>Payment terms</Label>
+            <select id={`${fieldId}-terms`} name="terms" className={selectClass} value={purchase.terms}
               onChange={event => changePurchase({ terms: event.target.value })}>
+              {postedAmounts && !purchase.terms && <option value="">—</option>}
               <option value="credit">Credit</option><option value="cash">Cash</option>
             </select>
           </div>
@@ -405,22 +414,25 @@ export function PurchaseGrn() {
             <Textarea name="comments" rows={2} maxLength={2000} className="min-h-0" value={purchase.comments}
               onChange={event => changePurchase({ comments: event.target.value })} />
           </Label>
-          <Label className={fieldClass}>Printed invoice total (include VAT)
-            <Input type="number" min="0" step="0.01" inputMode="decimal" placeholder="Optional"
+          {!postedAmounts && <><Label className={fieldClass}>Printed invoice total (include VAT)
+            <Input id={`${fieldId}-printed-total`} type="number" min="0" step="0.01" inputMode="decimal" placeholder="Optional"
               value={printedTotal} onChange={event => changePurchase({ printedTotal: event.target.value })} />
           </Label>
-          <Label className={fieldClass}>Printed VAT amount
-            <Input type="number" min="0" step="0.01" inputMode="decimal" placeholder="Optional"
-              value={printedVat} onChange={event => changePurchase({ printedVat: event.target.value })} />
-          </Label>
-          <dl aria-label="Calculated invoice amounts" className="grid grid-cols-2 gap-3 rounded-md bg-muted/60 p-3 text-sm tabular-nums sm:col-span-2">
-            <div><dt className="text-muted-foreground">Calculated VAT</dt><dd className="font-semibold">{purchaseMoney(totals.vat)}</dd></div>
-            <div><dt className="text-muted-foreground">Calculated invoice total</dt><dd className="font-semibold">{purchaseMoney(totals.payable)}</dd></div>
+          <div className={fieldClass}>
+            <Label htmlFor={`${fieldId}-printed-vat`}>Printed VAT amount</Label>
+            <output id={`${fieldId}-printed-vat`} htmlFor={`${fieldId}-printed-total`}
+              className="flex min-h-10 items-center rounded-md bg-muted/60 px-3 text-sm font-medium tabular-nums">
+              {printedVat === null ? '' : purchaseAmount(printedVat)}
+            </output>
+          </div></>}
+          <dl aria-label={postedAmounts ? 'Recorded invoice amounts' : 'Calculated invoice amounts'} className="grid grid-cols-2 gap-3 rounded-md bg-muted/60 p-3 text-sm tabular-nums sm:col-span-2">
+            <div><dt className="text-muted-foreground">{postedAmounts ? 'Recorded VAT' : 'Calculated VAT'}</dt><dd className="font-semibold">{purchaseMoney(totals.vat)}</dd></div>
+            <div><dt className="text-muted-foreground">{postedAmounts ? 'Recorded invoice total' : 'Calculated invoice total'}</dt><dd className="font-semibold">{purchaseMoney(totals.payable)}</dd></div>
           </dl>
-          {suppliers.isError && <p role="alert" className="text-sm text-destructive sm:col-span-2">
+          {!postedAmounts && suppliers.isError && <p role="alert" className="text-sm text-destructive sm:col-span-2">
             Suppliers could not be loaded. <Button type="button" variant="link" onClick={() => void suppliers.refetch()}>Retry</Button>
           </p>}
-          {suppliers.isSuccess && !suppliers.data.length && <p className="text-sm sm:col-span-2">
+          {!postedAmounts && suppliers.isSuccess && !suppliers.data.length && <p className="text-sm sm:col-span-2">
             <Link to="/dashboard/supplier-purchasing?tab=supplier" className="underline">Add a supplier</Link> to record a GRN.
           </p>}
         </CardContent>
@@ -429,7 +441,7 @@ export function PurchaseGrn() {
       <Card className="overflow-hidden">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b bg-muted/40 px-4 py-3">
           <CardTitle className="text-base">Products received</CardTitle>
-          <Dialog open={finderOpen} onOpenChange={open => {
+          {!readOnly && <Dialog open={finderOpen} onOpenChange={open => {
             setFinderOpen(open);
             if (!open) {
               setQuery('');
@@ -499,43 +511,87 @@ export function PurchaseGrn() {
                 }}>Done</Button>
               </div>
             </DialogContent>
-          </Dialog>
+          </Dialog>}
         </CardHeader>
         <Table className="min-w-[64rem]">
           <TableHeader><TableRow>
             <TableHead className="w-12">Line</TableHead><TableHead className="min-w-48">Product</TableHead>
             <TableHead>Pack</TableHead>
-            {lineFields.map(([key, heading]) => <TableHead key={key} className="whitespace-nowrap text-right">{key === 'vat' ? `Included VAT (${defaultPurchaseVatRate}%)` : heading}</TableHead>)}
-            <TableHead className="text-right">Retail</TableHead><TableHead className="whitespace-nowrap text-right">Net before VAT</TableHead>
-            <TableHead><span className="sr-only">Remove</span></TableHead>
+            {lineFields.map(([key, heading]) => <TableHead key={key} className="whitespace-nowrap text-right">
+              {key === 'lineTotal' ? `Total amount ${vatLabel}` : heading}
+            </TableHead>)}
+            <TableHead className="whitespace-nowrap text-right">Unit price {vatLabel}</TableHead>
+            {!postedAmounts && <TableHead className="whitespace-nowrap text-right">Last unit cost</TableHead>}
+            <TableHead className="whitespace-nowrap text-right">{postedAmounts ? 'Recorded VAT'
+              : `${pricesIncludeVat ? 'Included VAT' : 'VAT'} (${defaultPurchaseVatRate}%)`}</TableHead>
+            {!postedAmounts && <TableHead className="text-right">Retail</TableHead>}
+            <TableHead className="whitespace-nowrap text-right">Net before VAT</TableHead>
+            {!readOnly && <TableHead><span className="sr-only">Remove</span></TableHead>}
           </TableRow></TableHeader>
           <TableBody>
-            {lines.map((line, i) => <TableRow key={line.product.id}>
-              <TableCell className="tabular-nums">{i + 1}</TableCell>
-              <TableCell><div className="font-medium">{line.product.name}</div><div className="text-xs text-muted-foreground">{line.product.sku}</div></TableCell>
-              <TableCell>PCS</TableCell>
-              {lineFields.map(([key, label, step, max]) => <TableCell className="px-1.5" key={key}>
-                <Input type="number" min="0" max={max} step={step} value={line[key]} required={key === 'quantity' || key === 'unitCost'}
-                  className="h-9 min-w-20 text-right tabular-nums" inputMode={step === '1' ? 'numeric' : 'decimal'}
-                  aria-label={`${label} for ${line.product.name}`}
-                  placeholder={key === 'vat' ? purchaseAmount(totals.rows[i].defaultVat) : undefined}
-                  aria-description={key === 'vat' ? `Included VAT ${purchaseMoney(totals.rows[i].defaultVat)}. Enter an amount to override.` : undefined}
-                  onChange={event => {
-                    const value = event.target.value;
-                    changePurchase({ lines: lines.map(entry => entry.product.id === line.product.id
-                      ? { ...entry, [key]: value } : entry) });
-                  }} />
-              </TableCell>)}
-              <TableCell className="whitespace-nowrap text-right tabular-nums">{retail.format(line.product.price)}</TableCell>
-              <TableCell className="whitespace-nowrap text-right font-medium tabular-nums">{purchaseMoney(totals.rows[i].net)}</TableCell>
-              <TableCell><Button type="button" size="icon" variant="ghost" aria-label={`Remove ${line.product.name}`}
-                onClick={() => changePurchase({ lines: lines.filter(entry => entry.product.id !== line.product.id) })}><Trash2 className="h-4 w-4" /></Button></TableCell>
-            </TableRow>)}
-            {!hasLines && <TableRow><TableCell colSpan={11} className="py-7 text-muted-foreground">
-              {supplierId ? 'Choose Find products to add items from this supplier.' : 'Select a supplier to find products.'}
+            {lines.map((line, i) => {
+              const row = totals.rows[i];
+              const free = purchaseDecimal(line.free || '0', 0) ?? 0n;
+              const paid = purchaseDecimal(line.quantity, 0);
+              const quantity = free > 0n && paid !== null ? String(paid + free) : line.quantity;
+              const lineTotal = (postedAmounts || line.discount && Number(line.discount) !== 0 ? undefined : line.lineTotal)
+                ?? (purchaseDecimal(line.unitCost, 3) !== null && row.lineSubtotal >= 0n
+                ? purchaseAmount(row.lineSubtotal) : '');
+              const entered = { quantity, lineTotal };
+              const amount = purchaseDecimal(lineTotal, 2);
+              const units = purchaseDecimal(quantity, 0);
+              const unitPrice = postedAmounts ? purchaseDecimal(line.unitCost, 3)
+                : amount !== null && units !== null && units > 0n ? purchaseUnitPrice(amount, units) : null;
+              const lineNet = postedAmounts?.lineNet[i] ?? row.net;
+              const lastCost = lastCostByProduct.get(line.product.id);
+              const catalogCost = catalogCostByProduct.get(line.product.id);
+              const referenceCost = lastCost?.unit_cost ?? catalogCost;
+              return <TableRow key={line.product.id}>
+                <TableCell className="tabular-nums">{i + 1}</TableCell>
+                <TableCell><div className="font-medium">{line.product.name}</div><div className="text-xs text-muted-foreground">{line.product.sku}</div></TableCell>
+                <TableCell>PCS</TableCell>
+                {lineFields.map(([key, label, step, max]) => <TableCell className="px-1.5" key={key}>
+                  <Input type="number" min={key === 'quantity' ? '1' : '0'} max={max} step={step} value={entered[key]} required
+                    className="h-9 min-w-20 text-right tabular-nums" inputMode={step === '1' ? 'numeric' : 'decimal'}
+                    aria-label={`${key === 'lineTotal' ? `Total amount ${vatLabel}` : label} for ${line.product.name}`}
+                    onChange={event => {
+                      const value = event.target.value;
+                      changePurchase({ lines: lines.map(entry => entry.product.id === line.product.id
+                        ? { product: entry.product, ...entered, [key]: value, free: '', unitCost: '', discount: '', vat: '' }
+                        : entry) });
+                    }} />
+                </TableCell>)}
+                <TableCell className="whitespace-nowrap text-right tabular-nums">{unitPrice === null ? '—' : purchaseAmount(unitPrice, 3)}</TableCell>
+                {!postedAmounts && <TableCell className="whitespace-nowrap text-right tabular-nums">
+                  {referenceCost != null ? <>
+                    <div>Rs {unitCostFormat.format(referenceCost)}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {lastCost ? (lastCost.prices_include_vat ? 'Incl. VAT' : 'Excl. VAT') : 'Catalog cost'}
+                    </div>
+                  </> : lastCosts.isPending || catalogCosts.isPending ? 'Loading…'
+                    : lastCosts.isError || catalogCosts.isError ? 'Unavailable' : '—'}
+                </TableCell>}
+                <TableCell className="whitespace-nowrap text-right tabular-nums">{amount === null ? '—' : purchaseMoney(row.vat)}</TableCell>
+                {!postedAmounts && <TableCell className="whitespace-nowrap text-right tabular-nums">{retail.format(line.product.price)}</TableCell>}
+                <TableCell className="whitespace-nowrap text-right font-medium tabular-nums">{amount === null ? '—' : purchaseMoney(lineNet)}</TableCell>
+                {!readOnly && <TableCell><Button type="button" size="icon" variant="ghost" aria-label={`Remove ${line.product.name}`}
+                  onClick={() => changePurchase({ lines: lines.filter(entry => entry.product.id !== line.product.id) })}><Trash2 className="h-4 w-4" /></Button></TableCell>}
+              </TableRow>;
+            })}
+            {!hasLines && <TableRow><TableCell colSpan={postedAmounts ? 8 : readOnly ? 10 : 11} className="py-7 text-muted-foreground">
+              {readOnly ? 'No products recorded.' : supplierId ? 'Choose Find products to add items from this supplier.' : 'Select a supplier to find products.'}
             </TableCell></TableRow>}
           </TableBody>
         </Table>
+        {!postedAmounts && hasLines && (lastCosts.isError || catalogCosts.isError) && (
+          <p role="status" className="px-4 py-2 text-sm text-muted-foreground">
+            {lastCosts.isError ? 'Purchase history could not be loaded.' : 'Catalog costs could not be loaded.'}
+            <Button type="button" variant="link" onClick={() => {
+              if (lastCosts.isError) void lastCosts.refetch();
+              if (catalogCosts.isError) void catalogCosts.refetch();
+            }}>Retry</Button>
+          </p>
+        )}
       </Card>
 
       <Card>
@@ -549,43 +605,43 @@ export function PurchaseGrn() {
             </Label>
           </div>
           <dl className="space-y-2 text-sm tabular-nums">
-            {([['Gross line amount (incl. VAT)', totals.gross], ['Line discounts', totals.discounts],
-              ['Subtotal before VAT', totals.net], ['Included VAT', totals.vat], ['Invoice total', totals.payable]] as const).map(([label, amount]) => (
+            {([[`Gross line amount (${vatLabel})`, totals.gross], ['Line discounts', totals.discounts],
+              ['Subtotal before VAT', totals.net], [postedAmounts ? 'Recorded VAT' : 'Included VAT', totals.vat], ['Invoice total', totals.payable]] as const).map(([label, amount]) => (
               <div key={label} className={`flex justify-between gap-3 ${label === 'Invoice total' ? 'border-t pt-2 text-base font-semibold' : ''}`}>
                 <dt>{label}</dt><dd>{purchaseMoney(amount)}</dd>
               </div>
             ))}
           </dl>
-          <div className="rounded-md border p-3 text-sm md:col-span-2" role="status">
+          {!postedAmounts && <div className="rounded-md border p-3 text-sm md:col-span-2" role="status">
             {!hasLines ? 'Add products to check the invoice totals.'
-              : !invoiceChecks.length ? 'Enter the printed total and VAT above to check the invoice.'
-              : !invoiceMismatch ? (invoiceChecks.length === 2
-                ? 'Invoice total and VAT match the printed invoice.'
-                : `${invoiceChecks[0].label} matches. Enter the other printed amount to check both.`) : (
-                <div className="text-destructive">
-                  <p className="font-semibold">Check the printed invoice amounts before saving.</p>
-                  <ul className="mt-1 list-disc pl-5">
-                    {invoiceChecks.filter(check => check.difference !== 0n).map(({ label, amountName, difference }) => (
-                      <li key={label}>{difference === null ? `Enter a valid printed ${amountName} amount.`
-                        : `Calculated ${amountName} is ${purchaseMoney(difference > 0n ? difference : -difference)} ${difference > 0n ? 'higher' : 'lower'}.`}</li>
-                    ))}
-                  </ul>
+              : !hasPrintedTotal ? (readOnly ? 'No printed invoice total was entered.' : 'Enter the printed invoice total above to check the invoice.')
+              : (
+                <div className="space-y-1">
+                  {totalDifference === null ? <p className="text-destructive">Enter a valid printed invoice total.</p>
+                    : totalDifference !== 0n ? <p className="text-destructive">Calculated invoice total is {purchaseMoney(totalDifference > 0n ? totalDifference : -totalDifference)} {totalDifference > 0n ? 'higher' : 'lower'} than the printed total.</p>
+                    : <p>{vatDifference === 0n ? 'Invoice total and VAT match.' : 'Invoice total matches.'}</p>}
+                  {vatDifference !== 0n && <p className="text-destructive">
+                    VAT from the product lines is {purchaseMoney(vatDifference > 0n ? vatDifference : -vatDifference)} {vatDifference > 0n ? 'higher' : 'lower'} than VAT based on the printed total.
+                  </p>}
+                  {invoiceMismatch && !readOnly && !savedGrn && <p className="text-muted-foreground">
+                    You can save this as a draft while you correct the amounts.
+                  </p>}
                 </div>
               )}
-          </div>
+          </div>}
         </CardContent>
       </Card>
       {error && <p role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{error}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="outline" disabled={!dirty || !user || busy} onClick={() => void saveDraft()}
+      {!readOnly && <div className="flex flex-wrap justify-end gap-2">
+        {!savedGrn && <Button type="button" variant="outline" disabled={!dirty || !user || busy} onClick={() => void saveDraft()}
           data-confirm-action="Save purchase draft"
           data-confirm-description="Save your entries to continue later. Stock and invoice balances will stay as they are.">
           <Save className="h-4 w-4" />{saving === 'draft' ? 'Saving draft…' : 'Save as draft'}
+        </Button>}
+        <Button type="submit" disabled={!hasLines || busy || !canReserveGrn || !grnNumber || invoiceMismatch || Boolean(savedGrn && !dirty)}>
+          <Save className="h-4 w-4" />{saving === 'invoice' ? 'Saving…' : savedGrn ? 'Save changes' : 'Save invoice'}
         </Button>
-        <Button type="submit" disabled={!hasLines || !suppliers.data?.length || busy}>
-          <PackagePlus className="mr-2 h-4 w-4" />{saving === 'receipt' ? 'Saving GRN…' : 'Receive stock and save GRN'}
-        </Button>
-      </div>
+      </div>}
     </fieldset>
   </form>;
 }

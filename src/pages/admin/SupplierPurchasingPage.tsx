@@ -43,7 +43,7 @@ interface Invoice {
   supplier_purchase_orders: { id: string; order_number: number } | null;
   purchase_receipts: { revision: number } | null;
   supplier_invoice_lines: Array<{ product_id: string; products: Product | null; quantity: number; free_quantity: number;
-    unit_cost: number; discount_percent: number; net_amount: number | null; vat_amount: number }>;
+    unit_cost: number; discount_percent: number; net_amount: number | null; vat_amount: number; gross_amount: number | null }>;
   supplier_invoice_payments: Payment[];
 }
 
@@ -191,7 +191,7 @@ export default function SupplierPurchasingPage() {
     setReportLoading(true);
     setReportError('');
     void readAll<Invoice>((from, to) => supabase.from('supplier_invoices')
-      .select('id,book_number,invoice_number,invoice_date,received_date,due_date,subtotal,vat_total,total_amount,payment_terms,remarks,comments,invoice_discount,other_cost,prices_include_vat,suppliers(id,name),supplier_purchase_orders(id,order_number),purchase_receipts(revision),supplier_invoice_lines(product_id,quantity,free_quantity,unit_cost,discount_percent,net_amount,vat_amount,products(id,name,sku)),supplier_invoice_payments(payment_date,method,amount,reference)')
+      .select('id,book_number,invoice_number,invoice_date,received_date,due_date,subtotal,vat_total,total_amount,payment_terms,remarks,comments,invoice_discount,other_cost,prices_include_vat,suppliers(id,name),supplier_purchase_orders(id,order_number),purchase_receipts(revision),supplier_invoice_lines(product_id,quantity,free_quantity,unit_cost,discount_percent,net_amount,vat_amount,gross_amount,products(id,name,sku)),supplier_invoice_payments(payment_date,method,amount,reference)')
       .gte('invoice_date', `${month}-01`).lt('invoice_date', monthEnd(month))
       .order('invoice_date').order('id').order('line_position', { referencedTable: 'supplier_invoice_lines', nullsFirst: false })
       .range(from, to).overrideTypes<Invoice[], { merge: false }>())
@@ -268,7 +268,7 @@ export default function SupplierPurchasingPage() {
 
   const saveInvoiceDetails = (event: FormEvent<HTMLFormElement>, invoice: Invoice) => {
     event.preventDefault();
-    if (!canEditInvoice) return;
+    if (!canEditInvoice || !invoice.supplier_purchase_orders) return;
     const data = new FormData(event.currentTarget);
     const paymentTerms = value(data, 'payment_terms');
     const details: InvoiceDetails = {
@@ -292,7 +292,7 @@ export default function SupplierPurchasingPage() {
   };
 
   const saveInvoiceItems = (invoice: Invoice, update: InvoiceItemsUpdate) => {
-    if (!canEditInvoice || !invoice.purchase_receipts) return;
+    if (!canEditInvoice || !invoice.supplier_purchase_orders || !invoice.purchase_receipts) return;
     const payload = {
       p_invoice_id: invoice.id, p_expected_revision: invoice.purchase_receipts.revision, ...update,
     };
@@ -403,8 +403,9 @@ export default function SupplierPurchasingPage() {
             {invoicesPage.currentData.map((invoice) => {
               const status = statusFor(invoice);
               const balance = balanceFor(invoice);
-              const isEditing = canEditInvoice && editingInvoiceId === invoice.id;
-              const isEditingItems = canEditInvoice && editingItemsId === invoice.id;
+              const canEditPublishedOrderInvoice = canEditInvoice && Boolean(invoice.supplier_purchase_orders);
+              const isEditing = canEditPublishedOrderInvoice && editingInvoiceId === invoice.id;
+              const isEditingItems = canEditPublishedOrderInvoice && editingItemsId === invoice.id;
               const metadata = [
                 { label: invoice.supplier_purchase_orders ? 'Book / purchase order' : 'Goods received note',
                   value: invoice.supplier_purchase_orders
@@ -495,7 +496,7 @@ export default function SupplierPurchasingPage() {
                       <section className="space-y-2.5" aria-label="Invoice details">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <h3 className="text-base font-semibold">Invoice details</h3>
-                          {canEditInvoice && !isEditing && !isEditingItems && (
+                          {canEditPublishedOrderInvoice && !isEditing && !isEditingItems && (
                             <Button type="button" size="sm" variant="outline" disabled={busy}
                               onClick={() => setEditingInvoiceId(invoice.id)}>Edit invoice</Button>
                           )}
@@ -548,7 +549,7 @@ export default function SupplierPurchasingPage() {
                           savedPricesIncludeVat={invoice.prices_include_vat} busy={busy}
                           onSave={update => saveInvoiceItems(invoice, update)} onCancel={() => setEditingItemsId(null)} />
                       </section> : <InvoiceLines invoice={invoice} busy={busy}
-                        onEdit={canEditInvoice && !isEditing && invoice.purchase_receipts ? () => setEditingItemsId(invoice.id) : undefined} />}
+                        onEdit={canEditPublishedOrderInvoice && !isEditing && invoice.purchase_receipts ? () => setEditingItemsId(invoice.id) : undefined} />}
 
                       {invoice.supplier_invoice_payments.length > 0 && (
                         <section className="space-y-2" aria-label="Payment history">

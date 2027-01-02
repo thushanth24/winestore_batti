@@ -17,6 +17,7 @@ type SavedLine = {
   unit_cost: number;
   discount_percent: number;
   vat_amount: number;
+  gross_amount: number | null;
 };
 type Line = { productId: string; name: string; quantity: string; free: string; unitCost: string; discount: string; vat: string };
 
@@ -53,6 +54,7 @@ export function SupplierInvoiceItemsEditor({ supplierId, orderId, savedLines, sa
       productId: line.product_id, name: line.products?.name ?? 'Product',
       quantity: String(line.quantity), free: String(line.free_quantity), unitCost: String(line.unit_cost),
       discount: String(line.discount_percent), vat: String(line.vat_amount),
+      lineTotal: line.gross_amount == null ? undefined : String(line.gross_amount),
     }));
     const calculated = purchaseInvoiceAmounts(drafts,
       purchaseDecimal(String(savedDiscount), 2) ?? 0n, purchaseDecimal(String(savedOtherCost), 2) ?? 0n, savedPricesIncludeVat);
@@ -89,7 +91,16 @@ export function SupplierInvoiceItemsEditor({ supplierId, orderId, savedLines, sa
   const selected = choices.find(product => product.id === productId);
   const discountCents = purchaseDecimal(discount || '0', 2);
   const otherCostCents = purchaseDecimal(otherCost || '0', 2);
-  const totals = purchaseInvoiceAmounts(lines, discountCents ?? 0n, otherCostCents ?? 0n, pricesIncludeVat);
+  const savedByProduct = new Map(savedLines.map(line => [line.product_id, line]));
+  const linesWithTotals = lines.map(line => {
+    const saved = savedByProduct.get(line.productId);
+    const lineTotal = saved?.gross_amount != null
+      && purchaseDecimal(line.quantity, 0) === purchaseDecimal(String(saved.quantity), 0)
+      && purchaseDecimal(line.unitCost, 3) === purchaseDecimal(String(saved.unit_cost), 3)
+      ? String(saved.gross_amount) : undefined;
+    return { ...line, lineTotal };
+  });
+  const totals = purchaseInvoiceAmounts(linesWithTotals, discountCents ?? 0n, otherCostCents ?? 0n, pricesIncludeVat);
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

@@ -24,13 +24,22 @@ export function purchaseDecimal(value: string, places: number) {
 
 export const defaultPurchaseVatRate = 18n;
 
-export function purchaseAmount(cents: bigint) {
-  const digits = cents.toString().padStart(3, '0');
-  return digits.slice(0, -2) + '.' + digits.slice(-2);
+export function purchaseAmount(amount: bigint, places: 2 | 3 = 2) {
+  const digits = amount.toString().padStart(places + 1, '0');
+  return digits.slice(0, -places) + '.' + digits.slice(-places);
 }
 
-type PurchaseAmountInput = { quantity: string; unitCost: string; discount: string; vat: string };
+type PurchaseAmountInput = { quantity: string; unitCost: string; discount: string; vat: string; lineTotal?: string };
 const roundedDivision = (amount: bigint, divisor: bigint) => (amount + divisor / 2n) / divisor;
+
+export function purchaseUnitPrice(lineTotal: bigint, quantity: bigint) {
+  return roundedDivision(lineTotal * 10n, quantity);
+}
+
+export function purchaseVat(amount: bigint, pricesIncludeVat: boolean) {
+  const divisor = pricesIncludeVat ? 100n + defaultPurchaseVatRate : 100n;
+  return roundedDivision(amount * defaultPurchaseVatRate, divisor);
+}
 
 export function purchaseInvoiceAmounts(
   lines: readonly PurchaseAmountInput[], invoiceDiscount: bigint, otherCosts: bigint, pricesIncludeVat = false,
@@ -39,7 +48,9 @@ export function purchaseInvoiceAmounts(
     const quantity = purchaseDecimal(line.quantity, 0) ?? 0n;
     const unitCost = purchaseDecimal(line.unitCost, 3) ?? 0n;
     const discount = purchaseDecimal(line.discount || '0', 2) ?? 0n;
-    const gross = roundedDivision(quantity * unitCost, 10n);
+    const gross = line.lineTotal === undefined
+      ? roundedDivision(quantity * unitCost, 10n)
+      : purchaseDecimal(line.lineTotal, 2) ?? 0n;
     const lineDiscount = roundedDivision(gross * discount, 10000n);
     return { gross, lineDiscount, net: gross - lineDiscount };
   });
@@ -62,10 +73,9 @@ export function purchaseInvoiceAmounts(
       previousCost = cost;
     }
     const vatBasis = amount > 0n ? amount : 0n;
-    const vatDivisor = pricesIncludeVat ? 100n + defaultPurchaseVatRate : 100n;
-    const defaultVat = roundedDivision(vatBasis * defaultPurchaseVatRate, vatDivisor);
+    const defaultVat = purchaseVat(vatBasis, pricesIncludeVat);
     const vat = lines[index].vat.trim() ? purchaseDecimal(lines[index].vat, 2) ?? 0n : defaultVat;
-    return { net: pricesIncludeVat ? amount - vat : amount, defaultVat, vat };
+    return { net: pricesIncludeVat ? amount - vat : amount, defaultVat, vat, lineSubtotal: line.net };
   });
   const adjustedSubtotal = lineSubtotal - invoiceDiscount + otherCosts;
   const vat = rows.reduce((sum, line) => sum + line.vat, 0n);
