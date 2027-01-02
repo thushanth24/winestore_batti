@@ -13,14 +13,22 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useSupplierOptions } from '@/hooks/useSupplierOptions';
 import {
-  defaultPurchaseVatRate, purchaseAmount, purchaseDecimal, purchaseInvoiceAmounts, purchaseMoney, purchaseUnitPrice, purchaseVat,
+  defaultPurchaseVatRate, purchaseAmount, purchaseDecimal, purchaseInvoiceAmounts, purchaseLineTotal, purchaseMoney, purchaseUnitPrice, purchaseVat,
   purchasingToday, readAllPurchasingRows,
 } from '@/lib/purchasing';
 
 type Product = { id: string; name: string; sku: string; barcode: string | null; price: number };
 type LastUnitCost = { product_id: string; unit_cost: number; prices_include_vat: boolean };
 type CatalogUnitCost = { id: string; purchase_price: number | null };
-type Line = { product: Product; quantity: string; free: string; unitCost: string; discount: string; vat: string; lineTotal?: string };
+type Line = {
+  product: Product; quantity: string; free: string; unitCost: string; discount: string; vat: string; lineTotal?: string;
+  referenceCost?: Pick<LastUnitCost, 'unit_cost' | 'prices_include_vat'> | null;
+};
+
+function needsReferenceCost(line: Line) {
+  return line.referenceCost === undefined && line.lineTotal === '' && !line.unitCost;
+}
+
 type PurchaseDraft = {
   supplierId: string;
   supplierName: string;
@@ -176,7 +184,16 @@ export function PurchaseGrn({
   const charges = purchaseDecimal(otherCost || '0', 2);
   const pricesIncludeVat = postedAmounts?.pricesIncludeVat ?? purchase.pricesIncludeVat ?? true;
   const vatLabel = pricesIncludeVat ? 'incl. VAT' : 'excl. VAT';
-  const calculation = purchaseInvoiceAmounts(lines, discount ?? 0n, charges ?? 0n, pricesIncludeVat);
+  const pricedLines = lines.map(line => {
+    if (!line.referenceCost) return line;
+    const quantity = purchaseDecimal(line.quantity, 0);
+    const cost = purchaseDecimal(String(line.referenceCost.unit_cost), 3);
+    const lineTotal = quantity !== null && quantity > 0n && cost !== null
+      ? purchaseAmount(purchaseLineTotal(cost, quantity, line.referenceCost.prices_include_vat, pricesIncludeVat))
+      : '';
+    return { ...line, lineTotal };
+  });
+  const calculation = purchaseInvoiceAmounts(pricedLines, discount ?? 0n, charges ?? 0n, pricesIncludeVat);
   const totals = postedAmounts ? { ...calculation, net: postedAmounts.net, vat: postedAmounts.vat, payable: postedAmounts.payable } : calculation;
   const hasLines = lines.length > 0;
   const dirty = JSON.stringify(purchase) !== JSON.stringify(baseline);
@@ -192,6 +209,26 @@ export function PurchaseGrn({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
+
+  useEffect(() => {
+    if (readOnly || lastCosts.isPending) return;
+    const costs = new Map(lastCosts.data?.map(cost => [cost.product_id, cost]));
+    const fallbackCosts = new Map(catalogCosts.data?.map(product => [product.id, product.purchase_price]));
+    setPurchase(current => {
+      if (current.supplierId !== supplierId) return current;
+      const nextLines = current.lines.map(line => {
+        if (!needsReferenceCost(line)) return line;
+        const lastCost = costs.get(line.product.id);
+        if (lastCost) {
+          return { ...line, referenceCost: { unit_cost: lastCost.unit_cost, prices_include_vat: lastCost.prices_include_vat } };
+        }
+        const catalogCost = fallbackCosts.get(line.product.id);
+        return catalogCost == null ? line
+          : { ...line, referenceCost: { unit_cost: catalogCost, prices_include_vat: pricesIncludeVat } };
+      });
+      return nextLines.some((line, i) => line !== current.lines[i]) ? { ...current, lines: nextLines } : current;
+    });
+  }, [catalogCosts.data, lastCosts.data, lastCosts.isPending, pricesIncludeVat, readOnly, supplierId]);
 
   function changePurchase(fields: Partial<PurchaseDraft>) {
     setPurchase(current => ({ ...current, ...fields }));
@@ -277,7 +314,7 @@ export function PurchaseGrn({
     }
 
     const items = [];
-    for (const [index, line] of lines.entries()) {
+    for (const [index, line] of pricedLines.entries()) {
       const quantity = purchaseDecimal(line.quantity, 0);
       const free = purchaseDecimal(line.free || '0', 0);
       const usesLineTotal = line.lineTotal !== undefined;
@@ -319,7 +356,11 @@ export function PurchaseGrn({
     try {
       const { data, error: failure } = await supabase.rpc(savedGrn ? 'edit_saved_purchase_invoice' : 'save_purchase_grn_invoice', {
         p_id: purchaseId, p_expected_revision: savedDraft?.revision ?? null, p_invoice: header, p_items: items,
-        p_data: { ...purchase, printedVat: printedVat === null ? '' : purchaseAmount(printedVat) },
+        p_data: {
+          ...purchase,
+          lines: pricedLines.map(({ referenceCost, ...line }) => line),
+          printedVat: printedVat === null ? '' : purchaseAmount(printedVat),
+        },
       });
       if (failure) throw failure;
       void queryClient.invalidateQueries({ queryKey: draftQueryKey });
@@ -529,7 +570,7 @@ export function PurchaseGrn({
             {!readOnly && <TableHead><span className="sr-only">Remove</span></TableHead>}
           </TableRow></TableHeader>
           <TableBody>
-            {lines.map((line, i) => {
+            {pricedLines.map((line, i) => {
               const row = totals.rows[i];
               const free = purchaseDecimal(line.free || '0', 0) ?? 0n;
               const paid = purchaseDecimal(line.quantity, 0);
@@ -556,9 +597,19 @@ export function PurchaseGrn({
                     aria-label={`${key === 'lineTotal' ? `Total amount ${vatLabel}` : label} for ${line.product.name}`}
                     onChange={event => {
                       const value = event.target.value;
-                      changePurchase({ lines: lines.map(entry => entry.product.id === line.product.id
-                        ? { product: entry.product, ...entered, [key]: value, free: '', unitCost: '', discount: '', vat: '' }
-                        : entry) });
+                      setPurchase(current => ({
+                        ...current,
+                        lines: current.lines.map(entry => {
+                          if (entry.product.id !== line.product.id) return entry;
+                          if (key === 'quantity' && (entry.referenceCost || needsReferenceCost(entry))) {
+                            return { ...entry, quantity: value };
+                          }
+                          return {
+                            product: entry.product, ...entered, [key]: value, free: '', unitCost: '', discount: '', vat: '', referenceCost: null,
+                          };
+                        }),
+                      }));
+                      setError('');
                     }} />
                 </TableCell>)}
                 <TableCell className="whitespace-nowrap text-right tabular-nums">{unitPrice === null ? '—' : purchaseAmount(unitPrice, 3)}</TableCell>

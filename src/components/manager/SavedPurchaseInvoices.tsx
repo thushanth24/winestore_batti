@@ -237,22 +237,24 @@ export function SavedPurchaseInvoices({ active }: { active: boolean }) {
     setError('');
     setResult(null);
     try {
-      const { data, error: failure } = await supabase.rpc('unpublish_purchase_grn', {
+      const { error: failure } = await supabase.rpc('unpublish_purchase_grn', {
         p_id: invoice.id, p_expected_published_at: invoice.created_at,
       });
       if (failure) throw failure;
-      const restored = savedEntry(data as SavedInvoiceRecord);
       queryClient.setQueryData<InfiniteData<InvoicePage>>(queryKey, current => current && ({
         ...current,
         pages: current.pages.map(page => ({
-          ...page, rows: page.rows.map(row => row.id === invoice.id ? restored : row),
+          ...page, rows: page.rows.filter(row => row.id !== invoice.id || row.kind === 'saved'),
         })),
       }));
       setSelectedId(invoice.id);
-      void queryClient.invalidateQueries({ queryKey: ['published-purchase-invoice', user?.id, invoice.id] });
+      void queryClient.invalidateQueries({
+        queryKey: ['published-purchase-invoice', user?.id, invoice.id], refetchType: 'none',
+      });
       void queryClient.invalidateQueries({ queryKey: ['purchase-grn-last-unit-costs', user?.id, invoice.supplier_id] });
       setResult({ message: `${invoice.book_number} was unpublished and its stock receipt reversed. You can now edit and republish it.` });
-      await invoices.refetch();
+      const refreshed = await invoices.refetch();
+      if (refreshed.isError) setError('Could not refresh the invoice list. Reopen Saved invoices to try again.');
     } catch (failure) {
       const problem = failure as { message?: string; code?: string };
       setError(problem?.message ?? 'Could not unpublish the invoice. Try again.');

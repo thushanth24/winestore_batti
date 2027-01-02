@@ -36,6 +36,15 @@ export function purchaseUnitPrice(lineTotal: bigint, quantity: bigint) {
   return roundedDivision(lineTotal * 10n, quantity);
 }
 
+export function purchaseLineTotal(
+  unitCost: bigint, quantity: bigint, costIncludesVat: boolean, totalIncludesVat: boolean,
+) {
+  const vatFactor = 100n + defaultPurchaseVatRate;
+  const numerator = totalIncludesVat ? vatFactor : 100n;
+  const denominator = costIncludesVat ? vatFactor : 100n;
+  return roundedDivision(unitCost * quantity * numerator, 10n * denominator);
+}
+
 export function purchaseVat(amount: bigint, pricesIncludeVat: boolean) {
   const divisor = pricesIncludeVat ? 100n + defaultPurchaseVatRate : 100n;
   return roundedDivision(amount * defaultPurchaseVatRate, divisor);
