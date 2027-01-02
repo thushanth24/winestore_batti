@@ -18,16 +18,10 @@ import {
 } from '@/lib/purchasing';
 
 type Product = { id: string; name: string; sku: string; barcode: string | null; price: number };
-type LastUnitCost = { product_id: string; unit_cost: number; prices_include_vat: boolean };
-type CatalogUnitCost = { id: string; purchase_price: number | null };
 type Line = {
   product: Product; quantity: string; free: string; unitCost: string; discount: string; vat: string; lineTotal?: string;
-  referenceCost?: Pick<LastUnitCost, 'unit_cost' | 'prices_include_vat'> | null;
+  referenceCost?: { unit_cost: number; prices_include_vat: boolean } | null;
 };
-
-function needsReferenceCost(line: Line) {
-  return line.referenceCost === undefined && line.lineTotal === '' && !line.unitCost;
-}
 
 type PurchaseDraft = {
   supplierId: string;
@@ -68,10 +62,9 @@ const catalogPageSize = 25;
 const fieldClass = 'grid min-w-0 gap-1.5';
 const selectClass = 'h-10 min-w-0 rounded-md border border-input bg-background px-3 text-sm';
 const retail = new Intl.NumberFormat('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const unitCostFormat = new Intl.NumberFormat('en-LK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const lineFields = [
   ['quantity', 'Quantity', '1', '2147483647'],
-  ['lineTotal', 'Total amount incl. VAT', '0.01', '999999999999.99'],
+  ['lineTotal', 'Total amount', '0.01', '999999999999.99'],
 ] as const;
 const draftDate = new Intl.DateTimeFormat('en-LK', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Colombo' });
 
@@ -79,7 +72,24 @@ function emptyPurchase(): PurchaseDraft {
   const date = purchasingToday();
   return {
     supplierId: '', supplierName: '', lines: [], invoiceNumber: '', invoiceDate: date, receivedDate: date, dueDate: '',
-    terms: 'credit', remarks: '', comments: '', invoiceDiscount: '', otherCost: '', printedTotal: '',
+    terms: 'credit', remarks: '', comments: '', invoiceDiscount: '', otherCost: '', printedTotal: '', pricesIncludeVat: false,
+  };
+}
+
+function restorePurchase(draft: PurchaseDraft): PurchaseDraft {
+  return {
+    ...draft,
+    lines: draft.lines.map(({ referenceCost, ...line }) => {
+      // Keep the previously calculated amount in drafts saved with automatic pricing.
+      if (!referenceCost || line.lineTotal !== '') return line;
+      const quantity = purchaseDecimal(line.quantity, 0);
+      const cost = purchaseDecimal(String(referenceCost.unit_cost), 3);
+      if (quantity === null || quantity < 1n || cost === null) return line;
+      return {
+        ...line,
+        lineTotal: purchaseAmount(purchaseLineTotal(cost, quantity, referenceCost.prices_include_vat, draft.pricesIncludeVat ?? true)),
+      };
+    }),
   };
 }
 
@@ -100,7 +110,7 @@ export function PurchaseGrn({
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const fieldId = useId();
-  const [purchase, setPurchase] = useState(() => initialRecord?.data ?? emptyPurchase());
+  const [purchase, setPurchase] = useState(() => initialRecord ? restorePurchase(initialRecord.data) : emptyPurchase());
   const { supplierId, lines, receivedDate, invoiceDate, invoiceDiscount, otherCost, printedTotal } = purchase;
   const [purchaseId, setPurchaseId] = useState<string>(() => initialRecord?.id ?? crypto.randomUUID());
   const [baseline, setBaseline] = useState(purchase);
@@ -145,34 +155,6 @@ export function PurchaseGrn({
   const supplierName = suppliers.data?.find(supplier => supplier.id === supplierId)?.name || purchase.supplierName;
   const term = query.trim().toLowerCase();
   const selected = new Set(lines.map(line => line.product.id));
-  const productIds = [...selected].sort();
-  const loadCosts = Boolean(!postedAmounts && user && supplierId && productIds.length);
-  const lastCostQueryKey = ['purchase-grn-last-unit-costs', user?.id, supplierId];
-  const lastCosts = useQuery({
-    queryKey: [...lastCostQueryKey, productIds],
-    enabled: loadCosts,
-    queryFn: async ({ signal }) => {
-      const { data, error: failure } = await supabase.rpc('get_last_purchase_unit_costs', {
-        p_supplier_id: supplierId, p_product_ids: productIds,
-      }).abortSignal(signal);
-      if (failure) throw failure;
-      if (!Array.isArray(data)) throw new Error('Could not load last unit costs.');
-      return data as LastUnitCost[];
-    },
-  });
-  const catalogCosts = useQuery({
-    queryKey: ['purchase-grn-catalog-unit-costs', user?.id, supplierId, productIds],
-    enabled: loadCosts,
-    queryFn: async ({ signal }) => {
-      const { data, error: failure } = await supabase.from('products')
-        .select('id,purchase_price').in('id', productIds).abortSignal(signal)
-        .overrideTypes<CatalogUnitCost[], { merge: false }>();
-      if (failure) throw failure;
-      return data ?? [];
-    },
-  });
-  const lastCostByProduct = new Map(lastCosts.data?.map(cost => [cost.product_id, cost]));
-  const catalogCostByProduct = new Map(catalogCosts.data?.map(product => [product.id, product.purchase_price]));
   const products = catalog.data ?? [];
   const matches = term ? products.filter(product =>
     [product.name, product.sku, product.barcode ?? ''].some(value => value.toLowerCase().includes(term))) : products;
@@ -184,16 +166,8 @@ export function PurchaseGrn({
   const charges = purchaseDecimal(otherCost || '0', 2);
   const pricesIncludeVat = postedAmounts?.pricesIncludeVat ?? purchase.pricesIncludeVat ?? true;
   const vatLabel = pricesIncludeVat ? 'incl. VAT' : 'excl. VAT';
-  const pricedLines = lines.map(line => {
-    if (!line.referenceCost) return line;
-    const quantity = purchaseDecimal(line.quantity, 0);
-    const cost = purchaseDecimal(String(line.referenceCost.unit_cost), 3);
-    const lineTotal = quantity !== null && quantity > 0n && cost !== null
-      ? purchaseAmount(purchaseLineTotal(cost, quantity, line.referenceCost.prices_include_vat, pricesIncludeVat))
-      : '';
-    return { ...line, lineTotal };
-  });
-  const calculation = purchaseInvoiceAmounts(pricedLines, discount ?? 0n, charges ?? 0n, pricesIncludeVat);
+  const vatAmountLabel = pricesIncludeVat ? 'Included VAT' : 'VAT';
+  const calculation = purchaseInvoiceAmounts(lines, discount ?? 0n, charges ?? 0n, pricesIncludeVat);
   const totals = postedAmounts ? { ...calculation, net: postedAmounts.net, vat: postedAmounts.vat, payable: postedAmounts.payable } : calculation;
   const hasLines = lines.length > 0;
   const dirty = JSON.stringify(purchase) !== JSON.stringify(baseline);
@@ -209,26 +183,6 @@ export function PurchaseGrn({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
-
-  useEffect(() => {
-    if (readOnly || lastCosts.isPending) return;
-    const costs = new Map(lastCosts.data?.map(cost => [cost.product_id, cost]));
-    const fallbackCosts = new Map(catalogCosts.data?.map(product => [product.id, product.purchase_price]));
-    setPurchase(current => {
-      if (current.supplierId !== supplierId) return current;
-      const nextLines = current.lines.map(line => {
-        if (!needsReferenceCost(line)) return line;
-        const lastCost = costs.get(line.product.id);
-        if (lastCost) {
-          return { ...line, referenceCost: { unit_cost: lastCost.unit_cost, prices_include_vat: lastCost.prices_include_vat } };
-        }
-        const catalogCost = fallbackCosts.get(line.product.id);
-        return catalogCost == null ? line
-          : { ...line, referenceCost: { unit_cost: catalogCost, prices_include_vat: pricesIncludeVat } };
-      });
-      return nextLines.some((line, i) => line !== current.lines[i]) ? { ...current, lines: nextLines } : current;
-    });
-  }, [catalogCosts.data, lastCosts.data, lastCosts.isPending, pricesIncludeVat, readOnly, supplierId]);
 
   function changePurchase(fields: Partial<PurchaseDraft>) {
     setPurchase(current => ({ ...current, ...fields }));
@@ -314,7 +268,7 @@ export function PurchaseGrn({
     }
 
     const items = [];
-    for (const [index, line] of pricedLines.entries()) {
+    for (const [index, line] of lines.entries()) {
       const quantity = purchaseDecimal(line.quantity, 0);
       const free = purchaseDecimal(line.free || '0', 0);
       const usesLineTotal = line.lineTotal !== undefined;
@@ -356,11 +310,7 @@ export function PurchaseGrn({
     try {
       const { data, error: failure } = await supabase.rpc(savedGrn ? 'edit_saved_purchase_invoice' : 'save_purchase_grn_invoice', {
         p_id: purchaseId, p_expected_revision: savedDraft?.revision ?? null, p_invoice: header, p_items: items,
-        p_data: {
-          ...purchase,
-          lines: pricedLines.map(({ referenceCost, ...line }) => line),
-          printedVat: printedVat === null ? '' : purchaseAmount(printedVat),
-        },
+        p_data: { ...purchase, printedVat: printedVat === null ? '' : purchaseAmount(printedVat) },
       });
       if (failure) throw failure;
       void queryClient.invalidateQueries({ queryKey: draftQueryKey });
@@ -559,18 +509,17 @@ export function PurchaseGrn({
             <TableHead className="w-12">Line</TableHead><TableHead className="min-w-48">Product</TableHead>
             <TableHead>Pack</TableHead>
             {lineFields.map(([key, heading]) => <TableHead key={key} className="whitespace-nowrap text-right">
-              {key === 'lineTotal' ? `Total amount ${vatLabel}` : heading}
+              {key === 'lineTotal' ? `${heading} ${vatLabel}` : heading}
             </TableHead>)}
             <TableHead className="whitespace-nowrap text-right">Unit price {vatLabel}</TableHead>
-            {!postedAmounts && <TableHead className="whitespace-nowrap text-right">Last unit cost</TableHead>}
             <TableHead className="whitespace-nowrap text-right">{postedAmounts ? 'Recorded VAT'
-              : `${pricesIncludeVat ? 'Included VAT' : 'VAT'} (${defaultPurchaseVatRate}%)`}</TableHead>
+              : `${vatAmountLabel} (${defaultPurchaseVatRate}%)`}</TableHead>
             {!postedAmounts && <TableHead className="text-right">Retail</TableHead>}
             <TableHead className="whitespace-nowrap text-right">Net before VAT</TableHead>
             {!readOnly && <TableHead><span className="sr-only">Remove</span></TableHead>}
           </TableRow></TableHeader>
           <TableBody>
-            {pricedLines.map((line, i) => {
+            {lines.map((line, i) => {
               const row = totals.rows[i];
               const free = purchaseDecimal(line.free || '0', 0) ?? 0n;
               const paid = purchaseDecimal(line.quantity, 0);
@@ -584,9 +533,6 @@ export function PurchaseGrn({
               const unitPrice = postedAmounts ? purchaseDecimal(line.unitCost, 3)
                 : amount !== null && units !== null && units > 0n ? purchaseUnitPrice(amount, units) : null;
               const lineNet = postedAmounts?.lineNet[i] ?? row.net;
-              const lastCost = lastCostByProduct.get(line.product.id);
-              const catalogCost = catalogCostByProduct.get(line.product.id);
-              const referenceCost = lastCost?.unit_cost ?? catalogCost;
               return <TableRow key={line.product.id}>
                 <TableCell className="tabular-nums">{i + 1}</TableCell>
                 <TableCell><div className="font-medium">{line.product.name}</div><div className="text-xs text-muted-foreground">{line.product.sku}</div></TableCell>
@@ -594,34 +540,19 @@ export function PurchaseGrn({
                 {lineFields.map(([key, label, step, max]) => <TableCell className="px-1.5" key={key}>
                   <Input type="number" min={key === 'quantity' ? '1' : '0'} max={max} step={step} value={entered[key]} required
                     className="h-9 min-w-20 text-right tabular-nums" inputMode={step === '1' ? 'numeric' : 'decimal'}
-                    aria-label={`${key === 'lineTotal' ? `Total amount ${vatLabel}` : label} for ${line.product.name}`}
+                    aria-label={`${key === 'lineTotal' ? `${label} ${vatLabel}` : label} for ${line.product.name}`}
                     onChange={event => {
                       const value = event.target.value;
                       setPurchase(current => ({
                         ...current,
-                        lines: current.lines.map(entry => {
-                          if (entry.product.id !== line.product.id) return entry;
-                          if (key === 'quantity' && (entry.referenceCost || needsReferenceCost(entry))) {
-                            return { ...entry, quantity: value };
-                          }
-                          return {
-                            product: entry.product, ...entered, [key]: value, free: '', unitCost: '', discount: '', vat: '', referenceCost: null,
-                          };
-                        }),
+                        lines: current.lines.map(entry => entry.product.id === line.product.id
+                          ? { product: entry.product, ...entered, [key]: value, free: '', unitCost: '', discount: '', vat: '' }
+                          : entry),
                       }));
                       setError('');
                     }} />
                 </TableCell>)}
                 <TableCell className="whitespace-nowrap text-right tabular-nums">{unitPrice === null ? '—' : purchaseAmount(unitPrice, 3)}</TableCell>
-                {!postedAmounts && <TableCell className="whitespace-nowrap text-right tabular-nums">
-                  {referenceCost != null ? <>
-                    <div>Rs {unitCostFormat.format(referenceCost)}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {lastCost ? (lastCost.prices_include_vat ? 'Incl. VAT' : 'Excl. VAT') : 'Catalog cost'}
-                    </div>
-                  </> : lastCosts.isPending || catalogCosts.isPending ? 'Loading…'
-                    : lastCosts.isError || catalogCosts.isError ? 'Unavailable' : '—'}
-                </TableCell>}
                 <TableCell className="whitespace-nowrap text-right tabular-nums">{amount === null ? '—' : purchaseMoney(row.vat)}</TableCell>
                 {!postedAmounts && <TableCell className="whitespace-nowrap text-right tabular-nums">{retail.format(line.product.price)}</TableCell>}
                 <TableCell className="whitespace-nowrap text-right font-medium tabular-nums">{amount === null ? '—' : purchaseMoney(lineNet)}</TableCell>
@@ -629,20 +560,11 @@ export function PurchaseGrn({
                   onClick={() => changePurchase({ lines: lines.filter(entry => entry.product.id !== line.product.id) })}><Trash2 className="h-4 w-4" /></Button></TableCell>}
               </TableRow>;
             })}
-            {!hasLines && <TableRow><TableCell colSpan={postedAmounts ? 8 : readOnly ? 10 : 11} className="py-7 text-muted-foreground">
+            {!hasLines && <TableRow><TableCell colSpan={postedAmounts ? 8 : readOnly ? 9 : 10} className="py-7 text-muted-foreground">
               {readOnly ? 'No products recorded.' : supplierId ? 'Choose Find products to add items from this supplier.' : 'Select a supplier to find products.'}
             </TableCell></TableRow>}
           </TableBody>
         </Table>
-        {!postedAmounts && hasLines && (lastCosts.isError || catalogCosts.isError) && (
-          <p role="status" className="px-4 py-2 text-sm text-muted-foreground">
-            {lastCosts.isError ? 'Purchase history could not be loaded.' : 'Catalog costs could not be loaded.'}
-            <Button type="button" variant="link" onClick={() => {
-              if (lastCosts.isError) void lastCosts.refetch();
-              if (catalogCosts.isError) void catalogCosts.refetch();
-            }}>Retry</Button>
-          </p>
-        )}
       </Card>
 
       <Card>
@@ -657,7 +579,7 @@ export function PurchaseGrn({
           </div>
           <dl className="space-y-2 text-sm tabular-nums">
             {([[`Gross line amount (${vatLabel})`, totals.gross], ['Line discounts', totals.discounts],
-              ['Subtotal before VAT', totals.net], [postedAmounts ? 'Recorded VAT' : 'Included VAT', totals.vat], ['Invoice total', totals.payable]] as const).map(([label, amount]) => (
+              ['Subtotal before VAT', totals.net], [postedAmounts ? 'Recorded VAT' : vatAmountLabel, totals.vat], ['Invoice total', totals.payable]] as const).map(([label, amount]) => (
               <div key={label} className={`flex justify-between gap-3 ${label === 'Invoice total' ? 'border-t pt-2 text-base font-semibold' : ''}`}>
                 <dt>{label}</dt><dd>{purchaseMoney(amount)}</dd>
               </div>

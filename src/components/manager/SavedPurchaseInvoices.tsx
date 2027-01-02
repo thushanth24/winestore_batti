@@ -208,7 +208,6 @@ export function SavedPurchaseInvoices({ active }: { active: boolean }) {
       if (failure) throw failure;
       if (action === 'publish') {
         const header = row.saved_invoice.invoice;
-        void queryClient.invalidateQueries({ queryKey: ['purchase-grn-last-unit-costs', user?.id, header.supplier_id] });
         setSelectedId(row.id);
         setResult({ message: `Stock received on ${data ?? row.saved_invoice.grn}.`, month: header.invoice_date.slice(0, 7) });
       } else {
@@ -251,7 +250,6 @@ export function SavedPurchaseInvoices({ active }: { active: boolean }) {
       void queryClient.invalidateQueries({
         queryKey: ['published-purchase-invoice', user?.id, invoice.id], refetchType: 'none',
       });
-      void queryClient.invalidateQueries({ queryKey: ['purchase-grn-last-unit-costs', user?.id, invoice.supplier_id] });
       setResult({ message: `${invoice.book_number} was unpublished and its stock receipt reversed. You can now edit and republish it.` });
       const refreshed = await invoices.refetch();
       if (refreshed.isError) setError('Could not refresh the invoice list. Reopen Saved invoices to try again.');
